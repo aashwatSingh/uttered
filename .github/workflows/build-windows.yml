@@ -10,8 +10,6 @@ permissions:
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: "0"
-  # The C runtime is linked into the program, so a clean Windows needs no redistributable.
-  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
 
 jobs:
   installer:
@@ -38,6 +36,8 @@ jobs:
         with:
           shared-key: windows-release
           cache-on-failure: true
+
+      - uses: ./.github/actions/speech-library
 
       - name: Is there an app to package yet
         id: ready

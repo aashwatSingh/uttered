@@ -4,11 +4,12 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 
-// Visual C++, OpenMP, GCC and debug runtimes. They are often present on build machines
+// Visual C++, OpenMP, GCC and debug runtimes, and our speech libraries (Windows has its
+// own older onnxruntime.dll, which must never be picked up). The runtimes are often present on build machines
 // and missing on new ones. The Universal CRT (ucrtbase, api-ms-win-crt-*) ships with
 // Windows 10 and is fine.
 const NOT_ON_CLEAN_WINDOWS =
-  /^(vcruntime\d.*|msvcp\d.*|msvcr\d.*|concrt\d.*|vcomp\d.*|vccorlib\d.*|libomp.*|libiomp.*|libgcc.*|libstdc\+\+.*|libwinpthread.*|ucrtbased)\.dll$/i;
+  /^(vcruntime\d.*|msvcp\d.*|msvcr\d.*|concrt\d.*|vcomp\d.*|vccorlib\d.*|libomp.*|libiomp.*|libgcc.*|libstdc\+\+.*|libwinpthread.*|ucrtbased|onnxruntime.*|sherpa.*|cargs)\.dll$/i;
 
 function imports(path) {
   const b = readFileSync(path);

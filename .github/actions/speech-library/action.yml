@@ -1,0 +1,45 @@
+name: Speech library
+description: >
+  Downloads the prebuilt sherpa-onnx library that the build links against and checks its
+  SHA-256. The crate that uses it checks nothing, so this check is ours. Sets
+  SHERPA_ONNX_ARCHIVE_DIR for later steps. Keep the version in step with crates/engine/Cargo.toml.
+runs:
+  using: composite
+  steps:
+    - id: pick
+      shell: bash
+      run: |
+        case "$RUNNER_OS" in
+          Windows)
+            name=sherpa-onnx-v2.0.4-win-x64-static-MT-Release-lib.tar.bz2
+            sha=e20324f24f74efd6977b7b17bd21f0304e019c49f57f03fc81b40302c29a2be3 ;;
+          Linux)
+            name=sherpa-onnx-v2.0.4-linux-x64-static-lib.tar.bz2
+            sha=26b2dcc7d07885bf3d0662c656bd6f8bdd24f83dad024fead68b1571aba052ed ;;
+          *) echo "::error::no speech library listed for $RUNNER_OS"; exit 1 ;;
+        esac
+        grep -q 'sherpa-onnx-sys = { version = "=2\.0\.4"' crates/engine/Cargo.toml ||
+          { echo "::error::crates/engine no longer pins sherpa-onnx-sys 2.0.4: update .github/actions/speech-library"; exit 1; }
+        { echo "name=$name"; echo "sha=$sha"; } >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .speech-library
+        key: speech-library-${{ steps.pick.outputs.sha }}
+    - shell: bash
+      env:
+        NAME: ${{ steps.pick.outputs.name }}
+        SHA: ${{ steps.pick.outputs.sha }}
+      run: |
+        mkdir -p .speech-library
+        file=".speech-library/$NAME"
+        [ -f "$file" ] || curl -fL --retry 3 -o "$file" "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/$NAME"
+        # Checked on every run, cached or not.
+        got=$(sha256sum "$file" | cut -d' ' -f1)
+        if [ "$got" != "$SHA" ]; then
+          rm -f "$file"
+          echo "::error title=speech library::SHA-256 of $NAME is $got, expected $SHA"
+          exit 1
+        fi
+        dir="$PWD/.speech-library"
+        if [ "$RUNNER_OS" = Windows ]; then dir=$(cygpath -w "$dir"); fi
+        echo "SHERPA_ONNX_ARCHIVE_DIR=$dir" >> "$GITHUB_ENV"

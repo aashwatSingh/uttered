@@ -16,7 +16,6 @@ concurrency:
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: "0"
-  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
 
 jobs:
   installer:
@@ -67,6 +66,9 @@ jobs:
         with:
           shared-key: windows-release
           cache-on-failure: true
+
+      - uses: ./.github/actions/speech-library
+        if: ${{ !cancelled() && steps.ready.outputs.app == 'true' }}
 
       - name: Build the app with the e2e feature
         if: ${{ !cancelled() && steps.ready.outputs.app == 'true' }}
