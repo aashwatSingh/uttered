@@ -31,6 +31,7 @@ Rules: exactly one session at a time. Every path returns to `idle`. A press whil
 | `modelProgress` | `{ id, receivedBytes, totalBytes, phase: "downloading" \| "verifying" \| "unpacking" \| "done" \| "failed" \| "cancelled", error?: string }` |
 | `historyChanged`, `dictionaryChanged`, `snippetsChanged`, `notesChanged` | `null` |
 | `settingsChanged` | `Settings` |
+| `updateAvailable` | `UpdateInfo` |
 | `permissionsChanged` | `Permissions` |
 | `navigate` | `{ page: string }`: tray and bar ask the main window to open a page |
 
@@ -54,6 +55,8 @@ interface Settings {
   appOverrides: { app: string; category: Category }[];
   history: { keep: "forever" | "30d" | "24h" | "never"; keepAudio: boolean };
   restoreClipboard: boolean;
+  keepMicReady: boolean;            // default false. Holds the mic open for pre-roll; never on Bluetooth
+  checkForUpdates: boolean;         // default true. One request a day to the GitHub releases API
   onboarded: boolean;
 }
 type Tone = "formal" | "casual" | "veryCasual";
@@ -68,6 +71,7 @@ interface Note { id: string; title: string; body: string; updatedAt: number; pin
 interface ModelInfo { id: string; name: string; description: string; languages: string[]; downloadBytes: number; diskBytes: number; speed: 1|2|3|4|5; accuracy: 1|2|3|4|5; recommended: boolean; state: "absent" | "downloading" | "ready" | "broken"; active: boolean }
 interface Microphone { id: string; name: string; isDefault: boolean; bluetooth: boolean }
 interface Permissions { microphone: "granted" | "denied" | "unknown"; accessibility: "granted" | "denied" | "notNeeded"; platform: "macos" | "windows" | "linux"; displayServer: "x11" | "wayland" | null }
+interface UpdateInfo { current: string; latest: string | null; newer: boolean; url: string }   // url = release page
 interface AppError { code: string; message: string }   // every command rejects with this
 ```
 
@@ -103,6 +107,9 @@ interface AppError { code: string; message: string }   // every command rejects 
 | `export_data` | | path of a JSON file, or null if cancelled |
 | `preview_cleanup` | `{ raw: string, category: Category }` | `{ text: string, edits: Edit[] }` |
 | `app_info` | | `{ version, platform, dataDir, logPath }` |
+| `check_for_updates` | | `UpdateInfo`; never downloads or installs anything |
+| `set_bar_size` | `{ width: number, height: number }` | bar window only; logical pixels, clamped to 80..560 by 24..360, anchor edge stays put |
+| `set_bar_interactive` | `{ interactive: boolean }` | bar window only; false lets clicks through |
 | `open_external` | `{ url }` only https on an allow list | |
 
 Save commands take the whole object. An empty `id` means create.
@@ -111,6 +118,11 @@ Save commands take the whole object. An empty `id` means create.
 
 Parts joined by `+`, order fixed: `Fn`, `Ctrl`, `Alt`, `Shift`, `Meta`, then at most one key (`Space`, `A`, `F5`, `Escape`, ...). Sided modifiers are allowed: `AltRight`. Modifier-only shortcuts are valid.
 Defaults: macOS hold `Fn`, hands-free `Fn+Space`, command `Fn+Ctrl`, paste last `Ctrl+Meta+V`. Windows and Linux hold `Ctrl+Meta`, hands-free `Ctrl+Meta+Space`, command `Ctrl+Alt+Meta`, paste last `Alt+Shift+V`. Cancel is `Escape` and is only listened to during a session.
+
+## Command line
+
+`uttered --self-test` opens no window. It loads the native speech library, opens a database in a temporary folder, runs one clean-up, prints one line per check and exits 0, or 1 if any check failed. Installer builds run it.
+`UTTERED_FAKE_AUDIO=/path.wav` replaces the microphone. Debug builds and `--self-test` only.
 
 ## Rust crates
 

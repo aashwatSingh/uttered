@@ -138,7 +138,7 @@ Level `none` inserts the recogniser's words with no rule changes (dictionary and
 - A5 [0.1] All-zero or near-silent audio from the start: after 4 s of listening show `micSilent` naming the device (muted, wrong input, closed lid).
 - A6 [0.1] Audio with no speech is not sent to the recogniser (voice activity detection), so no invented words.
 - A7 [0.1] Bluetooth microphones are labelled; the picker suggests the built-in one. `arming` lasts as long as the headset needs; the start sound signals readiness.
-- A8 [0.1] If the microphone stream is held open for pre-roll it is opt-in, explained, and closed on sleep; the OS recording indicator behaviour is stated. Never open the mic continuously on a Bluetooth device.
+- A8 [0.1] If the microphone stream is held open for pre-roll it is opt-in (`keepMicReady`), explained, and closed on sleep; the OS recording indicator behaviour is stated. Never open the mic continuously on a Bluetooth device.
 - A9 [0.1] Another app using the mic exclusively gives `micBlocked` or `micMissing` with what to do, within 2 s. `arming` never lasts more than 5 s.
 - A10 [0.1] Any sample rate and channel count the device offers works.
 - A11 [0.1] `pauseMedia` pauses only media that is playing and resumes only what it paused.
@@ -164,7 +164,7 @@ Level `none` inserts the recogniser's words with no rule changes (dictionary and
 
 ## 13. Privacy
 
-- V1 [0.1] Audio never leaves the computer. Network use is: model downloads from the listed release host, and the AI endpoint only if the user turned polish on or used command mode.
+- V1 [0.1] Audio never leaves the computer. Network use is: model downloads from the listed release host, the AI endpoint only if the user turned polish on or used command mode, and one update check a day against the GitHub releases API, which sends nothing about the user and can be turned off (`checkForUpdates`).
 - V2 [0.1] Turning polish on says exactly what is sent (transcript, selection, app category, dictionary words) and to where.
 - V3 [0.1] No telemetry, no screenshots, no reading of window contents beyond the text around the cursor or the selection, and none from password fields.
 - V4 [0.1] Logs never contain transcripts, audio, clipboard contents or keys.
