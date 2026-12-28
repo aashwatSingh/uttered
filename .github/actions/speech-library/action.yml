@@ -18,8 +18,11 @@ runs:
             sha=26b2dcc7d07885bf3d0662c656bd6f8bdd24f83dad024fead68b1571aba052ed ;;
           *) echo "::error::no speech library listed for $RUNNER_OS"; exit 1 ;;
         esac
-        grep -q 'sherpa-onnx-sys = { version = "=2\.0\.4"' crates/engine/Cargo.toml ||
-          { echo "::error::crates/engine no longer pins sherpa-onnx-sys 2.0.4: update .github/actions/speech-library"; exit 1; }
+        # Fails only if the crate asks for another version than the one listed here.
+        if grep -E '^sherpa-onnx-sys *=' crates/engine/Cargo.toml | grep -qv '"=2\.0\.4"'; then
+          echo "::error::crates/engine pins another sherpa-onnx-sys version: update .github/actions/speech-library"
+          exit 1
+        fi
         { echo "name=$name"; echo "sha=$sha"; } >> "$GITHUB_OUTPUT"
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
