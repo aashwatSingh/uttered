@@ -1,5 +1,6 @@
 name: CI
 
+# Windows is the release. Linux is where the team develops and must stay green too.
 on:
   push:
     branches: [main]
@@ -29,7 +30,7 @@ jobs:
       matrix:
         include:
           - { name: Linux, os: ubuntu-24.04 }
-          - { name: macOS, os: macos-15 }
+          # macOS jobs come later: 0.1.0 is Windows first.
           - { name: Windows, os: windows-2025 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -101,7 +102,7 @@ jobs:
         if: ${{ !cancelled() && hashFiles('src-tauri/Cargo.toml') != '' }}
         run: node scripts/ci/run.mjs "cargo check uttered" cargo check -p uttered --all-targets
 
-      # Not on Windows: Tauri test binaries need an application manifest there.
+      # If the test binary does not start on Windows, it lacks an application manifest (build.rs).
       - name: App unit tests
-        if: ${{ !cancelled() && runner.os != 'Windows' && hashFiles('src-tauri/Cargo.toml') != '' }}
+        if: ${{ !cancelled() && hashFiles('src-tauri/Cargo.toml') != '' }}
         run: node scripts/ci/run.mjs "cargo test uttered" cargo test -p uttered
