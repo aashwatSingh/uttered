@@ -1,0 +1,42 @@
+name: Something is broken
+description: A problem with the app
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please remove private text from anything you paste here. This page is public.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Uttered version
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: For example macOS 15.5 on M2, Windows 11, Ubuntu 24.04 with Wayland.
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: App you were dictating into
+  - type: input
+    id: mic
+    attributes:
+      label: Microphone
+      description: Built in, USB, Bluetooth.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines
+      description: Optional. The log file location is shown in Settings. Read it before pasting.
+      render: text
