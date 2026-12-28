@@ -1,0 +1,105 @@
+name: Build Windows installer
+
+# Used by the end-to-end and release workflows, so both test the same setup program.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  # The C runtime is linked into the program, so a clean Windows needs no redistributable.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+
+jobs:
+  installer:
+    name: Installer
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+          package-manager-cache: false
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: windows-release
+          cache-on-failure: true
+
+      - name: Is there an app to package yet
+        id: ready
+        shell: bash
+        run: |
+          if [ -f src-tauri/tauri.conf.json ] && [ -f package.json ]; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=installer::src-tauri/tauri.conf.json is missing, so no installer was built"
+          fi
+
+      - name: Install front end packages
+        if: steps.ready.outputs.app == 'true'
+        run: node scripts/ci/run.mjs "npm ci" npm ci
+
+      # Signing is used only when both secrets exist. Without them the installer is unsigned.
+      - name: Signing certificate
+        if: steps.ready.outputs.app == 'true'
+        shell: pwsh
+        env:
+          CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $config = @{ bundle = @{ windows = @{} } }
+          if ($env:CERTIFICATE -and $env:PASSWORD) {
+            [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx", [Convert]::FromBase64String($env:CERTIFICATE))
+            $cert = Import-PfxCertificate "$env:RUNNER_TEMP\cert.pfx" Cert:\CurrentUser\My -Password (ConvertTo-SecureString $env:PASSWORD -AsPlainText -Force)
+            Remove-Item "$env:RUNNER_TEMP\cert.pfx"
+            $config.bundle.windows = @{ certificateThumbprint = $cert.Thumbprint; digestAlgorithm = "sha256"; timestampUrl = "http://timestamp.digicert.com" }
+          } else {
+            Write-Host "::notice title=signing::no certificate, the installer is unsigned"
+          }
+          $config | ConvertTo-Json -Depth 5 | Set-Content "$env:RUNNER_TEMP\signing.json"
+
+      - name: Build the installer
+        if: steps.ready.outputs.app == 'true'
+        shell: bash
+        run: |
+          node scripts/ci/run.mjs "tauri build" npm run tauri build -- --bundles nsis \
+            --config scripts/windows/tauri.windows-release.json --config "${RUNNER_TEMP//\\//}/signing.json"
+
+      - name: Size and contents
+        if: steps.ready.outputs.app == 'true'
+        shell: bash
+        run: |
+          setup=$(ls target/release/bundle/nsis/*-setup.exe)
+          size=$(stat -c %s "$setup")
+          echo "::notice title=installer size::$(basename "$setup") is $((size / 1024 / 1024)) MB"
+          test "$size" -lt $((60 * 1024 * 1024)) || { echo "::error::installer is over 60 MB"; exit 1; }
+          node scripts/windows/check-imports.mjs target/release/uttered.exe
+
+      - name: Install, upgrade and uninstall
+        if: steps.ready.outputs.app == 'true'
+        shell: pwsh
+        run: |
+          $setup = (Get-Item target\release\bundle\nsis\*-setup.exe).FullName
+          $skip = -not (Select-String -Path src-tauri\src\*.rs, src-tauri\src\*\*.rs -Pattern '--self-test' -SimpleMatch -Quiet -ErrorAction SilentlyContinue)
+          ./scripts/windows/installer-test.ps1 -Installer $setup -SkipSelfTest:$skip
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: steps.ready.outputs.app == 'true'
+        with:
+          name: windows-installer
+          path: target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error

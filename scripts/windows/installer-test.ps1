@@ -1,0 +1,82 @@
+# Installs the real setup program silently, checks the result, upgrades over a running
+# copy, uninstalls and looks for leftovers.
+#   installer-test.ps1 -Installer <setup.exe> [-SkipSelfTest]
+param([Parameter(Mandatory)][string]$Installer, [switch]$SkipSelfTest)
+$ErrorActionPreference = "Stop"
+$script:failures = @()
+function Check($ok, $what) {
+  if ($ok) { Write-Host "ok    $what" } else { Write-Host "FAIL  $what"; $script:failures += $what }
+}
+function Run($file, $arguments, $seconds) {
+  $p = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
+  if (-not $p.WaitForExit($seconds * 1000)) { $p.Kill(); throw "$file $arguments did not finish in $seconds s" }
+  return $p.ExitCode
+}
+function UninstallEntry($hive) {
+  Get-ItemProperty "${hive}:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
+    Where-Object { $_.DisplayName -eq "Uttered" }
+}
+
+try {
+  Check ((Run $Installer "/S" 300) -eq 0) "silent install exits 0 without elevation prompts"
+  $entry = UninstallEntry HKCU
+  Check ($null -ne $entry) "per-user entry in Installed apps"
+  Check ($null -eq (UninstallEntry HKLM)) "nothing registered for all users"
+  if ($null -eq $entry) { throw "not installed" }
+  $dir = $entry.InstallLocation.Trim('"')
+  Check ($dir.StartsWith($env:LOCALAPPDATA)) "installed under the user profile: $dir"
+  $exe = Join-Path $dir "uttered.exe"
+  Check (Test-Path $exe) "uttered.exe is there"
+  $menu = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter "Uttered.lnk" -ErrorAction SilentlyContinue
+  Check ($null -ne $menu) "Start menu entry"
+  $info = (Get-Item $exe).VersionInfo
+  Check ($info.ProductName -eq "Uttered" -and $info.ProductVersion) "version info: $($info.ProductName) $($info.ProductVersion)"
+
+  node "$PSScriptRoot\check-imports.mjs" $dir
+  Check ($LASTEXITCODE -eq 0) "no runtime missing on a clean Windows"
+
+  if ($SkipSelfTest) {
+    Write-Host "::warning title=self test::the app has no --self-test yet, so it was not run"
+  } else {
+    $log = Join-Path $env:RUNNER_TEMP "self-test.txt"
+    $p = Start-Process -FilePath $exe -ArgumentList "--self-test" -WorkingDirectory $env:TEMP -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+    $done = $p.WaitForExit(120000)
+    if (-not $done) { $p.Kill() }
+    $text = (Get-Content $log, "$log.err" -ErrorAction SilentlyContinue) -join "`n"
+    Write-Host $text
+    Write-Host "::notice title=self test output::$($text -replace '%','%25' -replace "`r?`n",'%0A')"
+    Check ($done -and $p.ExitCode -eq 0) "--self-test from the installed folder exits 0"
+  }
+
+  $app = Start-Process -FilePath $exe -PassThru
+  Start-Sleep -Seconds 8
+  Check (-not $app.HasExited) "app starts and keeps running"
+  Check ((Run $Installer "/S" 300) -eq 0) "upgrade over a running copy exits 0"
+  Check (Test-Path $exe) "uttered.exe still there after upgrade"
+  Check (@(UninstallEntry HKCU).Count -eq 1) "still one entry after upgrade"
+
+  Start-Process -FilePath $exe | Out-Null
+  Start-Sleep -Seconds 5
+  # The uninstaller copies itself elsewhere and returns at once, so wait for the folder.
+  Run (Join-Path $dir "uninstall.exe") "/S" 120 | Out-Null
+  for ($i = 0; $i -lt 60 -and (Test-Path $exe); $i++) { Start-Sleep -Seconds 1 }
+  Start-Sleep -Seconds 3
+  Check (-not (Test-Path $dir)) "install folder removed"
+  if (Test-Path $dir) { Get-ChildItem $dir -Recurse | ForEach-Object { Write-Host "left: $($_.FullName)" } }
+  Check ($null -eq (UninstallEntry HKCU)) "entry removed from Installed apps"
+  Check (-not (Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter "Uttered.lnk" -ErrorAction SilentlyContinue)) "Start menu entry removed"
+  $run = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).Uttered
+  Check (-not $run) "no open-at-login entry left"
+  Check (-not (Get-Process uttered -ErrorAction SilentlyContinue)) "no process left"
+  foreach ($base in $env:APPDATA, $env:LOCALAPPDATA) {
+    Get-ChildItem $base -Directory -Filter "*uttered*" | ForEach-Object { Write-Host "kept (user data, deleted only when asked): $($_.FullName)" }
+  }
+} catch {
+  $script:failures += "$_"
+}
+
+if ($script:failures.Count) {
+  Write-Host "::error title=installer test failed::$($script:failures -join '%0A')"
+  exit 1
+}
+Write-Host "::notice title=installer::install, upgrade and uninstall passed"
