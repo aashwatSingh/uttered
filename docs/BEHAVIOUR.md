@@ -45,7 +45,7 @@ Words used here: **tap** = key released less than 300 ms after it went down. **S
 
 ## 3. Inserting text
 
-- I1 [0.1] Text goes into the control that has focus when insertion happens. If the focused app changed since recording started, it goes to the current one and history records both facts it knows (app at insert).
+- I1 [0.1] Text goes into the control that has focus when insertion happens. If the focused app changed since recording started, it goes to the current one, and history records the app the text landed in (style still follows Y1).
 - I2 [0.1] Insertion is by clipboard paste. Multi-line and non-Latin text arrive exactly, on every keyboard layout (QWERTY, Dvorak, AZERTY, Cyrillic): the paste chord is sent so that the app receives Paste.
 - I3 [0.1] Modifiers still physically held from the shortcut are released, or waited for (up to 1 s), before the paste chord is sent.
 - I4 [0.1] With `restoreClipboard` on, the previous clipboard (text, and image and rich text where the OS allows) is put back no sooner than 500 ms after the paste chord, so slow apps paste the dictation and not the old clipboard. Remote desktop and virtual machine windows get 2 s.
@@ -54,7 +54,7 @@ Words used here: **tap** = key released less than 300 ms after it went down. **S
 - I7 [0.1] The transient paste is marked so clipboard history and cloud sync skip it (Windows and macOS conventions).
 - I8 [0.1] No focused text field, or the OS says it cannot be written to: nothing is sent to the app; state is `copied` with `noTextField`, and the transcript stays on the clipboard. If field detection is impossible on a platform, Uttered pastes and keeps Paste last available.
 - I9 [0.1] Password fields and macOS secure input: Uttered does not read the field, does not paste, and shows `copied`/`insertFailed` naming the reason. The history entry for that session stores no text or audio. A clipboard copy is marked concealed.
-- I10 [0.1] Terminals get the right chord (`Ctrl+Shift+V` in Linux terminals, `Cmd+V` on macOS, `Ctrl+V` in Windows Terminal) and never receive a trailing newline unless "press enter" was said. Multi-line dictation is pasted with bracketed paste behaviour left to the terminal; in a terminal, newlines added by clean-up (lists, paragraphs) are replaced by spaces.
+- I10 [0.1] Terminals get the right chord (`Ctrl+Shift+V` in Linux terminals, `Cmd+V` on macOS, `Ctrl+V` in Windows Terminal) and never receive a trailing newline unless "press enter" was said. In a terminal, newlines added by clean-up (lists, paragraphs) are replaced by spaces, so no line runs by itself.
 - I11 [0.1] Pasting into an elevated window on Windows from a normal Uttered fails: show `copied`/`insertFailed` with the advice to run Uttered as administrator.
 - I12 [0.1] Paste last shortcut and tray item insert the last successful transcript again. It works after restart if history is kept. It waits for the shortcut keys to be released.
 - I13 [0.1] When the text before the cursor is readable: add one space if it ends in a letter, digit or closing punctuation; add none at the start of a line or after an opening bracket or quote; lowercase the first letter when it continues a sentence (not for "I", acronyms or dictionary names); drop the final period when text follows mid-sentence.
