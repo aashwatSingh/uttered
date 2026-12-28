@@ -14,11 +14,15 @@ type SessionState =
   | { kind: "transcribing"; mode: Mode }
   | { kind: "polishing"; mode: Mode }
   | { kind: "inserted"; words: number; entryId: string } // shown ~1.2 s, then idle
-  | { kind: "copied"; text: string; entryId: string; reason: "noTextField" | "insertFailed" } // stays until dismissed or 8 s
+  | { kind: "copied"; text: string; entryId: string; reason: CopiedReason } // stays until dismissed or 8 s
   | { kind: "cancelled"; canUndo: boolean }              // shown ~4 s with Undo
-  | { kind: "notice"; code: NoticeCode; message: string; action?: "openSettings" | "openModels" | "openPermissions" | "retry"; entryId?: string };
-type NoticeCode = "nothingHeard" | "tooShort" | "micMissing" | "micBlocked" | "micLost" | "micSilent" | "modelMissing" | "modelFailed" | "accessibility" | "polishFailed" | "noSelection" | "busy" | "internal";
+  | { kind: "notice"; code: NoticeCode; message: string; action?: "openSettings" | "openPolish" | "openModels" | "openPermissions" | "retry"; entryId?: string };
+type CopiedReason = "noTextField" | "insertFailed" | "passwordField" | "elevatedWindow" | "focusChanged" | "selectionChanged" | "micLost" | "noPasteTool";
+type NoticeCode = "nothingHeard" | "tooShort" | "micMissing" | "micBlocked" | "micLost" | "micSilent" | "modelMissing" | "modelFailed" | "accessibility" | "polishFailed" | "polishNotSetUp" | "micFallback" | "noSelection" | "busy" | "internal";
 ```
+
+For `passwordField` the `text` is empty and `entryId` is empty: nothing about that session is stored or shown.
+`polishFailed` and `micFallback` are side notices: the text is still inserted, and the notice follows `inserted`.
 
 Rules: exactly one session at a time. Every path returns to `idle`. A press while `transcribing` queues a new session rather than being dropped.
 
@@ -130,7 +134,8 @@ Defaults: macOS hold `Fn`, hands-free `Fn+Space`, command `Fn+Ctrl`, paste last 
 // crates/text (no I/O, no async, no platform code)
 pub fn clean(raw: &str, opts: &CleanOptions) -> CleanResult;   // never panics, always terminates in linear-ish time
 pub struct CleanResult { pub text: String, pub edits: Vec<Edit>, pub press_enter: bool }
-// CleanOptions: cleanup flags, tone, category, dictionary, snippets, language
+// CleanOptions: cleanup flags, tone, category, dictionary, snippets, language, terminal: bool
+pub fn join(before: Option<&str>, text: &str, after: Option<&str>, opts: &CleanOptions) -> String; // spacing, capitals and final stop at the cursor (I13, I14). None = could not be read. Shell reads the surroundings and calls this last
 
 // crates/engine
 pub trait Recognizer: Send { fn transcribe(&mut self, pcm16k: &[f32], hints: &Hints) -> Result<Transcript, EngineError>; }
