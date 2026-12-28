@@ -3,5 +3,11 @@ name = "uttered-text"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Turns raw speech recogniser output into the text the speaker meant to write."
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+serde_json = "1"
