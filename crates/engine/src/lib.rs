@@ -65,12 +65,17 @@
 
 mod devices;
 mod error;
+mod files;
 mod gate;
+mod level;
+mod native;
 mod recognizer;
 mod recorder;
+mod resample;
 mod source;
 mod spool;
 mod store;
+mod system;
 mod transcriber;
 
 pub use devices::{list_microphones, Microphone};
@@ -80,11 +85,12 @@ pub use recognizer::{load, Hints, Recognizer, Transcript};
 pub use recorder::{
     AudioTap, EventSink, Level, Recorder, RecorderConfig, RecorderEvent, Recording, BANDS,
 };
-pub use source::{AudioSource, Format, SourceEvent, SourceSink, WavSource};
+pub use source::{AudioSource, Opened, SourceReporter, SourceSink, WavSource};
 pub use spool::{read_wav, recover_recordings, RecoveredRecording};
 pub use store::{
     CancelToken, DownloadProgress, InstalledModel, ModelInfo, ModelState, ModelStore, Phase,
 };
+pub use system::{microphone_access, MicrophoneAccess};
 pub use transcriber::{Live, Transcriber};
 
 /// Sample rate of all audio after the recorder: 16 kHz mono, `f32` in -1..1.
