@@ -106,6 +106,10 @@ jobs:
         if: ${{ !cancelled() && hashFiles('crates/engine/Cargo.toml') != '' }}
         run: node scripts/ci/run.mjs "cargo test uttered-engine" cargo test -p uttered-engine --lib
 
+      - name: App core tests
+        if: ${{ !cancelled() && hashFiles('src-tauri/core/Cargo.toml') != '' }}
+        run: node scripts/ci/run.mjs "cargo test uttered-core" cargo test -p uttered-core
+
       - name: App compile check
         if: ${{ !cancelled() && hashFiles('src-tauri/Cargo.toml') != '' }}
         run: node scripts/ci/run.mjs "cargo check uttered" cargo check -p uttered --all-targets

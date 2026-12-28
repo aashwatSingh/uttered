@@ -3,10 +3,8 @@
     "active": true,
     "publisher": "Aashwat Singh",
     "copyright": "Copyright (c) 2026 Aashwat Singh",
-    "shortDescription": "Hold a key, talk, and clean text appears where your cursor is.",
     "windows": {
       "webviewInstallMode": { "type": "embedBootstrapper", "silent": true },
-      "allowDowngrades": true,
       "nsis": {
         "installMode": "currentUser",
         "installerHooks": "../scripts/windows/installer-hooks.nsh"
