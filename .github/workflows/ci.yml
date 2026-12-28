@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-24.04 }
+          - { name: macOS, os: macos-15 }
+          - { name: Windows, os: windows-2025 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Linux build packages
+        if: runner.os == 'Linux'
+        run: ./scripts/setup-linux.sh
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+          package-manager-cache: false
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc -V
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+
+      # The front end is built first: Tauri reads its output when src-tauri is compiled.
+      - name: Install front end packages
+        id: npm
+        if: hashFiles('package.json') != ''
+        shell: bash
+        run: |
+          if [ -f package-lock.json ]; then
+            node scripts/ci/run.mjs "npm ci" npm ci
+          else
+            echo "::warning::package-lock.json is missing, so the build is not reproducible"
+            node scripts/ci/run.mjs "npm install" npm install --no-audit --no-fund
+          fi
+
+      - name: Front end type check
+        if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
+        shell: bash
+        run: |
+          if node -e 'process.exit(require("./package.json").scripts?.typecheck ? 0 : 1)'; then
+            node scripts/ci/run.mjs "type check" npm run typecheck
+          elif [ -f tsconfig.json ]; then
+            node scripts/ci/run.mjs "type check" npx tsc --noEmit
+          else
+            echo "::notice::no type check yet"
+          fi
+
+      - name: Front end tests
+        if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
+        run: node scripts/ci/run.mjs "front end tests" npm test --if-present
+
+      - name: Front end build
+        if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
+        run: node scripts/ci/run.mjs "front end build" npm run build --if-present
+
+      - name: Text crate tests
+        if: ${{ !cancelled() && hashFiles('crates/text/Cargo.toml') != '' }}
+        run: node scripts/ci/run.mjs "cargo test uttered-text" cargo test -p uttered-text
+
+      - name: Engine crate unit tests
+        if: ${{ !cancelled() && hashFiles('crates/engine/Cargo.toml') != '' }}
+        run: node scripts/ci/run.mjs "cargo test uttered-engine" cargo test -p uttered-engine --lib
+
+      - name: App compile check
+        if: ${{ !cancelled() && hashFiles('src-tauri/Cargo.toml') != '' }}
+        run: node scripts/ci/run.mjs "cargo check uttered" cargo check -p uttered --all-targets
+
+      # Not on Windows: Tauri test binaries need an application manifest there.
+      - name: App unit tests
+        if: ${{ !cancelled() && runner.os != 'Windows' && hashFiles('src-tauri/Cargo.toml') != '' }}
+        run: node scripts/ci/run.mjs "cargo test uttered" cargo test -p uttered
