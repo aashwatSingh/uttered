@@ -1,0 +1,4 @@
+# Windows: link the C runtime into uttered.exe, matching the static (/MT) speech
+# library, so nothing extra has to be installed or shipped beside the app.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
