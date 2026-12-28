@@ -86,7 +86,13 @@ jobs:
 
       - name: Front end tests
         if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
-        run: node scripts/ci/run.mjs "front end tests" npm test --if-present
+        shell: bash
+        run: |
+          if [ -n "$(find src tests -name '*.test.ts' -o -name '*.test.tsx' 2>/dev/null)" ]; then
+            node scripts/ci/run.mjs "front end tests" npm test --if-present
+          else
+            echo "::notice::no front end tests yet"
+          fi
 
       - name: Front end build
         if: ${{ !cancelled() && steps.npm.outcome == 'success' }}

@@ -26,6 +26,8 @@ jobs:
     name: Real keys, real windows
     runs-on: windows-2025
     timeout-minutes: 90
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -96,3 +98,20 @@ jobs:
             e2e-results/**/*.txt
             e2e-results/**/*.json
             e2e-results/**/*.log
+
+      # Artifact downloads do not work from every network, so the latest results are also
+      # put on a branch: git fetch origin ci-results
+      - name: Publish results to the ci-results branch
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p e2e-results && cd e2e-results
+          rm -rf .git
+          rm -f app/*.wav harness/*.wav
+          printf 'run %s\ncommit %s\n%s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" "$(date -u)" > run.txt
+          git init -q -b ci-results
+          git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "End-to-end results for ${GITHUB_SHA:0:7}"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-results
