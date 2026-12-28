@@ -4,6 +4,14 @@ Uttered is a desktop dictation app. Hold a key, talk, let go, and clean text app
 
 It covers the same job as Wispr Flow with its own name, look, wording and code. Nothing (art, sounds, copy, code) is taken from that product.
 
+## Scope of 0.1.0: Windows first
+
+- **Windows 10 and 11, x64** is the release. It blocks on everything below.
+- **Linux** is the test bed the team develops on. It must keep building and passing tests. Installers for it are a bonus, never a reason to delay.
+- **macOS** is paused. Keep code that already exists behind `cfg`, don't write more, don't test it, don't build installers for it. No design choice may make it impossible later.
+
+A Windows release needs proof from Windows itself: an end-to-end job on a GitHub Windows runner that installs the app, presses the real shortcut, feeds recorded speech, and checks the text that lands in another program.
+
 ## Targets
 
 | What | Target |
