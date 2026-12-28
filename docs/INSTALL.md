@@ -1,0 +1,51 @@
+# Installing Uttered on Windows
+
+Needs Windows 10 or 11, 64-bit, a microphone, and a few gigabytes of free disk for the
+program and a speech model.
+
+## Install
+
+1. From the [latest release](https://github.com/aashwatSingh/uttered/releases/latest),
+   download the file ending in `-setup.exe`.
+2. Run it. If Windows says "Windows protected your PC", click **More info**, then
+   **Run anyway**.
+3. Uttered installs for your user only and adds a Start menu entry.
+
+If your computer has no Microsoft WebView2 (some Windows 10 machines), the installer
+fetches it from Microsoft, which needs a connection.
+
+## Check the download
+
+In PowerShell, in the folder with the file:
+
+```powershell
+Get-FileHash .\Uttered_*-setup.exe -Algorithm SHA256
+```
+
+Compare the result with the line in `SHA256SUMS.txt` from the same release. If you have
+the GitHub command line tool, you can also check that the file was built by this
+repository:
+
+```powershell
+gh attestation verify .\Uttered_<version>_x64-setup.exe --repo aashwatSingh/uttered
+```
+
+## Microphone
+
+If Uttered hears nothing, open Windows Settings, Privacy & security, Microphone, and turn
+on both "Microphone access" and "Let desktop apps access your microphone".
+
+## Update
+
+Download the newer installer and run it. A running copy is closed first. Settings, history
+and models stay.
+
+## Uninstall
+
+Windows Settings, Apps, Installed apps, Uttered, Uninstall. To remove your history,
+settings and models too, tick the box in the uninstaller.
+
+## Linux
+
+If a release has Linux packages, they have not been tried on real desktops. On Wayland,
+pasting into other apps depends on a helper tool; Uttered says which one if it is missing.
