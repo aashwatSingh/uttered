@@ -179,7 +179,7 @@ pub(crate) struct Chunker {
 }
 
 /// A pause this long is reported: the person may be done.
-const PAUSE: usize = windows(260);
+const PAUSE: usize = windows(200);
 /// Speech between two reports, so that slow talkers do not keep the computer busy.
 const REPORT_EVERY: usize = windows(500);
 /// Kept on both sides of a cut through running speech.

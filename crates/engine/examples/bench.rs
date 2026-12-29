@@ -8,7 +8,7 @@
 //!   --conditions a,b  clean, noise, whisper, clipped, 8k, 44k, 48k, 96k, stereo
 //!   --threads N       processor threads for the model
 //!   --hints a,b       listen for these words
-//!   --live SECONDS    time from key release to text for dictations of this length
+//!   --live a,b        time from key release to text for dictations of so many seconds
 //!   --out FILE        writes every result as: model, condition, set, said, heard
 //! ```
 //!
@@ -45,7 +45,10 @@ fn main() -> Result<()> {
     };
     let hints = Hints { words: list("--hints").unwrap_or_default(), language: None };
     let speech = option("--speech").map(|file| read_speech(Path::new(&file), list("--sets")));
-    let conditions = list("--conditions").unwrap_or_else(|| vec!["clean".into()]);
+    let conditions = list("--conditions").unwrap_or_else(|| {
+        // Asking for times only should not take minutes.
+        if option("--live").is_some() { vec![] } else { vec!["clean".into()] }
+    });
     let mut out = option("--out").map(|p| std::fs::File::create(p).expect("cannot write --out"));
 
     for (id, folder) in MODELS {
@@ -71,7 +74,9 @@ fn main() -> Result<()> {
             }
             for seconds in list("--live").unwrap_or_default() {
                 let seconds: f32 = seconds.parse().expect("--live takes seconds");
-                measure_live(&transcriber, speech, seconds, &hints)?;
+                for mid_word in [false, true] {
+                    measure_live(&transcriber, speech, seconds, mid_word, &hints)?;
+                }
             }
         }
     }
@@ -136,11 +141,13 @@ fn measure_accuracy(
 }
 
 /// Plays speech into a real recorder at normal speed and times what comes after
-/// the key goes up.
+/// the key goes up: just after the last word, as people do, or in the middle of
+/// a word, which is the worst moment.
 fn measure_live(
     transcriber: &Transcriber,
     speech: &[Clip],
     seconds: f32,
+    mid_word: bool,
     hints: &Hints,
 ) -> Result<()> {
     let dir = std::env::temp_dir().join("uttered-bench");
@@ -154,7 +161,9 @@ fn measure_live(
             pcm.extend(read_wav(&clip.path)?);
             pcm.extend((0..4_000).map(|i| ((i * 7_919) % 101) as f32 * 1e-5));
         }
-        pcm.truncate((seconds * 16_000.0) as usize);
+        if mid_word {
+            pcm.truncate((seconds * 16_000.0) as usize);
+        }
         let length = Duration::from_secs_f32(pcm.len() as f32 / 16_000.0);
         let source = WavSource::from_samples(pcm, 16_000, 1, 1.0);
         let mut recorder =
@@ -171,7 +180,8 @@ fn measure_live(
     }
     waits.sort();
     println!(
-        "  {seconds:.0} s dictation: text {} ms after release (best {}, worst {}), of which {} ms still recording",
+        "  {seconds:.0} s dictation, released {}: text after {} ms (best {}, worst {}), {} of them still recording",
+        if mid_word { "in mid word" } else { "after the last word" },
         waits[2].0.as_millis(),
         waits[0].0.as_millis(),
         waits[4].0.as_millis(),

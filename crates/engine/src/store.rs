@@ -141,9 +141,10 @@ impl ModelStore {
 
     /// Id of the model to offer first to somebody who speaks `language`: a
     /// BCP-47 code such as `en-GB`, the system language if the person chose
-    /// none. `None` when it is not known.
+    /// none. `None` when it is not known. Computers with few processor cores get
+    /// a smaller model where there is one.
     pub fn recommended_id(&self, language: Option<&str>) -> &'static str {
-        catalogue::recommended(language)
+        catalogue::recommended(language, crate::system::cores())
     }
 
     /// Every known model with its state. `active_id` sets the `active` flag and

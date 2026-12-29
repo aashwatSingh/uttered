@@ -69,6 +69,7 @@ const WHISPER: &[&str] = &[
 ];
 
 pub(crate) const ENGLISH: &str = "parakeet-v2";
+pub(crate) const ENGLISH_SMALL: &str = "parakeet-small";
 pub(crate) const MULTILINGUAL: &str = "parakeet-ultra";
 
 pub(crate) static MODELS: &[ModelSpec] = &[
@@ -121,7 +122,7 @@ pub(crate) static MODELS: &[ModelSpec] = &[
         credit: "Parakeet Ultra by Moondream, based on Parakeet TDT 0.6b v3 by NVIDIA, CC BY 4.0, converted by the sherpa-onnx project",
     },
     ModelSpec {
-        id: "parakeet-small",
+        id: ENGLISH_SMALL,
         name: "Parakeet Small",
         description: "English. A quarter of the download and several times faster. Good for older computers.",
         languages: &["en"],
@@ -187,12 +188,14 @@ pub(crate) fn find(id: &str) -> Option<&'static ModelSpec> {
     MODELS.iter().find(|m| m.id == id)
 }
 
-/// The best model for somebody who speaks `language` (BCP-47, any region).
-/// `None` or an unknown language gets the multilingual one.
-pub(crate) fn recommended(language: Option<&str>) -> &'static str {
+/// The best model for somebody who speaks `language` (BCP-47, any region) on a
+/// computer with `cores` processor cores. `None` or an unknown language gets the
+/// multilingual one.
+pub(crate) fn recommended(language: Option<&str>, cores: usize) -> &'static str {
     let code = language.unwrap_or("").split(['-', '_']).next().unwrap_or("").to_lowercase();
     if code == "en" {
-        return ENGLISH;
+        // With fewer cores, the large model makes people wait after every sentence.
+        return if cores < 4 { ENGLISH_SMALL } else { ENGLISH };
     }
     let speaks = |id| find(id).is_some_and(|m| m.languages.contains(&code.as_str()));
     if !speaks(MULTILINGUAL) && speaks("whisper-turbo") {
@@ -224,13 +227,18 @@ mod tests {
     }
 
     #[test]
-    fn recommends_by_language() {
-        assert_eq!(recommended(Some("en-GB")), ENGLISH);
-        assert_eq!(recommended(Some("en_US")), ENGLISH);
-        assert_eq!(recommended(Some("de")), MULTILINGUAL);
-        assert_eq!(recommended(Some("ja-JP")), "whisper-turbo");
-        assert_eq!(recommended(Some("xx")), MULTILINGUAL);
-        assert_eq!(recommended(Some("auto")), MULTILINGUAL);
-        assert_eq!(recommended(None), MULTILINGUAL);
+    fn recommends_by_language_and_computer() {
+        for (language, cores, id) in [
+            (Some("en-GB"), 8, ENGLISH),
+            (Some("en_US"), 4, ENGLISH),
+            (Some("en"), 2, ENGLISH_SMALL),
+            (Some("de"), 2, MULTILINGUAL),
+            (Some("ja-JP"), 8, "whisper-turbo"),
+            (Some("xx"), 8, MULTILINGUAL),
+            (Some("auto"), 8, MULTILINGUAL),
+            (None, 8, MULTILINGUAL),
+        ] {
+            assert_eq!(recommended(language, cores), id, "{language:?} on {cores} cores");
+        }
     }
 }

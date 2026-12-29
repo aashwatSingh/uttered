@@ -25,12 +25,16 @@ pub(crate) fn is_bluetooth_endpoint(id: &str) -> bool {
     imp::is_bluetooth_endpoint(id)
 }
 
+/// Real processor cores this app may use.
+pub(crate) fn cores() -> usize {
+    let logical = std::thread::available_parallelism().map_or(2, |n| n.get());
+    num_cpus::get_physical().clamp(1, logical)
+}
+
 /// Processor threads that help with recognition.
 pub(crate) fn decode_threads() -> i32 {
-    let logical = std::thread::available_parallelism().map_or(2, |n| n.get());
-    let physical = num_cpus::get_physical().clamp(1, logical);
-    // More than this no longer helps, and the rest of the computer stays responsive.
-    physical.min(MAX_THREADS) as i32
+    // More than this hardly helps, and the rest of the computer stays responsive.
+    cores().min(MAX_THREADS) as i32
 }
 
 const MAX_THREADS: usize = 4;
