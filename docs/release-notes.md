@@ -1,10 +1,31 @@
-The first release of Uttered, for Windows 10 and 11 (64-bit).
+Hold a key, talk, let go: clean text appears where your cursor is, in any app. This is the first release, for Windows 10 and 11 (64-bit).
 
-Download `Uttered-Setup.exe` below and run it. It installs for your user
-only and does not ask for administrator rights.
+**Download `Uttered-Setup.exe` below and open it.** You choose the folder. It needs no administrator and no account.
 
-The installer is not signed yet, so Windows SmartScreen may say "Windows protected your
-PC". Choose "More info", then "Run anyway". You can check the download against
-`Uttered-Setup.exe.sha256` first. See [how to install](https://github.com/aashwatSingh/uttered/blob/main/docs/INSTALL.md).
+The installer is not signed, so Windows may say "Windows protected your PC". Click **More info**, then **Run anyway**. To check the file first, compare it with `Uttered-Setup.exe.sha256`. [How to install](https://github.com/aashwatSingh/uttered/blob/main/docs/INSTALL.md)
 
-Mac: not yet. Linux packages, when attached, are untested on real desktops.
+## What it does
+
+- Turns speech into text on your own computer. It works offline once a speech model is downloaded.
+- Tidies what you said: "um" and false starts go, "at two, actually three" becomes "at three", and lists and numbers are written properly. History shows what you said beside what was written.
+- Hold to talk, or go hands-free.
+- Your own dictionary, snippets, notes, and a writing style for each kind of app.
+- Light and dark.
+- Optional AI polish and spoken editing commands, with a provider you choose. Off until you set it up.
+
+## Not tested yet
+
+Every version is tested on real Windows with recorded speech, real key presses and real windows. These have not been tried:
+
+- Real microphones, Bluetooth headsets included
+- Remote Desktop, and several screens at different zoom levels
+- Pausing music in real players while you dictate
+- Real people's accents and rooms, beyond recorded samples
+
+If something goes wrong, please [open an issue](https://github.com/aashwatSingh/uttered/issues). Say which app you were typing in. Please don't paste anything private.
+
+## Good to know
+
+- Clean-up rules are written for English. Other languages get simpler clean-up.
+- It does not type into password fields, or into apps that run as administrator.
+- Mac: not yet. Linux packages, when attached, are untested on real desktops.
