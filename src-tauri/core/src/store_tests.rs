@@ -23,7 +23,7 @@ fn heard(text: &str) -> HistoryEntry {
         status: Status::Ok,
         error: None,
         has_audio: false,
-        edits: vec![Edit { kind: EditKind::Filler, from: "um".into(), to: "".into() }],
+        edits: vec![Edit { kind: EditKind::Filler, from: "um".into(), to: "".into(), at: Some(0) }],
     }
 }
 

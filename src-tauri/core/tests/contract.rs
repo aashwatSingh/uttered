@@ -64,7 +64,8 @@ fn json_fields(v: &Value, nested: &Names) -> Names {
 }
 
 fn check(name: &str, value: impl Serialize) {
-    let want = fields(body(&format!("interface {name} ")));
+    let want: Names =
+        fields(body(&format!("interface {name} "))).iter().map(|f| f.replace('?', "")).collect();
     let got = json_fields(&serde_json::to_value(value).unwrap(), &want);
     assert_eq!(got, want, "{name}");
 }
@@ -154,7 +155,7 @@ fn session_states_have_the_same_shape() {
 #[test]
 fn interfaces_have_the_same_fields() {
     check("Settings", Settings::default());
-    check("Edit", Edit { kind: EditKind::Filler, from: "a".into(), to: "b".into() });
+    check("Edit", Edit { kind: EditKind::Filler, from: "a".into(), to: "b".into(), at: Some(0) });
     check("Note", Note { id: "".into(), title: "".into(), body: "".into(), updated_at: 0, pinned: false });
     check("Snippet", Snippet { id: "".into(), trigger: "".into(), expansion: "".into(), created_at: 0 });
     check("AppError", AppError::new("a", "b"));

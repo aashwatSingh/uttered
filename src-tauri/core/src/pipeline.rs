@@ -382,7 +382,7 @@ impl Core {
         match polish::tidy(&self.provided(settings), &out.text, &ctx) {
             Ok(better) => {
                 if better != out.text {
-                    out.edits.push(Edit { kind: EditKind::Polish, from: out.text, to: better.clone() });
+                    out.edits.push(Edit { kind: EditKind::Polish, from: out.text, to: better.clone(), at: None });
                     out.text = better;
                 }
                 out.polished = true;
@@ -830,7 +830,7 @@ fn convert<A: serde::Serialize, B: serde::de::DeserializeOwned + Default>(a: &A)
 
 pub(crate) fn edit(e: &uttered_text::Edit) -> Edit {
     let kind = serde_json::to_value(e.kind).ok().and_then(|v| serde_json::from_value(v).ok());
-    Edit { kind: kind.unwrap_or(EditKind::Style), from: e.from.clone(), to: e.to.clone() }
+    Edit { kind: kind.unwrap_or(EditKind::Style), from: e.from.clone(), to: e.to.clone(), at: Some(e.at) }
 }
 
 fn internal() -> Notice {

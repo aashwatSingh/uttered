@@ -275,6 +275,9 @@ pub struct Edit {
     pub kind: EditKind,
     pub from: String,
     pub to: String,
+    /// Where `from` starts in the raw text, as a JavaScript string index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
