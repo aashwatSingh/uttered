@@ -123,8 +123,9 @@ internal static class Program
             case "screenshot": Screenshot(Str(r, "path")); return true;
             case "windows": return Windows(r.GetProperty("pid").GetInt32());
             case "focusClass": return FocusClass(Str(r, "className"));
-            case "focusTitle": return FocusWindow(h => Title(h).StartsWith(Str(r, "prefix")), Str(r, "prefix"));
-            case "title": { var window = Find(h => Title(h).StartsWith(Str(r, "prefix"))); return window == IntPtr.Zero ? "" : Title(window); }
+            case "focusTitle": return FocusWindow(h => Title(h).Contains(Str(r, "prefix")), Str(r, "prefix"));
+            case "title": { var window = Find(h => Title(h).Contains(Str(r, "prefix"))); return window == IntPtr.Zero ? "" : Title(window); }
+            case "launch": return Process.Start(new ProcessStartInfo(Str(r, "file"), Str(r, "arguments")) { UseShellExecute = true }).Id;
             case "close": PostMessage((IntPtr)r.GetProperty("hwnd").GetInt64(), 0x0010, IntPtr.Zero, IntPtr.Zero); return true;
             case "backdrop": { var on = r.GetProperty("on").GetBoolean(); return Ui(() => Backdrop(on)); }
             case "paint": return Paint(Int(r, "x"), Int(r, "y"), Int(r, "w"), Int(r, "h"), Str(r, "path"));

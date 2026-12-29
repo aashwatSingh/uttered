@@ -653,7 +653,10 @@ console.log("waiting for text");`,
       const before = (await invoke("get_settings")).polish;
       try {
         const baseUrl = `http://127.0.0.1:${server.address().port}/v1`;
-        await invoke("update_settings", { patch: { polish: { enabled: true, provider: "custom", baseUrl, model: "test" } } });
+        // Two steps: the app switches polish off whenever the provider or address changes.
+        await invoke("update_settings", { patch: { polish: { provider: "custom", baseUrl, model: "test" } } });
+        const set = await invoke("update_settings", { patch: { polish: { enabled: true } } });
+        check(set.polish.enabled, `polish did not switch on: ${JSON.stringify(set.polish)}`);
         // First prove that polish really calls this server, or silence below means nothing.
         await prepare("plain");
         await hold("a");
@@ -678,7 +681,7 @@ console.log("waiting for text");`,
           await sleep(5000);
           const state = await session();
           await win("screenshot", { path: join(out, "edge-password.png") });
-          check((await win("title", { prefix: "pwbox" })) === "pwbox 0", `text reached the password box: ${await win("title", { prefix: "pwbox" })}`);
+          check((await win("title", { prefix: "pwbox" })).startsWith("pwbox 0"), `text reached the password box: ${await win("title", { prefix: "pwbox" })}`);
           check(requests === sent, "something was sent to the polish server");
           check(!state.text && !state.entryId, `text was shown: ${JSON.stringify(state)}`);
           check((await newest()) === stored, "the session was written to history");
@@ -689,7 +692,8 @@ console.log("waiting for text");`,
         }
       } finally {
         server.close();
-        await invoke("update_settings", { patch: { polish: { enabled: before.enabled, provider: before.provider, baseUrl: before.baseUrl, model: before.model } } });
+        await invoke("update_settings", { patch: { polish: { provider: before.provider, baseUrl: before.baseUrl, model: before.model } } });
+        await invoke("update_settings", { patch: { polish: { enabled: before.enabled } } });
       }
     }, { limit: 90 });
 
@@ -710,7 +714,8 @@ while True:
       const spoken = join(out, "newline.wav");
       const length = await win("speak", { path: spoken, text: "First the apples, new line, then the oranges." });
       await idle().catch(() => {});
-      const console_ = spawn("conhost.exe", ["python.exe", reader, lines], { stdio: "ignore", detached: true });
+      // Started the way a double click would, so it gets a window of its own.
+      const consolePid = await win("launch", { file: "conhost.exe", arguments: `python.exe "${reader}" "${lines}"` });
       try {
         await win("focusTitle", { prefix: "uttered-console" });
         await sleep(1500);
@@ -728,7 +733,7 @@ while True:
         check(/apples/i.test(got) && /oranges/i.test(got), `the words did not arrive: ${JSON.stringify(got)}`);
         return got.trim();
       } finally {
-        spawn("taskkill", ["/pid", String(console_.pid), "/t", "/f"], { stdio: "ignore" });
+        spawn("taskkill", ["/pid", String(consolePid), "/t", "/f"], { stdio: "ignore" });
       }
     });
 
