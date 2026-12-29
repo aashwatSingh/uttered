@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { hrefFor, PAGE_NAMES, PAGES, type Page } from "../lib/route";
+import { Glide } from "./Glide";
 import { MenuIcon } from "./Icons";
 import { ThemeSwitch } from "./ThemeSwitch";
 
@@ -83,6 +84,7 @@ export function Nav({ page }: { page: Page }) {
           <MenuIcon />
         </button>
         <ul id={menu}>
+          <Glide as="li" to="[aria-current]" on={page} />
           {PAGES.map((p) => (
             <li key={p}>
               <a className="nav-link" href={hrefFor(p)} aria-current={p === page ? "page" : undefined} onClick={() => setOpen(false)}>

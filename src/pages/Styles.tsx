@@ -3,6 +3,7 @@ import { api, errorMessage } from "../lib/api";
 import { useApp, useDelayed } from "../lib/store";
 import type { AppOverride, Category, Tone, ToneCategory } from "../lib/types";
 import { Button, Field, Pick, Select } from "../ui/controls";
+import { useWay } from "../ui/Glide";
 
 export const CATEGORIES: { value: ToneCategory; label: string; about: string; sample: string }[] = [
   {
@@ -47,6 +48,7 @@ export function Styles() {
   const { settings, change } = useApp();
   const [category, setCategory] = useState<ToneCategory>("personal");
   const about = CATEGORIES.find((c) => c.value === category)!;
+  const way = useWay(category, CATEGORIES.indexOf(about));
   return (
     <>
       <h1>Styles</h1>
@@ -55,13 +57,13 @@ export function Styles() {
         <Pick label="Where you are writing" value={category} options={CATEGORIES} onChange={setCategory} />
         <p className="hint">{about.about}</p>
       </div>
-      <Tones key={category} category={category} sample={about.sample} tone={settings.styles[category]} onChange={(tone) => void change({ styles: { [category]: tone } })} />
+      <Tones key={category} way={way} category={category} sample={about.sample} tone={settings.styles[category]} onChange={(tone) => void change({ styles: { [category]: tone } })} />
       <Overrides list={settings.appOverrides} onChange={(appOverrides) => change({ appOverrides })} />
     </>
   );
 }
 
-function Tones({ category, sample, tone, onChange }: { category: ToneCategory; sample: string; tone: Tone; onChange: (tone: Tone) => void }) {
+function Tones({ way, category, sample, tone, onChange }: { way: number; category: ToneCategory; sample: string; tone: Tone; onChange: (tone: Tone) => void }) {
   const { settings } = useApp();
   const [raw, setRaw] = useState(sample);
   const [results, setResults] = useState<Partial<Record<Tone, string>>>({});
@@ -94,7 +96,7 @@ function Tones({ category, sample, tone, onChange }: { category: ToneCategory; s
   }, [raw, sample, category, cleanup, round]);
 
   return (
-    <div className="tones">
+    <div className="tones" data-way={way || undefined}>
       <div className="tone-said said">
         <label htmlFor={`${name}-raw`}>You say</label>
         <textarea id={`${name}-raw`} className="bare" value={raw} maxLength={600} spellCheck={false} onChange={(ev) => setRaw(ev.target.value)} />

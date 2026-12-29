@@ -354,7 +354,7 @@ test("the tray and bar can open a page, and unknown names go home", async ({ pag
   await page.evaluate(() => window.__utteredMock!.emit("navigate", { page: "models" }));
   await expect(page.getByRole("heading", { name: "Speech model" })).toBeInViewport();
   await page.evaluate(() => window.__utteredMock!.emit("navigate", { page: "nonsense" }));
-  await expect(page.getByRole("heading", { name: "History" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "History", exact: true })).toBeVisible();
   await page.keyboard.press("Control+3");
   await expect(page.getByRole("heading", { name: "Dictionary" })).toBeVisible();
 });
@@ -424,4 +424,73 @@ test("a language the model cannot do is said at once, with the model that can", 
   await said.getByRole("button", { name: "Use Whisper Turbo" }).click({ timeout: 15_000 });
   await expect(said).toHaveCount(0);
   await expect(page.locator(".model", { hasText: "Whisper Turbo" })).toContainText("In use");
+});
+
+test("pages slide the way the bar reads, one at a time, and the mark goes along", async ({ page }) => {
+  await open(page, "/#/home");
+  const mark = () => page.locator(".nav .glide").evaluate((el) => Math.round(el.getBoundingClientRect().left - document.querySelector(".nav [aria-current]")!.getBoundingClientRect().left));
+  await page.getByRole("link", { name: "Styles" }).click();
+  const [old, next] = [page.locator(".page[data-slide=out]"), page.locator(".page[data-slide=in]")];
+  const boxes = await page.evaluate(() => {
+    const at = (name: string) => document.querySelector(`.page[data-slide=${name}]`)!.getBoundingClientRect();
+    return { out: at("out").right, in: at("in").left, wide: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+  });
+  expect(boxes.out, "side by side, never on top of each other").toBeLessThanOrEqual(boxes.in + 1);
+  expect(boxes.wide, "no scrollbar flashes up").toBe(false);
+  await expect(old).toHaveAttribute("inert", "");
+  await expect(old).toHaveCount(0);
+  await expect(next).toHaveCSS("--way", "1");
+  await expect.poll(mark).toBe(0);
+  await page.getByRole("link", { name: "Insights" }).click();
+  await expect(next).toHaveCSS("--way", "-1");
+  // Faster than the slide, and back again.
+  for (const name of ["Notes", "Insights", "Settings", "Home"]) await page.getByRole("link", { name, exact: true }).click();
+  await expect(page.locator("main")).toHaveCount(1);
+  await expect(page.locator("#main")).toBeFocused();
+  await expect(page.getByRole("heading", { name: "History" })).toBeVisible();
+});
+
+test("a part of settings is glided to, stays marked, and can be asked for again", async ({ page }) => {
+  await open(page, "/#/settings");
+  const side = page.locator(".settings > aside");
+  const top = () => page.locator("#s-privacy").evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  await expect(page.locator("#s-privacy")).toBeAttached();
+  const seen = page.evaluate(async () => {
+    const ys = new Set<number>();
+    for (const end = performance.now() + 700; performance.now() < end; await new Promise(requestAnimationFrame)) ys.add(Math.round(window.scrollY));
+    return ys.size;
+  });
+  await side.getByRole("link", { name: "Privacy" }).click();
+  expect(await seen, "it moves there and does not jump").toBeGreaterThan(3);
+  await expect.poll(top).toBeLessThan(200);
+  await expect(side.locator("[aria-current]")).toHaveText("Privacy");
+  // The last parts never reach the top of the window, but what was clicked is what is marked.
+  await side.getByRole("link", { name: "App", exact: true }).click();
+  await expect(side.locator("[aria-current]")).toHaveText("App");
+  await page.mouse.move(700, 400);
+  await page.mouse.wheel(0, -3000);
+  await expect(side.locator("[aria-current]")).not.toHaveText("App");
+  await side.getByRole("link", { name: "App", exact: true }).click();
+  await expect(side.locator("[aria-current]")).toHaveText("App");
+  await expect.poll(() => page.locator("#s-app").evaluate((el) => el.getBoundingClientRect().top < window.innerHeight * 0.7)).toBe(true);
+});
+
+test("the chosen pill slides, and with reduced motion everything is simply there", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page, "/#/styles");
+  await page.locator(".style-pick label", { hasText: "Everywhere else" }).click();
+  const off = () =>
+    page.locator(".style-pick .pick").evaluate((el) => {
+      const [a, b] = [el.querySelector(".glide")!, el.querySelector("label:has(:checked)")!].map((x) => x.getBoundingClientRect());
+      return Math.max(Math.abs(a!.left - b!.left), Math.abs(a!.width - b!.width));
+    });
+  await expect.poll(off).toBeLessThan(1);
+  await page.getByRole("link", { name: "Notes" }).click();
+  await expect(page.locator("main")).toHaveAttribute("data-page", "notes");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.getByRole("link", { name: "Styles" }).click();
+  await page.locator(".style-pick label", { hasText: "Work" }).click();
+  expect(await off(), "still on its way").toBeGreaterThan(1);
+  await expect.poll(off).toBeLessThan(1);
+  await expect(page.locator(".tones")).toHaveCSS("--by", "2rem");
 });

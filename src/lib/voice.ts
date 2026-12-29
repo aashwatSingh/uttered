@@ -1,7 +1,7 @@
 // The voice line. It is drawn the way a nib would write sound: the line swells upward with the
 // bright part of a voice (s, t, sh) and downward with the chest part (vowels), and runs left as
-// you talk, so you see your own syllables go by. When you finish, it turns from pink (what you
-// said) into a thin blue line (what is being written).
+// you talk, so you see your own syllables go by. When you finish, it turns from gold (what you
+// said) into a thin silver line (what is being written).
 
 import type { Level } from "./types";
 
@@ -247,6 +247,17 @@ export class VoiceLine {
       ctx.fillStyle = fill;
     } else ctx.fillStyle = this.mode === "voice" ? this.colors.said : this.colors.rest;
     ctx.fill();
+    if (this.mode !== "rest" && this.mode !== "arming") {
+      // Metal is lighter where it faces up.
+      const shine = ctx.createLinearGradient(0, mid - reach, 0, mid + reach);
+      shine.addColorStop(0, "rgba(255,255,255,0.55)");
+      shine.addColorStop(0.5, "rgba(255,255,255,0)");
+      shine.addColorStop(1, "rgba(0,0,0,0.3)");
+      ctx.globalCompositeOperation = "source-atop";
+      ctx.fillStyle = shine;
+      ctx.fillRect(0, 0, w, h);
+      ctx.globalCompositeOperation = "source-over";
+    }
 
     // The oldest part fades away on the left.
     if (this.mode === "voice" || (writing && age < 620)) {

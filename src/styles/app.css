@@ -2,8 +2,11 @@
 .water { position: fixed; inset: 0; width: 100%; height: 100%; display: block; z-index: var(--z-water); pointer-events: none; opacity: 0; transition: opacity 1.4s var(--ease); }
 .water[data-live] { opacity: 0.5; }
 .water[data-live][data-deep] { opacity: 1; }
-#root { min-height: 100vh; }
+#root { min-height: 100vh; overflow-x: clip; }
 .page { position: relative; z-index: var(--z-content); max-width: 60rem; margin: 0 auto; padding: 6.75rem 1.5rem 7rem; outline: none; }
+/* From page to page, side by side like cards on a strip: they share one pace, so they never overlap. */
+.page[data-slide] { animation: slide-in 0.5s var(--ease); --by: calc(var(--way) * min(100vw, 66rem)); }
+.page[data-slide="out"] { position: fixed; left: 0; right: 0; animation: slide-out 0.5s var(--ease) forwards; --by: calc(var(--way) * -1 * min(100vw, 66rem)); }
 .starting { color: var(--muted); font-style: italic; }
 .skip { position: fixed; left: 1rem; top: -5rem; z-index: var(--z-skip); padding: 0.7rem 1rem; border-radius: 999px; background: var(--ink); color: var(--on-ink); text-decoration: none; }
 .skip:focus { top: 1rem; }
@@ -30,15 +33,15 @@ h3 { font: 500 1.0625rem/1.35 var(--serif); }
   .panel, .water[data-live] { background: var(--raised); }
   .water { display: none; }
 }
-.nav ul { display: flex; }
+.nav ul { position: relative; display: flex; }
 .wordmark { display: inline-flex; align-items: center; gap: 0.5rem; margin-right: 0.45rem; font: italic 500 1.15rem/1 var(--serif); letter-spacing: -0.01em; text-decoration: none; white-space: nowrap; border-radius: 999px; }
 .mark { display: block; border-radius: 22%; }
 .nav-link { position: relative; display: block; padding: 0.67rem 0.72rem 0.57rem; border-radius: 999px; font: 400 1rem/1 var(--serif); color: var(--muted); text-decoration: none; white-space: nowrap; transition: color 0.4s var(--ease), background-color 0.4s var(--ease); }
-.nav-link::after { content: ""; position: absolute; left: 50%; bottom: 0.2rem; width: 10px; height: 3px; margin-left: -5px; border-radius: 2px; background: linear-gradient(90deg, oklch(0.82 0.105 358) 50%, oklch(0.8 0.092 242) 50%); opacity: 0; transform: scaleX(0.4); transition: opacity 0.5s var(--ease), transform 0.5s var(--ease); }
+.nav .glide { contain: none; }
+.nav .glide::after { content: ""; position: absolute; left: 50%; bottom: 0.2rem; width: 10px; height: 3px; margin-left: -5px; border-radius: 2px; background: var(--duo); }
 .nav-link:hover { color: var(--ink); background: var(--wash); }
 .nav-link:focus-visible { outline-offset: -2px; }
 .nav-link[aria-current] { color: var(--ink); }
-.nav-link[aria-current]::after { opacity: 1; transform: none; }
 .nav-menu { display: none; align-items: center; gap: 0.3rem; padding: 0.55rem 0.8rem; border: 0; border-radius: 999px; background: transparent; font: 500 1rem/1 var(--serif); }
 .nav-menu:hover { background: var(--wash); }
 
@@ -81,7 +84,7 @@ h3 { font: 500 1.0625rem/1.35 var(--serif); }
 .heard { display: flex; flex-wrap: wrap; gap: 0.3rem; }
 .heard-as { padding: 0.12em 0.55em; border-radius: 6px; background: var(--said-soft); color: var(--said-ink); font-size: 0.9688rem; line-height: 1.35; overflow-wrap: anywhere; }
 
-/* Said on pink, written on blue */
+/* Said on gold, written on silver */
 .pair { display: grid; grid-template-columns: 1fr 1fr; border-radius: 12px; overflow: hidden; }
 .sheet { padding: 0.95rem 1.2rem 1.15rem; min-width: 0; overflow-wrap: anywhere; }
 .sheet h4, .sheet > label { display: block; margin: 0 0 0.4rem; font: 400 0.8125rem/1.4 var(--mono); }
@@ -199,7 +202,7 @@ h3 { font: 500 1.0625rem/1.35 var(--serif); }
 /* Styles */
 .style-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 0.7rem 1.2rem; margin-bottom: 1.2rem; }
 .tones { display: grid; grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr); border-radius: 16px; overflow: hidden; }
-.tone-said { display: flex; flex-direction: column; align-items: flex-start; gap: 0.4rem; padding: 1.4rem 1.6rem; background: var(--said); }
+.tone-said { display: flex; flex-direction: column; align-items: flex-start; gap: 0.4rem; padding: 1.4rem 1.6rem; background: var(--sheen), var(--said); }
 .tone-said > label { font: italic 400 1.25rem/1.2 var(--serif); color: var(--ink); }
 .tone-said .bare { flex: 1 1 9rem; min-height: 9rem; font-size: 1.1875rem; }
 .tone-said .btn { margin-left: -0.9rem; }
@@ -207,8 +210,8 @@ h3 { font: 500 1.0625rem/1.35 var(--serif); }
 .tone-list { display: grid; grid-auto-rows: 1fr; min-width: 0; margin: 0; padding: 0; border: 0; }
 .tone { position: relative; display: block; padding: 1.15rem 1.5rem 1.25rem; cursor: pointer; transition: background-color 0.5s var(--ease); }
 .tone + .tone { border-top: 1px solid var(--bg); }
-.tone[data-on] { background: var(--written); }
-.tone:not([data-on]):hover { background: var(--written-mark); }
+.tone[data-on] { background: var(--sheen), var(--written); }
+.tone:not([data-on]):hover { background-color: var(--written-mark); }
 .tone input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
 .tone:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: -4px; }
 .tone-name { display: flex; align-items: center; gap: 0.55rem; margin-bottom: 0.3rem; font-style: italic; color: var(--ink); }
@@ -230,11 +233,12 @@ input:checked ~ .radio::after, input:checked ~ * .radio::after { transform: none
 .notes > aside { position: sticky; top: 6rem; max-height: calc(100vh - 7rem); display: flex; flex-direction: column; }
 .notes-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
 .notes h1 { font-size: 2.4rem; }
-.note-list { overflow: auto; margin: 0 -0.8rem; padding: 0.15rem; }
+.note-list { position: relative; isolation: isolate; overflow: auto; margin: 0 -0.8rem; padding: 0.15rem; }
 .note-list a { display: grid; gap: 0.1rem; padding: 0.6rem 0.8rem; border-radius: 12px; text-decoration: none; transition: background-color 0.4s var(--ease); }
 .note-list a:hover { background: var(--wash); }
 .note-list a:focus-visible { outline-offset: -2px; }
-.note-list a[aria-current] { background: var(--grey); }
+.note-list a[aria-current] { background: none; }
+.note-list .glide { border-radius: 12px; background: var(--grey); }
 .note-list b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-list b svg { width: 0.8rem; height: 0.8rem; margin-right: 0.35rem; vertical-align: -0.05em; }
 .editor, .note-none { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); min-height: calc(100vh - 13rem); }
@@ -255,10 +259,12 @@ input:checked ~ .radio::after, input:checked ~ * .radio::after { transform: none
 /* Settings */
 .settings { display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: 2.6rem; align-items: start; }
 .settings > aside { position: sticky; top: 6.75rem; }
+.settings > aside ul { position: relative; isolation: isolate; }
+.settings > aside .glide { background: var(--wash); }
 .settings > aside h1 { font-size: 2.4rem; margin-bottom: 1.1rem; }
 .settings > aside a { display: block; margin-left: -0.7rem; padding: 0.4rem 0.7rem; border-radius: 999px; color: var(--muted); text-decoration: none; line-height: 1.3; transition: color 0.4s var(--ease), background-color 0.4s var(--ease); }
 .settings > aside a:hover { color: var(--ink); background: var(--wash); }
-.settings > aside a[aria-current] { color: var(--ink); font-weight: 500; }
+.settings > aside a[aria-current] { color: var(--ink); background: none; font-weight: 500; }
 .setting-section { scroll-margin-top: 5.5rem; }
 .setting-section + .setting-section { margin-top: 2.9rem; }
 .setting-section > h2 { font-size: 1.75rem; }
@@ -284,8 +290,8 @@ input:checked ~ .radio::after, input:checked ~ * .radio::after { transform: none
 .capture .wrong { text-align: right; max-width: 22rem; }
 .mic-test { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1.2rem; margin-top: 0.9rem; }
 .mic-test > p { flex: 1 1 10rem; }
-.mic-line { --line-said: oklch(0.72 0.15 358); --line-written: oklch(0.6 0.12 245); --line-rest: oklch(0.66 0 0); flex: 0 1 auto; padding: 0.2rem 1rem; border-radius: 999px; background: var(--wash); overflow: hidden; }
-[data-theme="dark"] .mic-line { --line-said: oklch(0.82 0.105 358); --line-written: oklch(0.8 0.092 242); }
+.mic-line { --line-said: oklch(0.7 0.125 82); --line-written: oklch(0.6 0.006 255); --line-rest: oklch(0.66 0 0); flex: 0 1 auto; padding: 0.2rem 1rem; border-radius: 999px; background: var(--wash); overflow: hidden; }
+[data-theme="dark"] .mic-line { --line-said: oklch(0.84 0.115 88); --line-written: oklch(0.89 0.004 255); }
 .voice { display: block; max-width: 100%; }
 .live { display: grid; grid-template-columns: 1fr 1fr; margin-top: 1rem; border-radius: 12px; overflow: hidden; }
 .live .bare { min-height: 8rem; }
@@ -367,8 +373,8 @@ code { font: 400 0.8125rem/1.5 var(--mono); overflow-wrap: anywhere; }
 /* Not quite solid, so that the browser never leaves out the water behind it (see water.ts). */
 .spread { display: grid; grid-template-columns: 1fr 1fr; margin-top: 2.2rem; border-radius: 16px; overflow: hidden; opacity: 0.999; }
 .leaf { padding: 1.5rem 1.7rem 1.8rem; }
-.leaf.said { background: var(--said); }
-.leaf.written { background: var(--written); }
+.leaf.said { background: var(--sheen), var(--said); }
+.leaf.written { background: var(--sheen), var(--written); }
 .leaf h2 { font: italic 400 1.3rem/1.2 var(--serif); margin: 0 0 0.8rem; letter-spacing: 0; }
 .leaf blockquote { margin: 0; font-size: clamp(1.15rem, 2.1vw, 1.35rem); line-height: 1.5; text-wrap: pretty; }
 .leaf mark { color: inherit; font-weight: 500; background: linear-gradient(var(--bg), var(--bg)) no-repeat 0 100% / 100% 100%; padding: 0.02em 0.22em; margin-inline: -0.05em; border-radius: 4px; box-decoration-break: clone; -webkit-box-decoration-break: clone; animation: ink-in 0.8s var(--ease) 0.6s backwards; }
@@ -416,7 +422,7 @@ code { font: 400 0.8125rem/1.5 var(--mono); overflow-wrap: anywhere; }
   .nav-menu { display: inline-flex; }
   .nav ul { display: none; position: absolute; top: calc(100% + 0.4rem); right: 0; min-width: 11rem; padding: 0.35rem; border: 1px solid var(--line); border-radius: 16px; background: var(--raised); z-index: var(--z-menu); }
   .nav nav[data-open] ul { display: block; animation: appear 0.25s var(--ease); }
-  .nav-link::after { left: 0.7rem; margin-left: 0; bottom: 0.25rem; }
+  .nav .glide::after { left: 0.7rem; margin-left: 0; bottom: 0.25rem; }
   .pair, .live, .ledger, .tones, .spread, .snip, .snip-form .pair, .polish-form { grid-template-columns: minmax(0, 1fr); }
   .ledger dl + dl { border-left: 0; border-top: 1px solid var(--line-soft); padding-top: 0; }
   .ledger dl:first-child { padding-bottom: 0; }
@@ -433,7 +439,7 @@ code { font: 400 0.8125rem/1.5 var(--mono); overflow-wrap: anywhere; }
   .notes > aside { position: static; max-height: none; }
   .notes[data-open] > aside, .notes:not([data-open]) > .editor { display: none; }
   .editor-back { display: inline-grid; }
-  .note-list a[aria-current] { background: none; }
+  .note-list .glide { display: none; }
   .editor-title, .editor-body { padding-inline: 1.25rem; }
   .live .bare, .live-text { min-height: 0; }
 }
@@ -460,7 +466,7 @@ code { font: 400 0.8125rem/1.5 var(--mono); overflow-wrap: anywhere; }
   .water { display: none; }
   .nav nav, .toast, .dialog, .notices, .editor, .tones, .pair, .live, .spread, .setting-rows, .tip { border: 1px solid CanvasText; }
   .nav-link[aria-current], .note-list a[aria-current], .settings > aside a[aria-current] { text-decoration: underline; text-decoration-thickness: 2px; }
-  .nav-link::after { display: none; }
+  .glide { display: none; }
   .plot-bars > span > i { background: CanvasText; forced-color-adjust: none; }
   .plot-bars > span[data-on] > i { background: Highlight; }
   .radio::after, .pips i[data-on] { background: CanvasText; forced-color-adjust: none; }

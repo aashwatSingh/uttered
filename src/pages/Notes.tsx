@@ -8,6 +8,7 @@ import { toast } from "../lib/toast";
 import { deleteWithUndo, useHidden } from "../lib/undo";
 import type { Note } from "../lib/types";
 import { Button, Ghosts, Problem } from "../ui/controls";
+import { Glide, useWay } from "../ui/Glide";
 import { BackIcon, MicIcon, PinIcon, PlusIcon, StopIcon } from "../ui/Icons";
 
 const fresh = (): Note => ({ id: "", title: "", body: "", updatedAt: Date.now(), pinned: false });
@@ -30,6 +31,8 @@ export function Notes() {
     go("notes/new");
   }, []);
   const current = part === "new" ? made : openId;
+  const editor = part === "new" ? `new ${round}` : (open?.id ?? null);
+  const way = useWay(editor, part === "new" ? -1 : list.findIndex((n) => n.id === openId));
 
   useEffect(() => {
     const key = (ev: KeyboardEvent) => {
@@ -65,6 +68,7 @@ export function Notes() {
           <p className="hint">Thinking out loud works here too. Start a note and talk.</p>
         ) : (
           <ul className="note-list">
+            <Glide as="li" to="[aria-current]" on={`${current} ${list.map((n) => n.id)}`} />
             {part === "new" && !made && (
               <li>
                 <a href="#/notes/new" aria-current="true">
@@ -91,7 +95,7 @@ export function Notes() {
           </ul>
         )}
       </aside>
-      {notes.data && open && <Editor key={part === "new" ? `new ${round}` : open.id} note={open} onSaved={notes.set} onMade={setMade} />}
+      {notes.data && open && <Editor key={editor} way={way} note={open} onSaved={notes.set} onMade={setMade} />}
       {notes.data && !open && (
         <div className="note-none">
           <p>{part ? "That note is not here any more." : "Nothing written yet."}</p>
@@ -106,7 +110,7 @@ export function Notes() {
 
 const SAVING: Record<SaveState, string> = { saved: "Saved", waiting: "Saving", saving: "Saving", failed: "Not saved. Trying again" };
 
-function Editor({ note, onSaved, onMade }: { note: Note; onSaved: (notes: Note[]) => void; onMade: (id: string) => void }) {
+function Editor({ way, note, onSaved, onMade }: { way: number; note: Note; onSaved: (notes: Note[]) => void; onMade: (id: string) => void }) {
   const [draft, setDraft] = useState(note);
   const [state, setState] = useState<SaveState>("saved");
   const [touched, setTouched] = useState(false);
@@ -194,7 +198,7 @@ function Editor({ note, onSaved, onMade }: { note: Note; onSaved: (notes: Note[]
   const words = wordCount(draft.body);
 
   return (
-    <article className="editor" aria-label={noteName(draft)}>
+    <article className="editor" data-way={way || undefined} aria-label={noteName(draft)}>
       <div className="editor-bar">
         <button type="button" className="icon-btn editor-back" aria-label="All notes" onClick={() => go("notes")}>
           <BackIcon />

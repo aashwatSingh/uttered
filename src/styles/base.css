@@ -45,12 +45,13 @@ a:hover { text-decoration-color: currentColor; }
 .switch[aria-checked="true"]::after { transform: translateX(1.125rem); background: var(--on-ink); }
 .switch:disabled { opacity: 0.5; }
 
-.pick { display: inline-flex; max-width: 100%; padding: 0.25rem; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); }
+.pick { position: relative; isolation: isolate; display: inline-flex; max-width: 100%; padding: 0.25rem; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); }
 .pick label { position: relative; cursor: pointer; }
 .pick input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
 .pick span { display: block; padding: 0.54rem 0.9rem 0.46rem; border-radius: 999px; font: 500 0.9375rem/1 var(--serif); white-space: nowrap; transition: background-color 0.4s var(--ease), color 0.4s var(--ease); }
 .pick input:hover + span { background: var(--grey); }
-.pick input:checked + span { background: var(--ink); color: var(--on-ink); }
+.pick input:checked + span { background: transparent; color: var(--on-ink); }
+.pick > .glide { background: var(--ink); }
 .pick input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 3px; }
 .pick input:disabled + span { opacity: 0.5; }
 
@@ -83,8 +84,8 @@ textarea.input { border-radius: 14px; padding: 0.75rem 1rem; line-height: 1.5; }
 
 .panel { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
 
-.said { background: var(--said-soft); }
-.written { background: var(--written-soft); }
+.said { background: var(--sheen), var(--said-soft); }
+.written { background: var(--sheen), var(--written-soft); }
 del, ins { text-decoration: none; color: inherit; border-radius: 3px; padding: 0.04em 0.12em; margin-inline: -0.06em; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 del { background: var(--said-mark); text-decoration: line-through; text-decoration-thickness: 1px; }
 ins { background: var(--written-mark); }
@@ -96,6 +97,14 @@ ins { background: var(--written-mark); }
 @keyframes slide { from { transform: translateX(-100%) scaleX(0.5); } to { transform: translateX(150%) scaleX(0.5); } }
 
 .ghost { display: block; height: 0.8em; border-radius: 4px; background: var(--grey); opacity: 0.8; }
+/* The mark on the chosen item of a list, which slides to the next one (Glide.tsx). It lies behind the words. */
+.glide { position: absolute; left: 0; top: 0; z-index: -1; border-radius: 999px; pointer-events: none; opacity: 0; contain: strict; transition: transform 0.45s var(--ease), width 0.45s var(--ease), height 0.45s var(--ease); }
+.glide[data-on] { opacity: 1; }
+/* What belongs to it comes in from the same side. */
+[data-way] { animation: slide-in 0.45s var(--ease); --by: 2rem; }
+[data-way="-1"] { --by: -2rem; }
+@keyframes slide-in { from { opacity: 0; transform: translateX(var(--by)); } }
+@keyframes slide-out { to { opacity: 0; transform: translateX(var(--by)); } }
 @keyframes appear { from { opacity: 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(0.7rem); } }
 

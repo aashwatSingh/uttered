@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 
 export const PAGES = ["home", "insights", "dictionary", "snippets", "styles", "notes", "settings"] as const;
 export type Page = (typeof PAGES)[number];
@@ -70,5 +70,10 @@ const subscribe = (fn: () => void) => {
   return () => window.removeEventListener("hashchange", update);
 };
 
-export const useRoute = (): Route => useSyncExternalStore(subscribe, () => current);
+/** A page that is sliding out still shows what it showed. */
+export const HeldRoute = createContext<Route | null>(null);
+export function useRoute(): Route {
+  const now = useSyncExternalStore(subscribe, () => current);
+  return useContext(HeldRoute) ?? now;
+}
 export const visitCount = () => visits;

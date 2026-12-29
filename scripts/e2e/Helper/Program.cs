@@ -221,7 +221,7 @@ internal static class Program
             for (int j = 0; j < image.Height; j++)
             {
                 var c = image.GetPixel(i, j);
-                if (Math.Abs(c.R - 23) <= 8 && Math.Abs(c.G - 20) <= 8 && Math.Abs(c.B - 29) <= 8) dark++;
+                if (Math.Abs(c.R - 18) <= 8 && Math.Abs(c.G - 17) <= 8 && Math.Abs(c.B - 16) <= 8) dark++;
             }
         return dark;
     }

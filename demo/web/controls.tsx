@@ -1,6 +1,7 @@
 // The app's own controls (src/ui/controls.tsx and ThemeSwitch.tsx), without the parts that need its store.
 
 import { useEffect, useId, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { Glide } from "../../src/ui/Glide";
 import { MoonIcon, SunIcon } from "../../src/ui/Icons";
 
 export function Button({ look = "plain", small, className = "", ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { look?: "plain" | "primary" | "quiet"; small?: boolean }) {
@@ -28,6 +29,7 @@ export function Pick<T extends string>({ label, value, options, onChange }: { la
   const name = useId();
   return (
     <div className="pick" role="radiogroup" aria-label={label}>
+      <Glide to="label:has(:checked)" on={value} />
       {options.map((o) => (
         <label key={o.value}>
           <input type="radio" name={name} value={o.value} checked={o.value === value} onChange={() => onChange(o.value)} />

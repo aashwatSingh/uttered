@@ -9,6 +9,7 @@ import { toast } from "../lib/toast";
 import type { CleanupLevel, HistoryKeep, Platform, PolishProvider, PolishTest, Settings, Theme } from "../lib/types";
 import { Button, Field, Keys, Pick, Select, Switch } from "../ui/controls";
 import { Confirm } from "../ui/Dialog";
+import { Glide } from "../ui/Glide";
 import { MicTest } from "../ui/MicTest";
 import { MicHelp } from "../ui/MicHelp";
 import { Models, WrongLanguage } from "../ui/Models";
@@ -34,21 +35,33 @@ export function SettingsPage() {
   const { models } = useApp();
   const settled = models !== null;
   const moved = useRef<string | null>(null);
+  // Coming from another page starts at the asked part. From then on the page glides there.
+  const here = useRef(false);
+  // What was clicked stays marked until the person scrolls, also where the page ends before it reaches the top.
+  const chosen = useRef(false);
+  const reveal = useCallback((id: string, glide: boolean) => {
+    const section = document.getElementById(`s-${id}`);
+    if (!section) return;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    chosen.current = true;
+    setActive(id as SectionId);
+    section.scrollIntoView({ block: "start", behavior: glide && !calm ? "smooth" : "auto" });
+    section.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
+  }, []);
 
   // Go to the asked part. Lists above it may still be loading, so go again once they are in,
   // unless the person has started to scroll for themselves.
   useEffect(() => {
-    if (!part) return;
-    const section = document.getElementById(`s-${part}`);
-    if (!section || moved.current === part) return;
-    section.scrollIntoView({ block: "start" });
-    section.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
+    const glide = here.current;
+    here.current = settled;
+    if (!part || moved.current === part) return;
+    reveal(part, glide);
     const mine = () => (moved.current = part);
     if (settled) mine();
     const events = ["wheel", "keydown", "pointerdown"] as const;
     events.forEach((e) => window.addEventListener(e, mine, { once: true, passive: true }));
     return () => events.forEach((e) => window.removeEventListener(e, mine));
-  }, [part, settled]);
+  }, [part, settled, reveal]);
   useEffect(() => {
     if (part !== moved.current) moved.current = null;
   }, [part]);
@@ -57,6 +70,7 @@ export function SettingsPage() {
     let raf = 0;
     const read = () => {
       raf = 0;
+      if (chosen.current) return;
       const sections = [...document.querySelectorAll<HTMLElement>(".setting-section")];
       const end = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
       const line = window.innerHeight * 0.35;
@@ -67,7 +81,11 @@ export function SettingsPage() {
     queue();
     window.addEventListener("scroll", queue, { passive: true });
     window.addEventListener("resize", queue);
+    const byHand = () => (chosen.current = false);
+    const hands = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
+    hands.forEach((e) => window.addEventListener(e, byHand, { passive: true }));
     return () => {
+      hands.forEach((e) => window.removeEventListener(e, byHand));
       cancelAnimationFrame(raf);
       window.removeEventListener("scroll", queue);
       window.removeEventListener("resize", queue);
@@ -80,9 +98,11 @@ export function SettingsPage() {
         <h1>Settings</h1>
         <nav aria-label="Settings sections">
           <ul>
+            <Glide as="li" to="[aria-current]" on={active} />
             {SECTIONS.map(([id, name]) => (
               <li key={id}>
-                <a href={hrefFor("settings", id)} aria-current={active === id ? "true" : undefined}>
+                {/* The address does not change when it is the same part again, so go there by hand. */}
+                <a href={hrefFor("settings", id)} aria-current={active === id ? "true" : undefined} onClick={() => id === part && reveal(id, true)}>
                   {name}
                 </a>
               </li>

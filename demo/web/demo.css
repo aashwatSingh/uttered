@@ -20,7 +20,7 @@ body { overflow-x: clip; }
 .win:not([data-on]):hover { border-color: var(--edge); }
 .win-bar { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0.6rem 0.9rem 0.5rem 1rem; border-bottom: 1px solid var(--line-soft); cursor: default; user-select: none; -webkit-user-select: none; }
 .win-bar b { position: relative; font: italic 400 1.0625rem/1.2 var(--serif); color: var(--muted); transition: color 0.4s var(--ease); }
-.win-bar b::after { content: ""; position: absolute; left: 0; bottom: -0.3rem; width: 100%; height: 3px; border-radius: 2px; background: linear-gradient(90deg, oklch(0.82 0.105 358) 50%, oklch(0.8 0.092 242) 50%); transform: scaleX(0); transform-origin: 0 50%; transition: transform 0.5s var(--ease); }
+.win-bar b::after { content: ""; position: absolute; left: 0; bottom: -0.3rem; width: 100%; height: 3px; border-radius: 2px; background: var(--duo); transform: scaleX(0); transform-origin: 0 50%; transition: transform 0.5s var(--ease); }
 .win[data-on] .win-bar b { color: var(--ink); }
 .win[data-on] .win-bar b::after { transform: none; }
 .win-dots { display: flex; gap: 0.35rem; }
@@ -110,8 +110,8 @@ body { overflow-x: clip; }
 
 /* The floating bar, as in src/styles/bar.css: always ink, with a hairline of light, on any background. */
 .bar-place { position: fixed; left: 0; right: 0; bottom: 0; height: 22rem; z-index: var(--z-toast); overflow: hidden; pointer-events: none; }
-.bar { --pill: oklch(0.2 0.018 300); --pill-2: oklch(0.29 0.02 300); --pill-ink: oklch(0.97 0.004 300); --pill-muted: oklch(0.78 0.012 300); --ring: oklch(0.52 0.016 300);
-  --line-said: oklch(0.82 0.105 358); --line-written: oklch(0.8 0.092 242); --line-rest: oklch(0.7 0.012 300); --glide: 420ms cubic-bezier(0.22, 1, 0.36, 1);
+.bar { --pill: oklch(0.18 0.004 85); --pill-2: oklch(0.28 0.005 85); --pill-ink: oklch(0.97 0.003 85); --pill-muted: oklch(0.78 0.006 85); --ring: oklch(0.52 0.008 85);
+  --line-said: oklch(0.84 0.115 88); --line-written: oklch(0.89 0.004 255); --line-rest: oklch(0.62 0.004 85); --glide: 420ms cubic-bezier(0.22, 1, 0.36, 1);
   position: absolute; left: 50%; bottom: 14px; margin-left: -260px; font: 400 15px/1.4 var(--serif); color: var(--pill-ink); user-select: none; -webkit-user-select: none; cursor: default; }
 .bar :focus-visible { outline: 2px solid var(--pill-ink); outline-offset: -2px; }
 .bar button { font: inherit; color: inherit; border: 0; padding: 0; margin: 0; background: none; }
@@ -174,6 +174,8 @@ body { overflow-x: clip; }
   .desk { grid-template-columns: minmax(0, 1fr); }
   .desk .win { height: 15.5rem; }
   .win:not([data-on]) { display: none; }
+  .desk[data-came] .win { animation: slide-in 0.45s var(--ease); --by: 2rem; }
+  .desk[data-came="-1"] .win { --by: -2rem; }
 }
 @media (max-width: 700px) {
   .demo { padding: 5rem 1rem 6rem; }

@@ -3,7 +3,7 @@
 @font-face { font-family: "Plex Mono"; src: url("/fonts/plex-mono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Plex Mono"; src: url("/fonts/plex-mono-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
 
-/* Black, white and true greys. Pink is always what you said and blue is always what was written. Nothing else has a colour. */
+/* Black, white and true greys. Gold is always what you said and silver is always what was written. Nothing else has a colour. */
 :root {
   color-scheme: light;
   --bg: #fff;
@@ -21,15 +21,21 @@
   --grey: oklch(0.925 0 0);
   --veil: oklch(0.2 0 0 / 0.28);
 
-  --said: oklch(0.82 0.105 358);
-  --said-soft: oklch(0.955 0.024 358);
-  --said-mark: oklch(0.85 0.09 358);
-  --said-ink: oklch(0.4 0.13 358);
-  --written: oklch(0.8 0.092 242);
-  --written-soft: oklch(0.955 0.021 242);
-  --written-mark: oklch(0.84 0.075 242);
-  --written-ink: oklch(0.38 0.1 250);
-  --written-bar: oklch(0.6 0.12 245);
+  --said: oklch(0.83 0.1 88);
+  --said-soft: oklch(0.965 0.028 90);
+  --said-mark: oklch(0.87 0.088 88);
+  --said-ink: oklch(0.42 0.082 78);
+  --written: oklch(0.8 0.004 255);
+  --written-soft: oklch(0.95 0.002 255);
+  --written-mark: oklch(0.855 0.004 255);
+  --written-ink: oklch(0.36 0.006 260);
+  --written-bar: oklch(0.64 0.006 255);
+
+  /* Light falling across polished metal. Lies over gold and silver where they cover an area. */
+  --sheen: linear-gradient(112deg, oklch(1 0 0 / 0) 18%, oklch(1 0 0 / 0.34) 38%, oklch(1 0 0 / 0.06) 52%, oklch(0 0 0 / 0.07) 100%);
+
+  /* Both, side by side: the small sign for Uttered itself. */
+  --duo: linear-gradient(90deg, oklch(0.8 0.115 86) 50%, oklch(0.76 0.004 255) 50%);
 
   --serif: "Newsreader", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --mono: "Plex Mono", ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
@@ -61,15 +67,16 @@
   --grey: oklch(0.29 0 0);
   --veil: oklch(0.08 0 0 / 0.6);
 
-  --said: oklch(0.42 0.105 358);
-  --said-soft: oklch(0.262 0.047 358);
-  --said-mark: oklch(0.41 0.1 358);
-  --said-ink: oklch(0.86 0.075 358);
-  --written: oklch(0.42 0.085 248);
-  --written-soft: oklch(0.262 0.04 250);
-  --written-mark: oklch(0.42 0.082 248);
-  --written-ink: oklch(0.87 0.055 242);
-  --written-bar: oklch(0.67 0.11 243);
+  --said: oklch(0.405 0.076 84);
+  --said-soft: oklch(0.25 0.03 80);
+  --said-mark: oklch(0.44 0.078 82);
+  --said-ink: oklch(0.88 0.085 88);
+  --written: oklch(0.4 0.004 255);
+  --written-soft: oklch(0.265 0.003 255);
+  --written-mark: oklch(0.43 0.004 255);
+  --written-ink: oklch(0.92 0.003 255);
+  --written-bar: oklch(0.77 0.004 255);
+  --sheen: linear-gradient(112deg, oklch(1 0 0 / 0) 18%, oklch(1 0 0 / 0.1) 38%, oklch(1 0 0 / 0.02) 52%, oklch(0 0 0 / 0.2) 100%);
 }
 
 /* Changing theme: the colours themselves fade, so everything that uses them fades together.
@@ -88,17 +95,17 @@
 @property --wash { syntax: "<color>"; inherits: true; initial-value: oklch(0.2 0 0 / 0.045); }
 @property --grey { syntax: "<color>"; inherits: true; initial-value: oklch(0.925 0 0); }
 @property --veil { syntax: "<color>"; inherits: true; initial-value: oklch(0.2 0 0 / 0.28); }
-@property --said { syntax: "<color>"; inherits: true; initial-value: oklch(0.82 0.105 358); }
-@property --said-soft { syntax: "<color>"; inherits: true; initial-value: oklch(0.955 0.024 358); }
-@property --said-mark { syntax: "<color>"; inherits: true; initial-value: oklch(0.85 0.09 358); }
-@property --said-ink { syntax: "<color>"; inherits: true; initial-value: oklch(0.4 0.13 358); }
-@property --written { syntax: "<color>"; inherits: true; initial-value: oklch(0.8 0.092 242); }
-@property --written-soft { syntax: "<color>"; inherits: true; initial-value: oklch(0.955 0.021 242); }
-@property --written-mark { syntax: "<color>"; inherits: true; initial-value: oklch(0.84 0.075 242); }
-@property --written-ink { syntax: "<color>"; inherits: true; initial-value: oklch(0.38 0.1 250); }
-@property --written-bar { syntax: "<color>"; inherits: true; initial-value: oklch(0.6 0.12 245); }
+@property --said { syntax: "<color>"; inherits: true; initial-value: oklch(0.83 0.1 88); }
+@property --said-soft { syntax: "<color>"; inherits: true; initial-value: oklch(0.965 0.028 90); }
+@property --said-mark { syntax: "<color>"; inherits: true; initial-value: oklch(0.87 0.088 88); }
+@property --said-ink { syntax: "<color>"; inherits: true; initial-value: oklch(0.42 0.082 78); }
+@property --written { syntax: "<color>"; inherits: true; initial-value: oklch(0.8 0.004 255); }
+@property --written-soft { syntax: "<color>"; inherits: true; initial-value: oklch(0.95 0.002 255); }
+@property --written-mark { syntax: "<color>"; inherits: true; initial-value: oklch(0.855 0.004 255); }
+@property --written-ink { syntax: "<color>"; inherits: true; initial-value: oklch(0.36 0.006 260); }
+@property --written-bar { syntax: "<color>"; inherits: true; initial-value: oklch(0.64 0.006 255); }
 :root { --fade: 0.2s; }
 :root[data-fading] {
   transition: --bg var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --surface var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --raised var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --ink var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --ink-hover var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --on-ink var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --ink-2 var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --muted var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --edge var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --line var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --line-soft var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --wash var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --grey var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --veil var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --said var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --said-soft var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --said-mark var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --said-ink var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --written var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --written-soft var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --written-mark var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --written-ink var(--fade) cubic-bezier(0.4, 0, 0.6, 1), --written-bar var(--fade) cubic-bezier(0.4, 0, 0.6, 1);
 }
-:root[data-fading] body *:not(.theme-switch, .theme-switch *), :root[data-fading] body *:not(.theme-switch, .theme-switch *)::before, :root[data-fading] body *:not(.theme-switch, .theme-switch *)::after { transition: none !important; }
+:root[data-fading] body *:not(.theme-switch, .theme-switch *, .glide), :root[data-fading] body *:not(.theme-switch, .theme-switch *, .glide)::before, :root[data-fading] body *:not(.theme-switch, .theme-switch *, .glide)::after { transition: none !important; }

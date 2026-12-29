@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useWay } from "../../src/ui/Glide";
 import type { AppId, Dictation, View } from "./dictation";
 
 interface PadProps {
@@ -122,12 +123,13 @@ function Win({ d, view, app, title, children }: { d: Dictation; view: View; app:
 }
 
 export function Desk({ d, view }: { d: Dictation; view: View }) {
+  const way = useWay(view.app, ["chat", "email", "notes"].indexOf(view.app));
   const talk = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (talk.current) talk.current.scrollTop = talk.current.scrollHeight;
   }, [view.sent, view.texts.chat, view.app]);
   return (
-    <div className="desk">
+    <div className="desk" data-came={way || undefined}>
       <Win d={d} view={view} app="chat" title="Chat">
         <div className="chat-log" ref={talk} role="log" aria-label="Messages" tabIndex={0}>
           <p className="chat-who">Maya</p>

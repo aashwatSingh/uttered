@@ -1,7 +1,7 @@
-import { Component, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AppProvider, useApp, useDelayed, useEvent } from "./lib/store";
 import { api } from "./lib/api";
-import { go, PAGE_NAMES, PAGES, useRoute, type Page } from "./lib/route";
+import { go, HeldRoute, PAGE_NAMES, PAGES, useRoute, type Page, type Route } from "./lib/route";
 import { ripple } from "./lib/water";
 import { Button, Problem } from "./ui/controls";
 import { Nav } from "./ui/Nav";
@@ -62,7 +62,9 @@ function Waiting({ message, retry }: { message: string | null; retry: () => void
 
 function Window() {
   const { settings, session } = useApp();
-  const { page } = useRoute();
+  const route = useRoute();
+  const { page } = route;
+  const slide = useSlide(route);
   const [onboarding, setOnboarding] = useState(!settings.onboarded);
 
   // "Set up again" in Settings turns this back on.
@@ -72,7 +74,7 @@ function Window() {
 
   useEvent("navigate", ({ page: target }) => go(target));
 
-  // The water answers: a drop on the pink side while you talk, one on the blue side when it is written.
+  // The water answers: a drop on the gold side while you talk, one on the silver side when it is written.
   useEffect(() => {
     if (session.kind === "listening") {
       ripple("said");
@@ -102,7 +104,6 @@ function Window() {
     return () => window.removeEventListener("keydown", keys);
   }, [onboarding]);
 
-  const View = VIEWS[page];
   return (
     <>
       <Water deep={onboarding || page === "home"} />
@@ -126,22 +127,54 @@ function Window() {
             Skip to the page
           </a>
           <Nav page={page} />
-          <Main key={page} page={page}>
-            <Catch>
-              <View />
-            </Catch>
-          </Main>
+          {[slide.before, route].map((r) => {
+            if (!r) return null;
+            const View = VIEWS[r.page];
+            const leaving = r !== route;
+            return (
+              <Main key={r.page} page={r.page} way={slide.way} leaving={leaving ? slide.top : null}>
+                <HeldRoute.Provider value={leaving ? r : null}>
+                  <Catch>
+                    <View />
+                  </Catch>
+                </HeldRoute.Provider>
+              </Main>
+            );
+          })}
         </>
       )}
     </>
   );
 }
 
+/** As long as the slide in app.css. */
+const LEAVE_MS = 500;
+
+/** The page before this one stays for the moment it takes to slide out, where it was scrolled to. */
+function useSlide(route: Route) {
+  const [slide, setSlide] = useState({ now: route, before: null as Route | null, way: 0, top: 0 });
+  let next = slide;
+  if (slide.now.page !== route.page) {
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    next = { now: route, before: calm ? null : slide.now, way: PAGES.indexOf(route.page) < PAGES.indexOf(slide.now.page) ? -1 : 1, top: window.scrollY };
+  } else if (slide.now !== route) next = { ...slide, now: route };
+  if (next !== slide) setSlide(next);
+  const { before } = next;
+  useEffect(() => {
+    if (!before) return;
+    const timer = setTimeout(() => setSlide((s) => ({ ...s, before: null })), LEAVE_MS);
+    return () => clearTimeout(timer);
+  }, [before]);
+  return next;
+}
+
 let firstPage = true;
 
-function Main({ page, children }: { page: Page; children: ReactNode }) {
+function Main({ page, way, leaving, children }: { page: Page; way: number; leaving: number | null; children: ReactNode }) {
   const ref = useRef<HTMLElement>(null);
+  const here = leaving === null;
   useLayoutEffect(() => {
+    if (!here) return;
     document.title = page === "home" ? "Uttered" : `${PAGE_NAMES[page]}, Uttered`;
     if (firstPage) {
       firstPage = false;
@@ -150,9 +183,19 @@ function Main({ page, children }: { page: Page; children: ReactNode }) {
     window.scrollTo(0, 0);
     // A new page starts at its top for a keyboard or screen reader too.
     ref.current?.focus({ preventScroll: true });
-  }, [page]);
+  }, [page, here]);
   return (
-    <main id="main" className="page" data-page={page} tabIndex={-1} ref={ref} aria-label={PAGE_NAMES[page]}>
+    <main
+      id={here ? "main" : undefined}
+      className="page"
+      data-page={page}
+      data-slide={way ? (here ? "in" : "out") : undefined}
+      style={{ "--way": way, top: here ? undefined : -leaving } as CSSProperties}
+      inert={!here}
+      tabIndex={-1}
+      ref={ref}
+      aria-label={PAGE_NAMES[page]}
+    >
       {children}
     </main>
   );

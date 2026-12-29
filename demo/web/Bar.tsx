@@ -64,7 +64,7 @@ export function Bar({ d, view, invite }: { d: Dictation; view: View; invite: boo
   );
 }
 
-/** The live words, on the pink that always means "what you said". */
+/** The live words, on the gold that always means "what you said". */
 function Words({ view }: { view: View }) {
   const { session, words } = view;
   const on = (session.kind === "listening" || session.kind === "transcribing") && Boolean(words.trim());

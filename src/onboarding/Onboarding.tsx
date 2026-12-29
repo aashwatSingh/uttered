@@ -445,7 +445,7 @@ function Try({ next, back }: StepProps) {
       title={entry ? "Just like that" : "Try it"}
       lede={
         entry ? (
-          "On pink is what you said. On blue is what was written, with every change listed below."
+          "On gold is what you said. On silver is what was written, with every change listed below."
         ) : !ready ? (
           coming ? "This works as soon as the speech model is here. Wait a moment, or go on and try later." : "This needs a speech model. Go back to download one, or carry on and do it later."
         ) : (

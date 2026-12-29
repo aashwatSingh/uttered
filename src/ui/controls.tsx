@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, type ButtonHTMLAttributes, type InputHTMLAttr
 import { useDelayed } from "../lib/store";
 import { keyLabels, spokenShortcut } from "../lib/keys";
 import type { Platform } from "../lib/types";
+import { Glide } from "./Glide";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   look?: "plain" | "primary" | "quiet";
@@ -53,6 +54,7 @@ export function Pick<T extends string>({ label, value, options, disabled, onChan
   const name = useId();
   return (
     <div className="pick" role="radiogroup" aria-label={label}>
+      <Glide to="label:has(:checked)" on={value} />
       {options.map((o) => (
         <label key={o.value}>
           <input type="radio" name={name} value={o.value} checked={o.value === value} disabled={disabled} onChange={() => onChange(o.value)} />

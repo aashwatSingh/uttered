@@ -17,7 +17,7 @@ interface PairProps {
   children?: ReactNode;
 }
 
-/** What you said on pink, what was written on blue. */
+/** What you said on gold, what was written on silver. */
 export const Pair = memo(function Pair({ raw, text, compare = true, saidLabel = "You said", writtenLabel = "Written" }: PairProps) {
   const diff = useMemo(() => (compare ? diffWords(raw, text) : null), [compare, raw, text]);
   return (
