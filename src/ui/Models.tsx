@@ -90,13 +90,12 @@ export function Models() {
                 {!m.active && m.recommended && <span className="chip chip-faint">Suggested</span>}
                 {m.state === "broken" && <span className="chip chip-out">Damaged</span>}
               </h3>
-              <p className="hint">
-                {m.description} {m.languages.length === 1 ? "" : `${m.languages.length} languages.`}
-              </p>
+              <p className="hint">{m.description}</p>
               <p className="model-facts">
                 <Score name="Speed" value={m.speed} />
                 <Score name="Accuracy" value={m.accuracy} />
-                <span className="mono muted">{m.state === "ready" ? `${bytes(m.diskBytes)} on disk` : `${bytes(m.downloadBytes)} to download`}</span>
+                <span className="mono muted">{m.languages.length > 1 && `${m.languages.length} languages, `}
+                  {m.state === "ready" ? `${bytes(m.diskBytes)} on disk` : `${bytes(m.downloadBytes)} to download`}</span>
               </p>
               {downloading && (
                 <div className="model-progress">

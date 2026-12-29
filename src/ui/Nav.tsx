@@ -20,17 +20,26 @@ export function Nav({ page }: { page: Page }) {
     setAway(false);
     let last = window.scrollY;
     let raf = 0;
+    // Only scrolling by hand counts. A jump to a part of a page leaves the bar where it is.
+    let byHand = -1000;
+    const hand = (ev: Event) => {
+      if (ev instanceof KeyboardEvent && !["ArrowDown", "PageDown", "End", " "].includes(ev.key)) return;
+      byHand = performance.now();
+    };
+    const inputs = ["wheel", "touchmove", "keydown"] as const;
     const read = () => {
       raf = 0;
       const y = window.scrollY;
       if (y < 120 || y < last - 8) setAway(false);
-      else if (y > last + 8 && !ref.current?.contains(document.activeElement)) setAway(true);
+      else if (y > last + 8 && performance.now() - byHand < 600 && !ref.current?.contains(document.activeElement)) setAway(true);
       if (Math.abs(y - last) > 8 || y < 120) last = y;
     };
     const queue = () => (raf ||= requestAnimationFrame(read));
     window.addEventListener("scroll", queue, { passive: true });
+    inputs.forEach((type) => window.addEventListener(type, hand, { passive: true, capture: true }));
     return () => {
       cancelAnimationFrame(raf);
+      inputs.forEach((type) => window.removeEventListener(type, hand, { capture: true }));
       window.removeEventListener("scroll", queue);
     };
   }, [page]);
@@ -64,7 +73,7 @@ export function Nav({ page }: { page: Page }) {
   return (
     <header className="nav" ref={ref} data-away={gone || undefined} onFocus={() => setAway(false)}>
       <nav aria-label="Pages" data-open={open || undefined}>
-        <a className="wordmark" href={hrefFor("home")} aria-label="Uttered, home" tabIndex={page === "home" ? -1 : undefined}>
+        <a className="wordmark" href={hrefFor("home")} tabIndex={page === "home" ? -1 : undefined}>
           <Mark />
           <span>Uttered</span>
         </a>
