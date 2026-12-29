@@ -10,6 +10,7 @@ textarea { resize: none; }
 a { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.22em; text-decoration-color: var(--edge); transition: text-decoration-color 0.45s var(--ease); }
 a:hover { text-decoration-color: currentColor; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+[tabindex="-1"]:focus-visible { outline: none; }
 ::selection { background: var(--grey); color: var(--ink); }
 ::placeholder { color: var(--muted); opacity: 1; }
 [hidden] { display: none !important; }
@@ -20,7 +21,7 @@ a:hover { text-decoration-color: currentColor; }
 .nowrap { white-space: nowrap; }
 
 /* Controls */
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.5em; padding: 0.74em 1.25em; border-radius: 999px; border: 1px solid var(--edge); background: var(--raised); color: var(--ink);
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.5em; padding: 0.77em 1.25em 0.71em; border-radius: 999px; border: 1px solid var(--edge); background: var(--raised); color: var(--ink);
   font: 500 1rem/1 var(--serif); text-decoration: none; white-space: nowrap; user-select: none; -webkit-user-select: none;
   transition: background-color 0.4s var(--ease), border-color 0.4s var(--ease), color 0.4s var(--ease), opacity 0.4s var(--ease), transform 0.5s var(--ease); }
 .btn:hover:not(:disabled) { border-color: var(--ink); background: var(--grey); }
@@ -29,7 +30,7 @@ a:hover { text-decoration-color: currentColor; }
 .btn[aria-busy="true"] { cursor: progress; }
 .btn-primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
 .btn-primary:hover:not(:disabled) { background: var(--ink-hover); border-color: var(--ink-hover); }
-.btn-small { padding: 0.56em 0.95em; font-size: 0.9375rem; }
+.btn-small { padding: 0.6em 0.95em 0.52em; font-size: 0.9375rem; }
 .btn-quiet { border-color: transparent; background: transparent; }
 .btn-quiet:hover:not(:disabled) { background: var(--wash); border-color: transparent; }
 .icon-btn { display: inline-grid; place-items: center; width: 2rem; height: 2rem; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--muted); transition: background-color 0.4s var(--ease), color 0.4s var(--ease); }
@@ -47,17 +48,17 @@ a:hover { text-decoration-color: currentColor; }
 .pick { display: inline-flex; max-width: 100%; padding: 0.25rem; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); }
 .pick label { position: relative; cursor: pointer; }
 .pick input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
-.pick span { display: block; padding: 0.5rem 0.9rem; border-radius: 999px; font: 500 0.9375rem/1 var(--serif); white-space: nowrap; transition: background-color 0.4s var(--ease), color 0.4s var(--ease); }
+.pick span { display: block; padding: 0.54rem 0.9rem 0.46rem; border-radius: 999px; font: 500 0.9375rem/1 var(--serif); white-space: nowrap; transition: background-color 0.4s var(--ease), color 0.4s var(--ease); }
 .pick input:hover + span { background: var(--grey); }
 .pick input:checked + span { background: var(--ink); color: var(--on-ink); }
 .pick input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 3px; }
 .pick input:disabled + span { opacity: 0.5; }
 
-.input, .select { width: 100%; min-width: 0; padding: 0.5rem 1rem; border: 1px solid var(--edge); border-radius: 999px; background: var(--raised); line-height: 1.35; transition: border-color 0.35s var(--ease); }
+.input, .select { width: 100%; min-width: 0; padding: 0.59rem 1rem 0.41rem; border: 1px solid var(--edge); border-radius: 999px; background: var(--raised); line-height: 1.35; transition: border-color 0.35s var(--ease); }
 .input:hover, .select:hover { border-color: var(--ink); }
 .input[aria-invalid="true"] { border-color: var(--ink); border-style: dashed; }
 textarea.input { border-radius: 14px; padding: 0.75rem 1rem; line-height: 1.5; }
-.input-mono { font-family: var(--mono); font-size: 0.875rem; line-height: 1.6; }
+.input-mono { padding-block: 0.5rem; font-family: var(--mono); font-size: 0.875rem; line-height: 1.68; }
 .select { appearance: none; -webkit-appearance: none; padding-right: 2.25rem; text-overflow: ellipsis; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(-45deg, transparent 50%, var(--muted) 50%); background-size: 0.36rem 0.36rem; background-repeat: no-repeat; background-position: right 1.26rem center, right 0.9rem center; }
 .select option { background: var(--raised); color: var(--ink); }
 .range { width: 100%; height: 1.5rem; margin: 0; background: transparent; appearance: none; -webkit-appearance: none; cursor: pointer; }

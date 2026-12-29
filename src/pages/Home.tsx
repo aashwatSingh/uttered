@@ -25,7 +25,7 @@ export function Home() {
       <div className="hero">
         <h1>{hello}</h1>
         <p className="lede">
-          Hold <Keys shortcut={settings.shortcuts.hold} platform={permissions.platform} /> in any app and talk. Let go, and your words are typed where the cursor is.
+          Hold <Keys shortcut={settings.shortcuts.hold} platform={permissions.platform} /> in any app and talk. Let go, and your words appear at the cursor.
         </p>
         <p className="tally" data-shown={stats.data ? true : undefined}>
           {today > 0 ? (
@@ -35,7 +35,7 @@ export function Home() {
             </>
           ) : (
             <>
-              No hands free? Press <Keys shortcut={settings.shortcuts.handsFree} platform={permissions.platform} /> once to start and again to finish.
+              Hands busy? Press <Keys shortcut={settings.shortcuts.handsFree} platform={permissions.platform} /> once to start and again to finish.
             </>
           )}
         </p>

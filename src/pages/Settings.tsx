@@ -29,23 +29,47 @@ export function SettingsPage() {
   const { part } = useRoute();
   const [active, setActive] = useState<SectionId>("shortcuts");
 
+  const { models } = useApp();
+  const settled = models !== null;
+  const moved = useRef<string | null>(null);
+
+  // Go to the asked part. Lists above it may still be loading, so go again once they are in,
+  // unless the person has started to scroll for themselves.
   useEffect(() => {
     if (!part) return;
     const section = document.getElementById(`s-${part}`);
-    if (!section) return;
+    if (!section || moved.current === part) return;
     section.scrollIntoView({ block: "start" });
     section.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
+    const mine = () => (moved.current = part);
+    if (settled) mine();
+    const events = ["wheel", "keydown", "pointerdown"] as const;
+    events.forEach((e) => window.addEventListener(e, mine, { once: true, passive: true }));
+    return () => events.forEach((e) => window.removeEventListener(e, mine));
+  }, [part, settled]);
+  useEffect(() => {
+    if (part !== moved.current) moved.current = null;
   }, [part]);
 
   useEffect(() => {
-    const seen = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) if (e.isIntersecting) setActive(e.target.id.slice(2) as SectionId);
-      },
-      { rootMargin: "-20% 0px -70% 0px" },
-    );
-    document.querySelectorAll(".setting-section").forEach((el) => seen.observe(el));
-    return () => seen.disconnect();
+    let raf = 0;
+    const read = () => {
+      raf = 0;
+      const sections = [...document.querySelectorAll<HTMLElement>(".setting-section")];
+      const end = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+      const line = window.innerHeight * 0.35;
+      const at = end ? sections[sections.length - 1] : (sections.filter((el) => el.getBoundingClientRect().top <= line).pop() ?? sections[0]);
+      if (at) setActive(at.id.slice(2) as SectionId);
+    };
+    const queue = () => (raf ||= requestAnimationFrame(read));
+    queue();
+    window.addEventListener("scroll", queue, { passive: true });
+    window.addEventListener("resize", queue);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", queue);
+      window.removeEventListener("resize", queue);
+    };
   }, []);
 
   return (
@@ -368,7 +392,6 @@ function Polish() {
   const urlError = url.trim() && !hostOf(url.trim()) ? "Start with https:// or http://" : null;
   const host = hostOf(polish.baseUrl);
   const local = isLocal(polish.baseUrl);
-  const where = local ? "the model on this computer. Nothing goes over the internet" : host ? <b>{host}</b> : "the address below, once you add one";
 
   const choose = (next: PolishProvider) => {
     const p = PROVIDERS[next];
@@ -405,8 +428,15 @@ function Polish() {
         title="Use AI polish"
         about={
           <>
-            {polish.enabled ? "Each dictation is sent to " : "When on, each dictation would be sent to "}
-            {where}: the words you said, your dictionary and the kind of app you are in. With a command, the text you selected is sent too. Sound recordings never are.
+            {local ? (
+              <>
+                {polish.enabled ? "Each dictation goes" : "When on, each dictation goes"} to the model on this computer, with your dictionary and the kind of app you are in. With a command, the text you selected goes too. Nothing is sent over the internet.
+              </>
+            ) : (
+              <>
+                {polish.enabled ? "Each dictation is sent" : "When on, each dictation is sent"} to {host ? <b>{host}</b> : "the address below"}: the words you said, your dictionary and the kind of app you are in. With a command, the text you selected is sent too. Sound recordings never are.
+              </>
+            )}
           </>
         }
         on={polish.enabled}

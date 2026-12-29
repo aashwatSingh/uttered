@@ -2,7 +2,7 @@ import { useMemo, useState, type CSSProperties, type KeyboardEvent, type Pointer
 import { api } from "../lib/api";
 import { useApp, useDelayed, useResource } from "../lib/store";
 import { axisTop, fillDays, monthLabels, type DayWords } from "../lib/chart";
-import { count, fromDayKey, hoursAndMinutes, plural } from "../lib/format";
+import { count, fromDayKey, hoursAndMinutes, plural, spokenHours } from "../lib/format";
 import { Button, Keys, Problem } from "../ui/controls";
 import type { Stats } from "../lib/types";
 
@@ -54,7 +54,7 @@ function Numbers({ stats }: { stats: Stats }) {
     <>
       <p className="lede">
         You have written {plural(stats.totalWords, "word")} by talking.
-        {stats.minutesSaved >= 5 && <> Typing them would have taken about {hoursAndMinutes(stats.minutesSaved)} longer.</>}
+        {stats.minutesSaved >= 5 && <> Typing them would have taken about {spokenHours(stats.minutesSaved)} longer.</>}
       </p>
       <div className="ledger panel">
         <dl>

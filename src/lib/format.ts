@@ -24,6 +24,14 @@ export function hoursAndMinutes(minutes: number): string {
   return m % 60 ? `${count(h)} h ${m % 60} min` : `${count(h)} h`;
 }
 
+/** The same, for the middle of a sentence. */
+export function spokenHours(minutes: number): string {
+  const m = Math.max(0, Math.round(minutes));
+  if (m < 90) return plural(m, "minute");
+  const halves = Math.round(m / 30) / 2;
+  return halves % 1 ? `${count(Math.floor(halves))} and a half hours` : plural(halves, "hour");
+}
+
 export function bytes(n: number): string {
   if (n < 1e6) return `${Math.max(1, Math.round(n / 1e3))} KB`;
   if (n < 1e9) return `${Math.round(n / 1e6)} MB`;

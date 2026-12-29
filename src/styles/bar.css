@@ -24,7 +24,7 @@ p { margin: 0; }
 .bar[data-hidden] { opacity: 0; }
 /* The ring has the shadow to itself, so the moving line above never makes it draw again. */
 .bar-ring { position: absolute; inset: 0; filter: drop-shadow(0 1px 2px oklch(0 0 0 / 0.4)); }
-.bar-ring > i { position: absolute; inset: 0; background: var(--ring); transition: clip-path var(--glide); }
+.bar-ring > i { position: absolute; inset: -4px; background: var(--ring); transition: clip-path var(--glide); }
 .bar-pill { position: absolute; inset: 0; background: var(--pill); transition: clip-path var(--glide); }
 .scene { position: absolute; inset: 0; opacity: 0; pointer-events: none; transition: opacity 0.18s linear; }
 .scene[data-here] { opacity: 1; pointer-events: auto; transition: opacity 0.26s linear 0.06s; }
@@ -58,14 +58,15 @@ p { margin: 0; }
 .round-solid:hover { background: oklch(0.84 0.01 300); }
 
 /* Afterwards */
+.done > span { padding-top: 2px; }
 .done { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px 0 14px; white-space: nowrap; }
 .done svg { color: var(--line-written); stroke-width: 2; }
 .done path { stroke-dasharray: 16; animation: tick 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.12s backwards; }
 @keyframes tick { from { stroke-dashoffset: 16; } }
 .told { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 5px 6px 5px 18px; line-height: 1.35; }
-.told > span:first-child { text-wrap: pretty; }
+.told > span:first-child { text-wrap: pretty; padding-top: 2px; }
 .told-acts { display: flex; align-items: center; gap: 6px; flex: none; }
-.act { height: 28px; padding: 0 13px; border-radius: 14px; background: var(--pill-2); font-weight: 500; line-height: 28px; white-space: nowrap; transition: background-color 0.25s, color 0.25s; }
+.act { height: 28px; padding: 0 13px; border-radius: 14px; background: var(--pill-2); font-weight: 500; line-height: 30px; white-space: nowrap; transition: background-color 0.25s, color 0.25s; }
 .act:hover { background: var(--ring); }
 .act-solid { background: var(--pill-ink); color: var(--pill); }
 .act-solid:hover { background: oklch(0.84 0.01 300); }

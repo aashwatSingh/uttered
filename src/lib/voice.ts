@@ -32,6 +32,10 @@ const mean = (list: number[], from: number, to: number) => {
 };
 const clamp = (v: number) => (v > 0 ? (v < 1 ? v : 1) : 0);
 
+/** A smooth curve through b and c that knows where it came from and where it is going. */
+const curve = (a: number, b: number, c: number, d: number, x: number) =>
+  Math.max(0, b + 0.5 * x * (c - a + x * (2 * a - 5 * b + 4 * c - d + x * (3 * (b - c) + d - a))));
+
 /** How far the line swells up and down for one level, each 0 to 1. */
 export function shape(level: Level): { up: number; down: number } {
   const rms = clamp(Number(level.rms));
@@ -50,8 +54,13 @@ export class VoiceTrace {
   private samples: Sample[] = [];
 
   push(level: Level, at: number) {
-    const { up, down } = shape(level);
     const last = this.samples[this.samples.length - 1];
+    let { up, down } = shape(level);
+    // Quick to rise and a little slower to fall, which is what keeps the edge round.
+    if (last && at - last.at <= QUIET_AFTER) {
+      up = last.up + (up - last.up) * (up > last.up ? 0.72 : 0.5);
+      down = last.down + (down - last.down) * (down > last.down ? 0.72 : 0.5);
+    }
     // After a gap the line must fall to rest rather than bridge it with a slope.
     if (last && at - last.at > QUIET_AFTER) {
       this.samples.push({ at: last.at + 60, up: 0, down: 0 }, { at: Math.max(last.at + 61, at - 34), up: 0, down: 0 });
@@ -87,9 +96,10 @@ export class VoiceTrace {
     }
     const a = list[lo]!;
     const b = list[hi]!;
+    const before = list[lo - 1] ?? a;
+    const after = list[hi + 1] ?? b;
     const x = (time - a.at) / Math.max(1, b.at - a.at);
-    const e = x * x * (3 - 2 * x);
-    return { up: a.up + (b.up - a.up) * e, down: a.down + (b.down - a.down) * e };
+    return { up: curve(before.up, a.up, b.up, after.up, x), down: curve(before.down, a.down, b.down, after.down, x) };
   }
 }
 

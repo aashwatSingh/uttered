@@ -23,7 +23,7 @@ export function fillDays(perDay: DayWords[], length = 84, now = Date.now()): Day
 export function axisTop(max: number): number {
   if (max <= 0) return 100;
   const size = 10 ** Math.floor(Math.log10(max));
-  for (const step of [1, 2, 3, 4, 5, 6, 8, 10]) if (step * size >= max) return Math.max(10, step * size);
+  for (const step of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (step * size >= max) return Math.max(10, Math.round(step * size));
   return 10 * size;
 }
 

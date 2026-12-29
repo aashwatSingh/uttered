@@ -72,12 +72,16 @@ export const SESSION_WINDOW: Size = { w: 320, h: HEIGHT + MARGIN * 2 };
 
 export const windowFor = (pill: Size): Size => ({ w: Math.ceil(pill.w) + MARGIN * 2, h: Math.ceil(pill.h) + MARGIN * 2 });
 
-/** The part of the stage the pill covers, as a clip-path that can glide from any size to any other. */
-export function clip(size: Size, top: boolean, grow = 0): string {
-  const x = (STAGE.w - size.w) / 2 - grow;
-  const far = STAGE.h - size.h - grow;
+/**
+ * The part of the stage the pill covers, as a clip-path that can glide from any size to any other.
+ * `grow` makes it a little larger, for the ring. `bleed` is how far the clipped layer reaches past the stage.
+ */
+export function clip(size: Size, top: boolean, grow = 0, bleed = 0): string {
+  const x = bleed + (STAGE.w - size.w) / 2 - grow;
+  const near = bleed - grow;
+  const far = bleed + STAGE.h - size.h - grow;
   const radius = Math.min(size.h / 2, 20) + grow;
-  return top ? `inset(${-grow}px ${x}px ${far}px ${x}px round ${radius}px)` : `inset(${far}px ${x}px ${-grow}px ${x}px round ${radius}px)`;
+  return top ? `inset(${near}px ${x}px ${far}px ${x}px round ${radius}px)` : `inset(${far}px ${x}px ${near}px ${x}px round ${radius}px)`;
 }
 
 const LIMIT = 20 * 60_000;
