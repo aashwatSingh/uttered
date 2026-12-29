@@ -7,7 +7,7 @@ use crate::SAMPLE_RATE;
 use std::f64::consts::PI;
 
 /// Zero crossings of the sinc on each side, counted at the lower rate.
-const HALF_WIDTH: f64 = 32.0;
+const HALF_WIDTH: f64 = 44.0;
 /// Kaiser window shape: about 85 dB of stop band.
 const BETA: f64 = 8.5;
 /// Pass band edge as a share of the lower Nyquist rate.
