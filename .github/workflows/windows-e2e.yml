@@ -3,7 +3,6 @@ name: Windows end to end
 on:
   push:
     branches: [main, "e2e/**"]
-    paths-ignore: ["**/*.md", "docs/**"]
   workflow_dispatch:
 
 permissions:

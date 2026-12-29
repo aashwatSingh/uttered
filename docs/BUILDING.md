@@ -51,7 +51,8 @@ node scripts/e2e/run.mjs --helper e2e-helper/Helper.exe --out e2e-results --app 
 2. Update `docs/release-notes.md`.
 3. Try it: push the commit to a branch named `dry-run/anything`. The release workflow
    builds and tests the installer and publishes nothing.
-4. Tag it `v<version>` and push the tag. The release is published only if the Windows
+4. Tag a commit of `main` as `v<version>` and push the tag. The release is published only
+   if CI and the Windows end-to-end run both passed on exactly that commit, and the
    installer passes its install, self-test, upgrade and uninstall checks.
 
 Signing is used when the repository secrets `WINDOWS_CERTIFICATE` (a base64 `.pfx`) and

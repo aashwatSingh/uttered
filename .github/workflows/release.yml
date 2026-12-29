@@ -49,10 +49,38 @@ jobs:
 
   # macOS builds come later.
 
+  # The tagged commit must have passed both workflows that run on main. They may still be
+  # running when the tag arrives, so wait for them.
+  gate:
+    name: CI and end to end passed on this commit
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      actions: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for workflow in ci.yml windows-e2e.yml; do
+            while true; do
+              runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$GITHUB_SHA&per_page=50")
+              if [ "$(jq '[.workflow_runs[] | select(.conclusion == "success")] | length' <<<"$runs")" -gt 0 ]; then
+                echo "::notice::$workflow passed on $GITHUB_SHA"
+                break
+              fi
+              if [ "$(jq '[.workflow_runs[] | select(.status != "completed")] | length' <<<"$runs")" -eq 0 ]; then
+                echo "::error title=release refused::$workflow has no successful run for $GITHUB_SHA"
+                exit 1
+              fi
+              sleep 60
+            done
+          done
+
   publish:
     name: Publish
-    needs: [windows, linux]
-    if: ${{ !cancelled() && needs.windows.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
+    needs: [windows, linux, gate]
+    if: ${{ !cancelled() && needs.windows.result == 'success' && needs.gate.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write

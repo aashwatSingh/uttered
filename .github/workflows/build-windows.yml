@@ -101,6 +101,21 @@ jobs:
           $skip = -not (Select-String -Path src-tauri\src\*.rs, src-tauri\src\*\*.rs -Pattern '--self-test' -SimpleMatch -Quiet -ErrorAction SilentlyContinue)
           ./scripts/windows/installer-test.ps1 -Installer $setup -SkipSelfTest:$skip
 
+      # What people get, not the test build: keys, windows and the log only.
+      - name: Check the installed copy
+        if: steps.ready.outputs.app == 'true'
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          node scripts/ci/run.mjs "build driver" dotnet build scripts/e2e/Helper -c Release -o e2e-helper --nologo
+          if ($LASTEXITCODE) { exit 1 }
+          $setup = (Get-Item target\release\bundle\nsis\*-setup.exe).FullName
+          Start-Process $setup -ArgumentList "/S" -Wait
+          node scripts/e2e/run.mjs --helper e2e-helper/Helper.exe --out e2e-results/installed --app "$env:LOCALAPPDATA\Uttered\uttered.exe" --installed
+          $result = $LASTEXITCODE
+          Get-Content "$env:LOCALAPPDATA\app.uttered.desktop\uttered.log" -Tail 40 -ErrorAction SilentlyContinue
+          exit $result
+
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: steps.ready.outputs.app == 'true'
         with:

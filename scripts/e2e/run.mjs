@@ -12,7 +12,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { appendFileSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { freemem } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -694,6 +694,77 @@ console.log("waiting for text");`,
   }
 }
 
+// --- the installed copy -----------------------------------------------------
+// The program people get has no fake microphone and no debugging port, so these checks
+// use only what a person has: the keyboard, the windows and the log file. The runner has
+// no speech model and usually no microphone, so a press must end in a message.
+async function installedTests() {
+  const data = join(process.env.LOCALAPPDATA, "app.uttered.desktop");
+  mkdirSync(data, { recursive: true });
+  writeFileSync(join(data, "settings.json"), JSON.stringify({ onboarded: true, checkForUpdates: false }));
+  const log = () => (existsSync(join(data, "uttered.log")) ? readFileSync(join(data, "uttered.log"), "utf8") : "");
+  const app = spawn(resolve(args.app), [], { stdio: "ignore" });
+  stopApp = () => app.kill();
+  const appWindows = () => win("windows", { pid: app.pid });
+  const own = async () => (await appWindows()).find((w) => w.title === "Uttered");
+  const bar = async () => (await appWindows()).find((w) => w.title === "Uttered bar");
+  async function barPainted(name, atLeast) {
+    const w = await waitFor("the bar window", bar, (b) => b?.visible, 10_000);
+    check(w.x >= 0 && w.x + w.w <= w.screenWidth && w.y + w.h <= w.workBottom, `bar off screen or under the taskbar: ${JSON.stringify(w)}`);
+    check(!w.focused && w.noActivate, `the bar has or can take the focus: ${JSON.stringify(w)}`);
+    const dark = await win("paint", { x: w.x, y: w.y, w: w.w, h: w.h, path: join(out, `bar-${name}.png`) });
+    check(dark >= atLeast, `the bar is not painted: ${dark} pill pixels in ${w.w}x${w.h}`);
+    return `${w.w}x${w.h}, ${dark} pill pixels`;
+  }
+  try {
+    await test("installed: starts and shows its window", async () => {
+      await waitFor("the main window", own, (w) => w?.visible, 60_000);
+      check(app.exitCode === null, `the app exited with ${app.exitCode}`);
+    }, { limit: 90 });
+    await win("backdrop", { on: true }).catch(() => {});
+    await test("installed: the bar rests where it can be seen", async () => {
+      await win("focus", { target: "plain" });
+      await sleep(2000);
+      return barPainted("resting", 100);
+    });
+    await test("installed: the shortcut answers, and nothing else is touched", async () => {
+      await win("set", { target: "plain", text: "" });
+      await win("focus", { target: "plain" });
+      await win("setClipboard", { text: "clipboard sentinel" });
+      const logged = log().length;
+      await win("watchStart");
+      await win("down", { keys: HOLD });
+      await sleep(1500);
+      await win("up", { keys: [...HOLD].reverse() });
+      await sleep(1000);
+      const shown = await barPainted("message", 2000);
+      const seen = await win("watchStop");
+      check((await win("get", { target: "plain" })) === "", "something was typed");
+      check((await win("getClipboard")) === "clipboard sentinel", "the clipboard changed");
+      check(!seen.some((w) => /uttered|msedgewebview2|StartMenu|SearchHost/i.test(w.process)), `focus moved: ${JSON.stringify(seen)}`);
+      appLog = log();
+      return `${shown}; log: ${log().slice(logged).trim().split("\n").slice(0, 4).join(" | ")}`;
+    });
+    await win("backdrop", { on: false }).catch(() => {});
+    await test("installed: a second launch only opens the window", async () => {
+      await win("close", { hwnd: (await own()).hwnd });
+      await waitFor("the window to hide", own, (w) => w && !w.visible, 10_000);
+      const second = spawn(resolve(args.app), [], { stdio: "ignore" });
+      const code = await Promise.race([new Promise((done) => second.once("exit", done)), sleep(15_000).then(() => "running")]);
+      if (code === "running") second.kill();
+      check(code !== "running", "the second copy kept running");
+      await waitFor("the window to show", own, (w) => w?.visible, 10_000);
+    });
+    await test("installed: still running, nothing crashed", async () => {
+      appLog = log();
+      check(app.exitCode === null, `the app exited with ${app.exitCode}`);
+      check(!/panicked/.test(appLog), "the log shows a crash");
+    });
+  } finally {
+    app.kill();
+  }
+}
+
 // Whatever happens, the driver ends and says what it was doing.
 const DRIVER_MINUTES = 12;
 let stopApp = () => {};
@@ -708,7 +779,8 @@ const watchdog = setTimeout(async () => {
 }, DRIVER_MINUTES * 60_000);
 
 try {
-  if (args.app) await appTests();
+  if (args.installed !== undefined) await installedTests();
+  else if (args.app) await appTests();
   else await selfCheck();
 } catch (error) {
   results.push({ name: "driver", status: "fail", detail: String(error.stack || error), ms: 0 });
