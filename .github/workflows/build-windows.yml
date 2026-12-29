@@ -108,6 +108,14 @@ jobs:
           $skip = -not (Select-String -Path src-tauri\src\*.rs, src-tauri\src\*\*.rs -Pattern '--self-test' -SimpleMatch -Quiet -ErrorAction SilentlyContinue)
           ./scripts/windows/installer-test.ps1 -Installer $setup -SkipSelfTest:$skip
 
+      # A picture of every page of setup, also when the test fails.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() && steps.ready.outputs.app == 'true' }}
+        with:
+          name: installer-screens
+          path: installer-screens
+          if-no-files-found: ignore
+
       # What people get, not the test build: keys, windows and the log only.
       - name: Check the installed copy
         if: steps.ready.outputs.app == 'true'
