@@ -12,6 +12,8 @@ function Run($file, $arguments, $seconds) {
   if (-not $p.WaitForExit($seconds * 1000)) { $p.Kill(); throw "$file $arguments did not finish in $seconds s" }
   return $p.ExitCode
 }
+# The uninstaller runs as a copy of itself: Un.exe, Un_A.exe or Au_.exe.
+function Uninstaller { Get-Process | Where-Object { $_.ProcessName -match "^(un|au)(_.*)?$" } }
 function UninstallEntry($hive) {
   Get-ItemProperty "${hive}:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
     Where-Object { $_.DisplayName -eq "Uttered" }
@@ -72,7 +74,7 @@ try {
   Run (Join-Path $dir "uninstall.exe") "/S" 120 | Out-Null
   # Files go first, then shortcuts and registry entries, so wait for the whole program.
   Start-Sleep -Seconds 3
-  for ($i = 0; $i -lt 90 -and (Get-Process Un_*, Au_* -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 1 }
+  for ($i = 0; $i -lt 90 -and (Uninstaller); $i++) { Start-Sleep -Seconds 1 }
   Start-Sleep -Seconds 2
   Check (-not (Test-Path $dir)) "install folder removed"
   if (Test-Path $dir) { Get-ChildItem $dir -Recurse | ForEach-Object { Write-Host "left: $($_.FullName)" } }
@@ -98,11 +100,11 @@ try {
     throw "the uninstaller shows no '$name'"
   }
   Start-Process (Join-Path $dir "uninstall.exe") | Out-Null
-  # The uninstaller runs as a copy of itself (Un_A.exe or Au_.exe), so look for its window.
+  # Look for the window of the copy.
   $window = $null
   for ($i = 0; $i -lt 60 -and -not $window; $i++) {
     Start-Sleep -Milliseconds 500
-    $copy = Get-Process Un_*, Au_* -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+    $copy = Uninstaller | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
     if ($copy) { $window = $auto::FromHandle($copy.MainWindowHandle); Write-Host "uninstaller window: '$($copy.MainWindowTitle)' of $($copy.ProcessName)" }
   }
   if (-not $window) {

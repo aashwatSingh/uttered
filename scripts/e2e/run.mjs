@@ -503,7 +503,7 @@ async function appTests() {
       await win("down", { keys: HOLD });
       await sleep(length.first * 1000 + 300);
       await win("up", { keys: [...HOLD].reverse() });
-      await sleep(220); // past the recording tail, before the text
+      await sleep(90); // the text is out about 180 ms after release
       copyFileSync(file.second, wav.live);
       const pressed = Date.now();
       await win("down", { keys: HOLD });
@@ -610,23 +610,34 @@ async function appTests() {
       const reader = join(out, "terminal-reader.cjs");
       writeFileSync(received, "");
       // Records every byte typed or pasted into the terminal, so a stray Enter shows.
+      // The runner's own agent lives in a Windows Terminal window too, so ours is found by
+      // its title, and nothing like Ctrl+C is ever typed: in the agent's window that ends
+      // the whole job without a trace.
+      const pidFile = join(out, "terminal.pid");
+      rmSync(pidFile, { force: true });
       writeFileSync(
         reader,
         `const fs = require("fs");
 process.stdin.setRawMode(true);
-process.stdin.on("data", (d) => (d.includes(3) ? process.exit() : fs.appendFileSync(process.argv[2], d)));
+process.stdin.on("data", (d) => fs.appendFileSync(process.argv[2], d));
+fs.writeFileSync(process.argv[3], String(process.pid));
 console.log("waiting for text");`,
       );
       await idle().catch(() => {});
-      spawn("wt.exe", ["-w", "new", process.execPath, reader, received], { stdio: "ignore" }).on("error", () => {});
-      await win("focusClass", { className: "CASCADIA_HOSTING_WINDOW_CLASS" });
-      await sleep(2000);
-      await hold("a");
-      await sleep(4000);
-      const raw = readFileSync(received, "utf8").replace(/\x1b\[20[01]~/g, "");
-      await chord(["Ctrl", "C"]);
-      onceOnly(PHRASE_A, raw);
-      check(!/[\r\n]/.test(raw), `a line break reached the terminal: ${JSON.stringify(raw)}`);
+      const title = "uttered-terminal";
+      spawn("wt.exe", ["-w", "new", "--title", title, "--suppressApplicationTitle", process.execPath, reader, received, pidFile], { stdio: "ignore" }).on("error", () => {});
+      try {
+        await waitFor("the reader in the terminal", async () => existsSync(pidFile), Boolean, 20_000);
+        await win("focusTitle", { prefix: title });
+        await sleep(1500);
+        await hold("a");
+        await sleep(4000);
+        const raw = readFileSync(received, "utf8").replace(/\x1b\[20[01]~/g, "");
+        onceOnly(PHRASE_A, raw);
+        check(!/[\r\n]/.test(raw), `a line break reached the terminal: ${JSON.stringify(raw)}`);
+      } finally {
+        if (existsSync(pidFile)) spawn("taskkill", ["/pid", readFileSync(pidFile, "utf8"), "/f"], { stdio: "ignore" });
+      }
     });
 
     await test("Edge password box, right after Edge starts: nothing typed, stored, shown or sent", async () => {
