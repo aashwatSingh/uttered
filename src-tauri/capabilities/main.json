@@ -29,6 +29,7 @@
     "allow-start-session",
     "allow-finish-session",
     "allow-cancel-session",
+    "allow-end-shortcut-check",
     "allow-undo-cancel",
     "allow-dismiss-notice",
     "allow-list-history",

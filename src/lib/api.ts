@@ -54,6 +54,8 @@ export interface Api {
   startSession(mode: Mode): Promise<void>;
   finishSession(): Promise<void>;
   cancelSession(): Promise<void>;
+  /** Ends the session that a press on the shortcut page started. Leaves one alone that is meant for another program. */
+  endShortcutCheck(): Promise<void>;
   undoCancel(): Promise<void>;
   dismissNotice(): Promise<void>;
 

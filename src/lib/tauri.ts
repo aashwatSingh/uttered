@@ -46,6 +46,7 @@ export const tauriApi: Api = {
   startSession: (mode) => call("start_session", { mode }),
   finishSession: () => call("finish_session"),
   cancelSession: () => call("cancel_session"),
+  endShortcutCheck: () => call("end_shortcut_check"),
   undoCancel: () => call("undo_cancel"),
   dismissNotice: () => call("dismiss_notice"),
 

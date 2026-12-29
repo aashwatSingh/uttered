@@ -58,6 +58,7 @@ pub fn run() -> ExitCode {
             commands::start_session,
             commands::finish_session,
             commands::cancel_session,
+            commands::end_shortcut_check,
             commands::undo_cancel,
             commands::dismiss_notice,
             commands::list_history,

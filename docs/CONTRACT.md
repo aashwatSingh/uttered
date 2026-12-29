@@ -97,6 +97,7 @@ interface AppError { code: string; message: string }   // every command rejects 
 | `get_session` | | `SessionState` |
 | `start_session` | `{ mode: Mode }` | |
 | `finish_session`, `cancel_session`, `undo_cancel`, `dismiss_notice` | | |
+| `end_shortcut_check` | | cancels and tidies up, but only while Uttered itself is in front |
 | `list_history` | `{ query: string, before: number \| null, limit: number }` | `{ entries: HistoryEntry[], more: boolean }` |
 | `delete_history` | `{ ids: string[] }` | |
 | `clear_history` | | |

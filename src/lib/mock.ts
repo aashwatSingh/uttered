@@ -582,6 +582,15 @@ export class MockApi implements Api {
     await this.finishSession();
   };
 
+  /** For tests: another program is in front. */
+  elsewhere = false;
+
+  endShortcutCheck = async () => {
+    if (this.elsewhere) return;
+    await this.cancelSession();
+    await this.dismissNotice();
+  };
+
   dismissNotice = async () => {
     ++this.run;
     this.setSession({ kind: "idle" });

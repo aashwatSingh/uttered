@@ -508,7 +508,7 @@ unsafe fn watcher_window() -> Option<HWND> {
 }
 
 /// Whether the window in front belongs to this process.
-fn ours_in_front() -> bool {
+pub fn ours_in_front() -> bool {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
     pid == unsafe { GetCurrentProcessId() }

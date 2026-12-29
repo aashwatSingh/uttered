@@ -366,14 +366,10 @@ function Shortcut({ next, back }: StepProps) {
   }, [hold]);
   // Anything the shortcut sets off means the keys got through, even “there is no model yet”.
   useEvent("session", (state) => {
-    if (state.kind === "idle") return;
-    // Somebody who talks into another program meanwhile means it. Only a press in here is a check.
-    if (!document.hasFocus()) return state.kind === "cancelled" ? undefined : setWorks(true);
-    // Tidy up after the check: no “Cancelled” left on the bar.
-    if (state.kind === "cancelled") return void api.dismissNotice().catch(() => undefined);
+    if (state.kind === "idle" || state.kind === "cancelled") return;
     setWorks(true);
-    if (["arming", "listening", "transcribing", "polishing"].includes(state.kind)) void api.cancelSession().catch(() => undefined);
-    if (state.kind === "notice") void api.dismissNotice().catch(() => undefined);
+    // It was only a check, unless somebody is talking to another program right now.
+    if (state.kind === "arming" || state.kind === "notice") void api.endShortcutCheck().catch(() => undefined);
   });
 
   return (

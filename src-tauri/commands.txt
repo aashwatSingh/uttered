@@ -19,6 +19,7 @@ get_session
 start_session
 finish_session
 cancel_session
+end_shortcut_check
 undo_cancel
 dismiss_notice
 list_history

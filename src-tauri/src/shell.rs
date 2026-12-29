@@ -31,6 +31,15 @@ impl Shell {
         result
     }
 
+    /// Whether the person is in one of Uttered's own windows. Asks the system:
+    /// what a page believes about its focus is not always true.
+    pub fn in_front(&self) -> bool {
+        #[cfg(windows)]
+        return uttered_core::keys::windows::ours_in_front();
+        #[cfg(not(windows))]
+        self.app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false))
+    }
+
     pub fn models(&self) -> Vec<uttered_engine::ModelInfo> {
         let s = self.core.settings();
         self.core.models.list(&s.model_id, &s.language)

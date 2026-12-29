@@ -281,7 +281,7 @@ test("the key check in setup leaves a dictation into another program alone", asy
   await expect(page.getByRole("heading", { name: "That works" })).toBeVisible();
   await expect.poll(kind).toBe("idle");
   // With another program in front, somebody is talking to that one.
-  await page.evaluate(() => (document.hasFocus = () => false));
+  await page.evaluate(() => (window.__utteredMock!.elsewhere = true));
   await talk();
   await expect.poll(kind).toBe("listening");
   await page.waitForTimeout(400);

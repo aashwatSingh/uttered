@@ -152,6 +152,17 @@ pub fn cancel_session(app: App<'_>) {
     app.core.session().send(Event::Cancel);
 }
 
+/// The shortcut page starts a session just to see whether the keys get through.
+/// Ends that, unless another program is in front: then somebody is talking to it.
+#[tauri::command(async)]
+pub fn end_shortcut_check(app: App<'_>) {
+    if app.in_front() {
+        app.core.session().send(Event::Cancel);
+        // No "Cancelled" left on the bar either.
+        app.core.session().send(Event::Dismiss);
+    }
+}
+
 #[tauri::command(async)]
 pub fn undo_cancel(app: App<'_>) {
     app.core.session().send(Event::Undo);
