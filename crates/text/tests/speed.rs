@@ -64,6 +64,12 @@ fn no_blow_up_on_hostile_text() {
         "2, actually 3 ", "wh- ", "five and ", "\n", "\0", "press enter ", "first a second b ",
     ];
     for s in seeds {
+        // Small first, so a quadratic rule is named quickly instead of hanging the run.
+        let small = s.repeat(100_000 / s.len());
+        let t = Instant::now();
+        drop(clean(&small, &o));
+        let allowed = if cfg!(debug_assertions) { 20_000 } else { 400 };
+        assert!(t.elapsed() < Duration::from_millis(allowed), "100 kB of {s:?} took {:?}", t.elapsed());
         let big = s.repeat(1_000_000 / s.len());
         let t = Instant::now();
         let r = clean(&big[..], &o);

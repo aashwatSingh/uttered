@@ -1,5 +1,7 @@
 //! A small phonetic key and a bounded edit distance, for spotting misheard dictionary words.
 
+use crate::token::lower;
+
 /// How a word sounds, roughly: consonants by sound, vowels dropped except at the front.
 /// Written for English spellings. Two spellings of one name usually share a key.
 pub fn key(w: &str) -> String {
@@ -83,6 +85,19 @@ pub fn key(w: &str) -> String {
         out.push('A');
     }
     out
+}
+
+/// The first sound, merged the same way as `loosen`. Two words with different heads never match.
+pub fn head(w: &str) -> Option<char> {
+    let mut end = 0;
+    for (n, (i, c)) in w.char_indices().enumerate() {
+        if n == 4 {
+            break;
+        }
+        end = i + c.len_utf8();
+    }
+    let start = lower(&w[..end]);
+    loosen(&key(&start)).chars().next()
 }
 
 /// Merge sounds that recognisers mix up: b/p, d/t, g/k, v/f.

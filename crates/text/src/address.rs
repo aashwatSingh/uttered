@@ -37,6 +37,9 @@ fn joiner(w: &str) -> Option<char> {
     })
 }
 
+/// Most words a spoken address can hold on either side. Keeps repeated "dot dot dot" linear.
+const REACH: usize = 16;
+
 struct Host {
     /// First and last token.
     from: usize,
@@ -58,7 +61,7 @@ fn host(v: View, d: usize, floor: usize) -> Option<Host> {
     let mut text = piece(first)?;
     let mut k = d;
     let mut good: Option<(usize, usize, bool)> = None;
-    while v.w(k) == "dot" && k + 1 < v.0.len() && v.flows(k) {
+    while v.w(k) == "dot" && k + 1 < v.0.len() && v.flows(k) && k < d + REACH {
         let label = &v.0[k + 1];
         let p = piece(label)?;
         text.push('.');
@@ -78,6 +81,7 @@ fn host(v: View, d: usize, floor: usize) -> Option<Host> {
     // Walk left over more labels: "w w w dot example dot com", "docs dot example dot com",
     // and over "dash" and "underscore": "my dash site dot com".
     let mut from = d - 1;
+    let floor = floor.max(d.saturating_sub(REACH));
     while from >= floor + 2 && v.run(from - 2, 3) {
         let Some(j) = joiner(v.w(from - 1)).filter(|c| *c != '+') else { break };
         let t = &v.0[from - 2];
@@ -108,7 +112,8 @@ fn host(v: View, d: usize, floor: usize) -> Option<Host> {
 
 /// Everything after the host: "slash pricing slash team dash plan".
 fn path(v: View, mut k: usize, text: &mut String) -> usize {
-    while v.run(k, 2) && v.w(k + 1) == "slash" {
+    let end = k + 4 * REACH;
+    while k < end && v.run(k, 2) && v.w(k + 1) == "slash" {
         if !v.flows(k + 1) {
             text.push('/');
             return k + 1;
@@ -124,7 +129,7 @@ fn path(v: View, mut k: usize, text: &mut String) -> usize {
                 k += 1;
             }
         }
-        while v.run(k, 3) {
+        while k < end && v.run(k, 3) {
             let Some(j) = joiner(v.w(k + 1)).filter(|c| *c != '+') else { break };
             let Some(p) = piece(&v.0[k + 2]) else { break };
             text.push(j);
@@ -141,6 +146,7 @@ fn mail_host(h: &str) -> bool {
 
 /// The part before "at", walking left from token `at - 1`: first token and text.
 fn local(v: View, at: usize, floor: usize, sure: bool) -> Option<(usize, String, bool)> {
+    let floor = floor.max(at.saturating_sub(REACH));
     let mut from = at - 1;
     let mut text;
     let mut strong = false;

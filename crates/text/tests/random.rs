@@ -114,7 +114,7 @@ fn check(raw: &str, o: &CleanOptions) -> Result<(), String> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 2000, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: std::env::var("UTTERED_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(4000), failure_persistence: None, ..ProptestConfig::default() })]
 
     #[test]
     fn any_string_is_safe(s in any::<String>()) {
@@ -130,8 +130,8 @@ proptest! {
     #[test]
     fn plain_words_survive(words in prop::collection::vec("(cat|dog|house|green|garden|walks|runs|table|window|sleeps|river|paper|quiet|stone|bread|slowly)", 1..30)) {
         let raw = words.join(" ");
-        let text = clean(&raw, &CleanOptions::default()).text;
-        prop_assert_eq!(text.to_lowercase().trim_end_matches(['.', '?']), raw);
+        let text = clean(&raw, &CleanOptions::default()).text.to_lowercase();
+        prop_assert_eq!(text.trim_end_matches(['.', '?']), raw);
     }
 
     /// Negations are never lost, whatever surrounds them, unless the speaker took the words back.

@@ -355,7 +355,7 @@ pub fn apply(doc: &mut Doc, code: bool) {
                         continue;
                     }
                 }
-                Cmd::Hyphen if !out.is_empty() => {
+                Cmd::Hyphen if joins(&plan, &toks, i + n, &out) && gap.is_none() && open.is_none() => {
                     glue = Some("-".to_string());
                     i += n;
                     continue;
@@ -433,7 +433,7 @@ pub fn apply(doc: &mut Doc, code: bool) {
             t.post.insert_str(at, s);
             t.kind = Some(Punctuation);
             used += used_words;
-        } else if t.low == "slash" && !t.has(LOCK) && !out.is_empty() && i + 1 < toks.len() && slash_pair(v.back(i, 1), v.w(i + 1)) && v.run(i - 1, 3) {
+        } else if t.low == "slash" && !t.has(LOCK) && joins(&plan, &toks, i + 1, &out) && gap.is_none() && open.is_none() && slash_pair(v.back(i, 1), v.w(i + 1)) && v.run(i - 1, 3) {
             glue = Some("/".to_string());
             i += 1;
             continue;
@@ -485,6 +485,12 @@ pub fn apply(doc: &mut Doc, code: bool) {
     doc.toks = out;
 }
 
+/// Can a hyphen or slash join the last word to token `next`? Both must be plain words.
+fn joins(plan: &[Option<(Cmd, usize)>], toks: &[Tok], next: usize, out: &[Tok]) -> bool {
+    let word = |t: &Tok| !t.has(SYM | ITEM | SNIP);
+    out.last().is_some_and(|p| word(p) && p.post.is_empty()) && toks.get(next).is_some_and(|t| word(t) && t.pre.is_empty() && plan[next].is_none())
+}
+
 fn n_is_all(out: &[Tok]) -> bool {
     out.is_empty()
 }
@@ -501,6 +507,7 @@ fn carry_close(out: &mut [Tok], last: &Tok) {
 fn pair_up(v: View, plan: &mut [Option<(Cmd, usize)>]) {
     let mut stack: Vec<(usize, &'static str)> = Vec::new();
     let mut keep = vec![false; plan.len()];
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
     // "quote ... unquote" opens with the bare word.
     let mut bare: Option<usize> = None;
     let mut found: Vec<usize> = Vec::new();
@@ -517,12 +524,10 @@ fn pair_up(v: View, plan: &mut [Option<(Cmd, usize)>]) {
                     q => q,
                 };
                 if let Some((o, _)) = stack.pop().filter(|(o, x)| *x == want && i > o + 2 && i - o < 200) {
-                    keep[o] = true;
-                    keep[i] = true;
+                    pairs.push((o, i));
                 } else if let Some(b) = bare.take().filter(|b| q == "\"" && i > b + 1 && i - b < 40) {
                     found.push(b);
-                    keep[b] = true;
-                    keep[i] = true;
+                    pairs.push((b, i));
                 }
             }
             _ => {}
@@ -530,6 +535,15 @@ fn pair_up(v: View, plan: &mut [Option<(Cmd, usize)>]) {
     }
     for b in found {
         plan[b] = Some((Cmd::Open("\""), 1));
+    }
+    // Inner pairs come first, so an opening may be followed by one already accepted.
+    for (o, c) in pairs {
+        let next = o + plan[o].map_or(1, |p| p.1);
+        let word = v.0.get(next).is_some_and(|t| !t.has(SYM | ITEM));
+        if next < c && word && (plan[next].is_none() || matches!(plan[next], Some((Cmd::Open(_), _))) && keep[next]) {
+            keep[o] = true;
+            keep[c] = true;
+        }
     }
     for (i, p) in plan.iter_mut().enumerate() {
         if matches!(p, Some((Cmd::Open(_) | Cmd::Close(_), _))) && !keep[i] {

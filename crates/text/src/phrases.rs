@@ -293,20 +293,26 @@ impl<'d> Dictionary<'d> {
             loose: String,
             k: usize,
         }
+        // Only words that begin with sounds present in the unknown words are worth preparing.
+        let unknown = |t: &Tok| {
+            let base = t.low.strip_suffix("'s").unwrap_or(&t.low);
+            !(t.has(LOCK | SYM) || t.low.len() < 3 || t.low.len() > 40 || (t.all_caps() && t.low.len() <= 5) || !base.chars().all(char::is_alphabetic) || crate::lexicon::common(base) && crate::lexicon::proper(base).is_none())
+        };
+        let heads: HashSet<char> = doc.toks.iter().filter(|t| unknown(t)).filter_map(|t| crate::sound::head(&t.low)).collect();
+        if heads.is_empty() {
+            return;
+        }
         let mut cands: Option<Vec<Cand>> = None;
         let mut seen: HashMap<String, Option<(usize, bool)>> = HashMap::new();
         let mut budget = 3_000_000usize;
         for t in doc.toks.iter_mut() {
-            if t.has(LOCK | SYM) || t.low.len() < 3 || t.low.len() > 40 || (t.all_caps() && t.low.len() <= 5) {
+            if !unknown(t) {
                 continue;
             }
             let (base, end) = match t.low.strip_suffix("'s") {
                 Some(b) => (b, "'s"),
                 None => (t.low.as_str(), ""),
             };
-            if !base.chars().all(char::is_alphabetic) || crate::lexicon::common(base) && crate::lexicon::proper(base).is_none() {
-                continue;
-            }
             let hit = match seen.get(base) {
                 Some(h) => *h,
                 None => {
@@ -316,7 +322,7 @@ impl<'d> Dictionary<'d> {
                             .enumerate()
                             .filter(|(_, e)| {
                                 let w = e.word.trim();
-                                w.len() >= 3 && w.chars().all(char::is_alphabetic)
+                                w.len() >= 3 && crate::sound::head(w).is_some_and(|c| heads.contains(&c)) && w.chars().all(char::is_alphabetic)
                             })
                             .map(|(k, e)| {
                                 let s = lower(e.word.trim());

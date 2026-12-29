@@ -273,10 +273,12 @@ pub fn apply(doc: &mut Doc, cased: bool) {
     doc.toks = out;
 }
 
-/// Index in `out` where the sentence that is being spoken began.
+/// Index in `out` where the sentence that is being spoken began. Looks back 80 words at most:
+/// nothing here reaches further, and it keeps the work linear.
 fn sentence_start(out: &[Tok]) -> usize {
     let mut k = out.len();
-    while k > 0 {
+    let floor = k.saturating_sub(80);
+    while k > floor {
         if k < out.len() && (out[k].gap.is_break() || out[k].has(ITEM)) || out[k - 1].ends_sentence() || out[k - 1].has(ITEM) {
             break;
         }
