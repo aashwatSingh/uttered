@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# One run for each tag: a moved tag cancels the run for the old commit.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # Required: nothing is published unless this passes.
   windows:
@@ -124,6 +129,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # The download button follows "latest". Only the highest version without a suffix
+          # such as -beta gets it, so a test or an older version never takes it over.
+          suffix=false
+          case "$GITHUB_REF_NAME" in *-*) suffix=true ;; esac
+          published=$(gh release list --limit 200 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName')
+          highest=$(printf '%s\n' $published "$GITHUB_REF_NAME" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
+          latest=false
+          if [ "$highest" = "$GITHUB_REF_NAME" ]; then latest=true; fi
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Uttered ${GITHUB_REF_NAME#v}" \
-            --notes-file docs/release-notes.md dist-release/*
-          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+            --prerelease=$suffix --notes-file docs/release-notes.md dist-release/*
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest=$latest
