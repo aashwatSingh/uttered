@@ -122,3 +122,33 @@ jobs:
           git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "End-to-end results for ${GITHUB_SHA:0:7}"
           git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-results
+
+  # Pictures of the setup program, taken by the installer job, next to the other results.
+  installer-screens:
+    name: Put installer pictures on ci-results
+    needs: [installer, e2e]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: installer-screens
+          path: screens
+      - env:
+          TOKEN: ${{ github.token }}
+        run: |
+          [ -n "$(ls screens 2>/dev/null)" ] || { echo "::notice::no installer pictures in this run"; exit 0; }
+          remote="https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if ! git clone -q --depth 1 -b ci-results "$remote" repo; then
+            git init -q -b ci-results repo
+          fi
+          rm -rf repo/installer
+          cp -r screens repo/installer
+          cd repo
+          git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Installer pictures for ${GITHUB_SHA:0:7}" || exit 0
+          git push -qf "$remote" HEAD:ci-results
