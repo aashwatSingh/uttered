@@ -420,6 +420,8 @@ mod tests {
     /// All in one test: there is only one clipboard.
     #[test]
     fn lends_and_gives_back() {
+        // There is one clipboard, and the paste tests need it too.
+        let _turn = crate::keys::windows::tests::TURN.lock();
         let c = Clipboard::new();
         if !c.own("mine") {
             eprintln!("no clipboard here");
