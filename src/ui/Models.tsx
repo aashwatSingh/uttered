@@ -121,7 +121,7 @@ export function Models() {
               ) : m.state === "ready" ? (
                 <>
                   {!m.active && (
-                    <Button small look="primary" busy={busy} aria-label={`Use ${m.name}`} onClick={() => void actions.activate(m.id)}>
+                    <Button small look="primary" busy={busy} aria-label={`Use this: ${m.name}`} onClick={() => void actions.activate(m.id)}>
                       Use this
                     </Button>
                   )}
@@ -130,7 +130,7 @@ export function Models() {
                   </Button>
                 </>
               ) : (
-                <Button small look={m.recommended ? "primary" : "plain"} busy={busy} aria-label={`${partial ? "Carry on downloading" : "Download"} ${m.name}`} onClick={() => void actions.download(m.id)}>
+                <Button small look={m.recommended ? "primary" : "plain"} busy={busy} aria-label={`${partial ? "Carry on downloading" : m.state === "broken" ? "Download again:" : "Download"} ${m.name}`} onClick={() => void actions.download(m.id)}>
                   {partial ? "Carry on" : m.state === "broken" ? "Download again" : "Download"}
                 </Button>
               )}

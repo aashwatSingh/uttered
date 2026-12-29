@@ -1,0 +1,153 @@
+import { expect, test } from "@playwright/test";
+import { accessible, noSideways, open } from "./help";
+
+const PAGES = ["home", "insights", "dictionary", "snippets", "styles", "notes", "settings"];
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(theme, () => {
+    test.use({ colorScheme: theme });
+
+    for (const name of PAGES) {
+      test(`${name} is accessible`, async ({ page }) => {
+        const app = await open(page, `/?mock=update,polish#/${name}`);
+        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+        if (name === "home") await page.locator(".row-head").first().click();
+        await accessible(page, name);
+        app.quiet();
+      });
+    }
+
+    test("first run, empty pages and dialogs are accessible", async ({ page }) => {
+      await open(page, "/?mock=onboarding");
+      await accessible(page, "welcome");
+      await page.getByRole("button", { name: "Set it up" }).click();
+      await page.getByRole("button", { name: "Use the microphone" }).click();
+      await expect(page.getByRole("heading", { name: "It hears you" })).toBeVisible();
+      await accessible(page, "microphone");
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.getByRole("button", { name: "Later" }).click();
+      await accessible(page, "shortcut");
+      await page.goto("/?mock=empty,micBlocked,modelMissing#/home");
+      await expect(page.locator(".notice")).toHaveCount(2);
+      await accessible(page, "empty home");
+      await page.goto("/?mock=empty,micBlocked,modelMissing#/settings/microphone");
+      await page.reload();
+      await accessible(page, "blocked microphone");
+      await page.getByRole("button", { name: "Clear", exact: true }).click();
+      await accessible(page, "dialog");
+    });
+
+    test("every bar state is accessible", async ({ page }) => {
+      await open(page, "/bar.html");
+      const states = [
+        { kind: "listening", mode: "handsFree", startedAt: Date.now(), warnLimit: false },
+        { kind: "transcribing", mode: "hold" },
+        { kind: "inserted", words: 4, entryId: "a" },
+        { kind: "copied", text: "word ".repeat(200), entryId: "a", reason: "noTextField" },
+        { kind: "cancelled", canUndo: true },
+        { kind: "notice", code: "micBlocked", message: "Windows is blocking the microphone.", action: "openPermissions" },
+      ] as const;
+      await page.mouse.move(280, 700);
+      await accessible(page, "idle", ["page-has-heading-one"]);
+      for (const state of states) {
+        await page.evaluate((s) => window.__utteredMock!.setSession(s), state);
+        await page.waitForTimeout(1500);
+        await accessible(page, state.kind, ["page-has-heading-one"]);
+      }
+    });
+  });
+}
+
+// The smallest window, the same at 150% and 200% text zoom, and a large one.
+for (const [width, height] of [[760, 560], [506, 373], [380, 280], [1600, 1000]] as const) {
+  test(`nothing sticks out at ${width} by ${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    for (const name of PAGES) {
+      await page.goto(`/?mock=awkward,update,modelMissing#/${name}`);
+      await page.reload();
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await page.waitForTimeout(150);
+      if (name === "home") await page.locator(".row-head").first().click();
+      await noSideways(page);
+    }
+    await page.goto("/?mock=onboarding");
+    await page.reload();
+    await noSideways(page);
+  });
+}
+
+test("on a narrow window the pages fold into a menu that works by keyboard", async ({ page }) => {
+  await page.setViewportSize({ width: 500, height: 560 });
+  await open(page);
+  const menu = page.getByRole("button", { name: "Home" });
+  await menu.focus();
+  await page.keyboard.press("Enter");
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  await expect(page.getByRole("link", { name: "Styles" })).toBeHidden();
+  await page.keyboard.press("Enter");
+  await page.getByRole("link", { name: "Styles" }).click();
+  await expect(page.getByRole("heading", { name: "Styles" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Notes" })).toBeHidden();
+});
+
+test("a page opens without moving anything once it is up", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { shift: number };
+    w.shift = 0;
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries() as unknown as { value: number; hadRecentInput: boolean }[]) if (!e.hadRecentInput) w.shift += e.value;
+    }).observe({ type: "layout-shift", buffered: true });
+  });
+  for (const name of PAGES) {
+    await page.goto(`/?mock=slow#/${name}`);
+    await page.reload();
+    await page.waitForTimeout(2400);
+    expect(await page.evaluate(() => (window as unknown as { shift: number }).shift), name).toBeLessThan(0.06);
+  }
+});
+
+test("no waiting message for something that takes under 200 ms", async ({ page }) => {
+  await open(page, "/?mock=empty");
+  await expect(page.locator(".first")).toBeVisible();
+  const flashed = await page.evaluate(
+    () =>
+      new Promise<boolean>((done) => {
+        let seen = false;
+        const watch = new MutationObserver(() => (seen ||= Boolean(document.querySelector("[data-shown].ghost-row"))));
+        watch.observe(document.body, { subtree: true, childList: true, attributes: true });
+        location.hash = "#/dictionary";
+        setTimeout(() => done(seen), 700);
+      }),
+  );
+  expect(flashed).toBe(false);
+});
+
+test("the water rests when it should", async ({ page }) => {
+  await open(page);
+  const why = () => page.evaluate(() => window.__water?.why);
+  await page.mouse.move(200, 200);
+  await expect.poll(why).toBe("moving");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(why).toBe("reduced motion");
+  const before = await page.evaluate(() => window.__water!.frames);
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => window.__water!.frames)).toBeLessThanOrEqual(before + 1);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect.poll(why).toBe("not in front");
+  await page.mouse.click(5, 400);
+  await expect.poll(why).toBe("moving");
+});
+
+test("text and controls survive Windows high contrast", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  const app = await open(page, "/#/settings");
+  const on = page.getByRole("switch", { name: "Double tap for hands-free" });
+  const paint = () => on.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const before = await paint();
+  await on.click();
+  await expect.poll(paint).not.toBe(before);
+  app.quiet();
+});

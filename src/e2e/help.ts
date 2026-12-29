@@ -19,10 +19,10 @@ export async function open(page: Page, path = "/") {
   return { quiet: () => expect(problems).toEqual([]) };
 }
 
-export async function accessible(page: Page, what: string) {
+export async function accessible(page: Page, what: string, without: string[] = []) {
   // Let entrances finish: half-faded text has half the contrast.
   await page.waitForTimeout(700);
-  const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).analyze();
+  const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).disableRules(without).analyze();
   expect(
     violations.map((v) => `${what}: ${v.id} (${v.impact}) ${v.nodes.slice(0, 3).map((n) => n.target.join(" ")).join(" | ")}`),
   ).toEqual([]);

@@ -133,7 +133,7 @@ export function Bar() {
 
   const scenes = useScenes(scene, state);
   return (
-    <div className="bar" data-top={top || undefined} data-scene={scene} data-open={open || undefined} data-hidden={hidden || undefined} style={{ width: STAGE.w, height: STAGE.h }}>
+    <main className="bar" data-top={top || undefined} data-scene={scene} data-open={open || undefined} data-hidden={hidden || undefined} style={{ width: STAGE.w, height: STAGE.h }}>
       <div className="bar-ring" aria-hidden="true">
         <i style={{ clipPath: clip(size, top, 1, 4) }} />
       </div>
@@ -155,7 +155,7 @@ export function Bar() {
       <span className="sr" role="status">
         {spoken(state, platform)}
       </span>
-    </div>
+    </main>
   );
 }
 

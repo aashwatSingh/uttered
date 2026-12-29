@@ -94,7 +94,7 @@ export function ShortcutField({ slot, label, hideKeys }: Props) {
         <Button
           small
           look="quiet"
-          aria-label={recording ? `Stop changing ${label}` : `Change ${label}`}
+          aria-label={`${recording ? "Cancel changing" : hideKeys ? "Choose" : "Change"} ${label}`}
           onPointerDown={(ev) => ev.stopPropagation()}
           onClick={() => (recording ? stop() : void start())}
         >

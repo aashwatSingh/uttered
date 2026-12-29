@@ -46,11 +46,13 @@ export function Toaster() {
   const toasts = useToasts();
   return (
     <section className="toaster" aria-label="Messages">
-      <ul role="status" aria-live="polite">
-        {toasts.map((t) => (
-          <Item key={t.id} item={t} />
-        ))}
-      </ul>
+      <div role="status" aria-live="polite">
+        <ul>
+          {toasts.map((t) => (
+            <Item key={t.id} item={t} />
+          ))}
+        </ul>
+      </div>
     </section>
   );
 }

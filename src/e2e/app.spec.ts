@@ -223,8 +223,8 @@ test("models: download, stop, carry on, use, delete", async ({ page }) => {
   await model.getByRole("button", { name: /Stop/ }).click();
   await expect(model).toContainText("already here");
   await model.getByRole("button", { name: /Carry on/ }).click();
-  await expect(model.getByRole("button", { name: "Use Whisper turbo" })).toBeVisible({ timeout: 15_000 });
-  await model.getByRole("button", { name: "Use Whisper turbo" }).click();
+  await expect(model.getByRole("button", { name: "Use this: Whisper turbo" })).toBeVisible({ timeout: 15_000 });
+  await model.getByRole("button", { name: "Use this: Whisper turbo" }).click();
   await expect(model).toContainText("In use");
   await model.getByRole("button", { name: "Delete Whisper turbo" }).click();
   await expect(page.getByRole("dialog")).toContainText("model in use");
