@@ -516,7 +516,7 @@ impl Core {
             level: settings.cleanup.level,
             words: &words,
         };
-        match polish::tidy(&self.provided(settings), &out.text, &ctx) {
+        match polish::tidy(&self.provided(), &out.text, &ctx) {
             Ok(better) => {
                 if better != out.text {
                     out.edits.push(Edit { kind: EditKind::Polish, from: out.text, to: better.clone(), at: None });
@@ -536,7 +536,7 @@ impl Core {
     // --- commands -------------------------------------------------------
 
     fn command_problem(&self) -> Option<Notice> {
-        (!polish::is_set_up(&self.provided(&self.settings()))).then(|| {
+        (!polish::is_set_up(&self.provided())).then(|| {
             Notice::new(NoticeCode::PolishNotSetUp, "Commands need an AI provider. Set one up in settings first.")
                 .action(NoticeAction::OpenPolish)
         })
@@ -582,7 +582,7 @@ impl Core {
         if selection.trim().is_empty() && polish::needs_selection(instruction) {
             return Err(Notice::new(NoticeCode::NoSelection, "Select some text first, then say what to do with it."));
         }
-        let text = polish::command(&self.provided(&self.settings()), instruction, selection).map_err(|e| {
+        let text = polish::command(&self.provided(), instruction, selection).map_err(|e| {
             Notice::new(NoticeCode::PolishFailed, e.0).action(NoticeAction::OpenPolish)
         })?;
         Ok(Composed { raw: instruction.into(), text, polished: true, verbatim: true, replaces: target, ..Default::default() })

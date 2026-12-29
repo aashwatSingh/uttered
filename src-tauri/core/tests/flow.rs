@@ -565,8 +565,9 @@ fn nothing_heard_inserts_nothing_and_leaves_the_clipboard() {
 #[test]
 fn polish_that_fails_costs_a_message_not_the_text() {
     let s = stage();
-    let polish = serde_json::json!({ "enabled": true, "provider": "custom", "baseUrl": "http://127.0.0.1:9", "model": "m", "timeoutMs": 1000 });
+    let polish = serde_json::json!({ "provider": "custom", "baseUrl": "http://127.0.0.1:9", "model": "m", "timeoutMs": 1000 });
     s.core.update_settings(&serde_json::json!({ "polish": polish })).unwrap();
+    s.core.update_settings(&serde_json::json!({ "polish": { "enabled": true } })).unwrap();
     assert!(matches!(s.dictate("please send the report to anna tomorrow"), SessionState::Inserted { .. }));
     let n = s.wait("polish notice", |x| matches!(x, SessionState::Notice(n) if n.code == NoticeCode::PolishFailed));
     assert!(matches!(n, SessionState::Notice(n) if n.message.contains("without AI polish")));
@@ -861,4 +862,20 @@ fn a_recording_left_by_a_crash_can_be_retried() {
     assert_eq!(e.status, Status::Ok);
     assert!(e.text.contains("after the crash"));
     assert!(s.room.pasted.lock().is_empty(), "retry does not paste");
+}
+
+#[test]
+fn r4_key_follows_the_provider() {
+    let (url, seen) = provider("Please send the report to Anna tomorrow.", 0);
+    let s = stage();
+    s.core.update_settings(&serde_json::json!({ "polish": { "provider": "anthropic", "baseUrl": "https://api.anthropic.com" } })).unwrap();
+    s.core.set_polish_key(Some("sk-ant-REVIEW")).unwrap();
+    assert!(s.core.update_settings(&serde_json::json!({ "polish": { "enabled": true } })).unwrap().polish.has_key);
+    s.core.update_settings(&serde_json::json!({ "polish": { "provider": "custom", "baseUrl": "", "model": "" } })).unwrap();
+    s.core.update_settings(&serde_json::json!({ "polish": { "baseUrl": url, "model": "m" } })).unwrap();
+    s.dictate("please send the report to anna tomorrow");
+    assert!(seen.lock().is_empty());
+    s.core.update_settings(&serde_json::json!({ "polish": { "enabled": true } })).unwrap();
+    s.dictate("please send the report to anna tomorrow");
+    assert!(!seen.lock().is_empty() && !seen.lock().iter().any(|r| r.contains("REVIEW")));
 }

@@ -242,9 +242,10 @@ impl Core {
     }
 
     pub fn set_polish_key(&self, key: Option<&str>) -> Result<Settings> {
+        let mut settings = self.settings.lock();
         keychain::set(key)?;
-        let has_key = keychain::get().is_some();
-        let now = self.settings.lock().set_has_key(has_key)?;
+        let now = settings.set_has_key(keychain::get().is_some())?;
+        drop(settings);
         self.ui.settings_changed(&now);
         Ok(now)
     }
@@ -283,12 +284,17 @@ impl Core {
         }
     }
 
-    pub(crate) fn provided(&self, s: &Settings) -> Provided {
-        Provided { settings: s.polish.clone(), key: s.polish.has_key.then(keychain::get).flatten() }
+    /// The provider as it is now, not as it was when the recording began. The
+    /// lock keeps a key from being read next to another provider's address.
+    pub(crate) fn provided(&self) -> Provided {
+        let settings = self.settings.lock();
+        let polish = settings.get().polish.clone();
+        let key = polish.has_key.then(keychain::get).flatten();
+        Provided { settings: polish, key }
     }
 
     pub fn test_polish(&self) -> PolishTest {
-        let (ok, ms, message) = crate::polish::test(&self.provided(&self.settings()));
+        let (ok, ms, message) = crate::polish::test(&self.provided());
         PolishTest { ok, ms, message }
     }
 
