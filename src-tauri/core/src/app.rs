@@ -13,7 +13,8 @@ use crate::store::{Opened, Store};
 use crate::{files, keychain, keys};
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::{Relaxed, SeqCst}};
+use std::time::Duration;
 use std::sync::{Arc, OnceLock};
 
 /// Where things are kept.
@@ -68,7 +69,32 @@ pub struct Options {
     pub keyboard: bool,
 }
 
+/// While a shortcut is captured, no key reaches any app. The page ends that
+/// itself after a while, but a page can hang.
+const CAPTURE_LIMIT: Duration = Duration::from_secs(20);
+
+/// A switch that goes off by itself.
+#[derive(Default)]
+struct Limited(Arc<AtomicU32>);
+
+impl Limited {
+    fn set(&self, on: bool, limit: Duration, act: impl Fn(bool) + Send + 'static) {
+        let turn = self.0.fetch_add(1, SeqCst) + 1;
+        act(on);
+        if on {
+            let latest = self.0.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(limit);
+                if latest.load(SeqCst) == turn {
+                    act(false);
+                }
+            });
+        }
+    }
+}
+
 pub struct Core {
+    capture: Limited,
     pub paths: Paths,
     pub ui: Arc<dyn Ui>,
     pub desktop: Arc<dyn Desktop>,
@@ -136,6 +162,7 @@ impl Core {
         let keys_in_use = KeysInUse::default();
         options.desktop.watch_keys(keys_in_use.clone());
         let core = Arc::new(Self {
+            capture: Limited::default(),
             paths,
             ui,
             desktop: options.desktop,
@@ -307,13 +334,16 @@ impl Core {
         check
     }
 
-    pub fn capture_shortcut(&self, on: bool) -> Result<()> {
+    pub fn capture_shortcut(self: &Arc<Self>, on: bool) -> Result<()> {
         if let Some(why) = self.keys_problem().filter(|_| on) {
             return Err(AppError::new("accessibility", why));
         }
-        if let Some(k) = self.keyboard.get() {
-            k.set_capturing(on);
-        }
+        let core = self.clone();
+        self.capture.set(on, CAPTURE_LIMIT, move |on| {
+            if let Some(k) = core.keyboard.get() {
+                k.set_capturing(on);
+            }
+        });
         Ok(())
     }
 
@@ -351,6 +381,31 @@ impl Core {
     /// Before the program ends: nothing of ours stays on the clipboard.
     pub fn shut_down(&self) {
         self.desktop.settle();
-        self.media.lock().resume();
+        self.media.lock().quit();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Review 22: a page that hangs must not leave the keyboard dead.
+    #[test]
+    fn a_limited_switch_goes_off_by_itself_but_not_someone_elses() {
+        let s = Limited::default();
+        let log = Arc::<Mutex<Vec<bool>>>::default();
+        let set = |on, ms| {
+            let log = log.clone();
+            s.set(on, Duration::from_millis(ms), move |on| log.lock().push(on));
+        };
+        set(true, 60);
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(*log.lock(), [true, false]);
+        log.lock().clear();
+        set(true, 60);
+        set(false, 0);
+        set(true, 400);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(*log.lock(), [true, false, true], "the first limit does not end the second capture");
     }
 }
