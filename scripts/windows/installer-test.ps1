@@ -148,7 +148,14 @@ try {
 
   Page $window "Destination Folder"
   Check ((Folder $window) -eq $default) "the folder offered is $default, was $(Folder $window)"
-  Check ([bool](ByText $window "Space required")) "the space needed is shown"
+  # The number must be the installed size, about 43 MB, and not something far off.
+  $space = ByText $window "Space required"
+  $needed = if ($space) { [Win]::Text($space) }
+  $mb = 0
+  if ($needed -match "([\d.,]+)\s*(KB|MB|GB)") {
+    $mb = [double]($Matches[1] -replace ',', '.') * @{ KB = 1 / 1024; MB = 1; GB = 1024 }[$Matches[2]]
+  }
+  Check ($mb -ge 30 -and $mb -le 80) "the space needed is shown and is between 30 and 80 MB: $needed"
   Shot "02-folder" $window
 
   TypeFolder $window "$locked\Uttered"
@@ -210,13 +217,20 @@ try {
     Check ($done -and $p.ExitCode -eq 0) "--self-test from a folder with a space and an accent exits 0"
   }
 
-  # --- 3. Run setup again over the running copy, by hand ---
+  # --- 3. Upgrade over the running copy, by hand ---
+  # The installed copy is made to look older, and given a history to keep.
+  $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Uttered"
+  Set-ItemProperty $key DisplayVersion "0.0.1"
+  New-Item -ItemType Directory -Force $data | Out-Null
+  Set-Content "$data\upgrade-marker.txt" "my history"
   if (-not (Get-Process uttered -ErrorAction SilentlyContinue)) { Start-Process $exe; Start-Sleep -Seconds 5 }
   $setup = Start-Process -FilePath $Installer -PassThru
   $window = WindowOf $setup
   Page $window "Set up Uttered"
   Next $window
   Page $window "already installed"
+  $keep = ByText $window "^Do not uninstall$"
+  Check ($keep -and (Checked $keep)) "an upgrade installs over the old copy unless asked not to"
   Shot "08-already-installed" $window
   Next $window
   Page $window "Destination Folder"
@@ -232,6 +246,9 @@ try {
   Check ($setup.WaitForExit(30000)) "setup closes"
   Check (Test-Path $exe) "uttered.exe still there"
   Check (@(UninstallEntry HKCU).Count -eq 1) "still one entry in Installed apps"
+  Check ((InstallFolder) -eq $custom) "the upgrade kept the folder"
+  Check ((UninstallEntry HKCU).DisplayVersion -ne "0.0.1") "and the new version is registered"
+  Check ((Get-Content "$data\upgrade-marker.txt" -ErrorAction SilentlyContinue) -eq "my history") "and the history is untouched"
 
   # --- 4. Silent installs, as an update does them ---
   Start-Process $exe; Start-Sleep -Seconds 5

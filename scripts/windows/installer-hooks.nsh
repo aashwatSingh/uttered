@@ -17,6 +17,29 @@
 !define MUI_FINISHPAGE_TEXT "Keep the box ticked to start it now. Uttered greets you and helps you set up your microphone."
 !define MUI_FINISHPAGE_RUN_TEXT "Start Uttered"
 
+; --- upgrading ----------------------------------------------------------------------
+; Tauri asks on an upgrade whether to uninstall first, and ticks that. Doing so opens the
+; old uninstaller, with its "delete the application data" box, in the middle of setup.
+; Installing over the old copy keeps the folder and the history, so that is ticked instead.
+; The function is written inside this macro because the macro is placed after the version
+; and the page's own variable exist.
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE UtteredKeepOnUpgrade
+!macro NSIS_HOOK_PREFINISHPAGE
+  Function UtteredKeepOnUpgrade
+    Push $0
+    ReadRegStr $0 HKCU "${UNINSTKEY}" "DisplayVersion"
+    ${If} $0 != ""
+      nsis_tauri_utils::SemverCompare "${VERSION}" $0
+      Pop $0
+      ; 1: this setup is the newer one. The second choice is "do not uninstall".
+      ${If} $0 = 1
+        StrCpy $ReinstallPageCheck 2
+      ${EndIf}
+    ${EndIf}
+    Pop $0
+  FunctionEnd
+!macroend
+
 ; --- pictures -----------------------------------------------------------------------
 ; The configured pictures are for 100% scaling. From 150% up, the twice as large ones
 ; take their place, so Windows does not have to enlarge anything.
