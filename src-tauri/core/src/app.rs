@@ -8,7 +8,7 @@ use crate::models::Models;
 use crate::pipeline::{Pipeline, Records};
 use crate::polish::Provided;
 use crate::session::{self, Event, Handle, Slot};
-use crate::settings::{Loaded, SettingsFile};
+use crate::settings::SettingsFile;
 use crate::store::{Opened, Store};
 use crate::{files, keychain, keys};
 use parking_lot::Mutex;
@@ -126,9 +126,9 @@ impl Core {
         })?;
         let mut start_notices = Vec::new();
         let first_run = !paths.settings.exists();
-        let (mut settings, loaded) = SettingsFile::open(&paths.settings);
-        if loaded == Loaded::Damaged {
-            start_notices.push(Notice::new(NoticeCode::Internal, "The settings file was damaged, so Uttered went back to the defaults. The old file was kept."));
+        let (mut settings, _) = SettingsFile::open(&paths.settings);
+        if let Some(message) = settings.pause_history() {
+            start_notices.push(Notice::new(NoticeCode::Internal, message).action(NoticeAction::OpenSettings));
         }
         let store = match Store::open(&paths.database) {
             Ok((s, opened)) => {
@@ -306,7 +306,15 @@ impl Core {
         self.ui.settings_changed(now);
     }
 
+    /// Nobody knows how long history may be kept, so none of it is touched.
+    pub(crate) fn history_paused(&self) -> bool {
+        self.settings.lock().history_paused()
+    }
+
     pub(crate) fn tidy(&self) {
+        if self.history_paused() {
+            return;
+        }
         let s = self.settings();
         if let Some(store) = self.store() {
             if store.tidy(s.history.keep, s.history.keep_audio).unwrap_or(false) {

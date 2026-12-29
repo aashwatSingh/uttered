@@ -928,3 +928,24 @@ fn r4_key_follows_the_provider() {
     s.dictate("please send the report to anna tomorrow");
     assert!(!seen.lock().is_empty() && !seen.lock().iter().any(|r| r.contains("REVIEW")));
 }
+
+/// U7: what was in History stays, and nothing new goes in without a choice.
+#[test]
+fn a_damaged_settings_file_pauses_history_and_erases_nothing() {
+    let s = stage_with(|dir| {
+        let (store, _) = uttered_core::store::Store::open(&dir.join("uttered.db")).unwrap();
+        let mut old: HistoryEntry = serde_json::from_value(serde_json::json!({
+            "id": "old", "createdAt": 1_700_000_000_000i64, "raw": "from before", "text": "From before.", "app": null,
+            "category": "other", "mode": "hold", "durationMs": 1000, "words": 2, "modelId": "m", "polished": false,
+            "status": "ok", "error": null, "hasAudio": false, "edits": [] })).unwrap();
+        store.put_history(&mut old, None).unwrap();
+        std::fs::write(dir.join("settings.json"), "{\"history\":{\"ke").unwrap();
+    });
+    let texts = || s.history().into_iter().map(|e| e.text).collect::<Vec<_>>();
+    s.dictate("not to be kept without asking");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(texts(), ["From before."]);
+    s.core.update_settings(&serde_json::json!({ "history": { "keep": "forever" } })).unwrap();
+    s.dictate("kept from now on");
+    assert_eq!(texts().len(), 2);
+}

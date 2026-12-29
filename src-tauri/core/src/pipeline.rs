@@ -933,7 +933,7 @@ impl Core {
     /// Puts recordings that a crash left behind into history (S20).
     pub fn recover(&self) {
         self.erase_private();
-        if self.store().is_none() {
+        if self.store().is_none() || self.history_paused() {
             return;
         }
         let found = match uttered_engine::recover_recordings(&self.paths.recordings) {
