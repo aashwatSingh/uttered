@@ -139,8 +139,11 @@ const START_TIMEOUT: Duration = Duration::from_secs(5);
 /// An open source that gives no audio for this long is gone. Real microphones
 /// deliver 50 to 100 blocks a second, silent or not.
 const STALL: Duration = Duration::from_millis(1_500);
-/// The first block may take longer: headsets switch profile first.
-const FIRST_AUDIO: Duration = Duration::from_millis(4_000);
+/// The first block may take longer, because headsets switch profile first. This
+/// counts from the moment the recording was asked for.
+const FIRST_AUDIO: Duration = Duration::from_millis(4_800);
+/// But an open source gets at least this long, however slowly it opened.
+const FIRST_AUDIO_AT_LEAST: Duration = Duration::from_millis(1_500);
 /// After a warning from the driver, audio has this long to prove it wrong.
 const SHAKY: Duration = Duration::from_millis(500);
 /// A Bluetooth headset that gives zeros counts as ready after this long.
@@ -364,6 +367,8 @@ struct OpenSource {
     /// The most recent audio while nothing is being recorded.
     recent: VecDeque<f32>,
     opened_at: Instant,
+    /// When to stop hoping for the first block.
+    give_up_at: Instant,
     last_audio: Option<Instant>,
     /// The driver complained at this time and may be right.
     shaky: Option<(Instant, EngineError)>,
@@ -516,6 +521,7 @@ impl Worker {
                         meter: LevelMeter::new(),
                         recent: VecDeque::new(),
                         opened_at: Instant::now(),
+                        give_up_at: Instant::now() + FIRST_AUDIO,
                         last_audio: None,
                         shaky: None,
                         gone: None,
@@ -536,6 +542,7 @@ impl Worker {
         if self.take.is_some() {
             return Err(EngineError::new(ErrorKind::Busy, "A recording is already running."));
         }
+        let asked = Instant::now();
         self.ensure_open()?;
         let Some(open) = &mut self.open else { return Err(no_answer()) };
 
@@ -574,8 +581,8 @@ impl Worker {
         let keep = time_to_samples(self.config.pre_roll) as usize;
         let skip = open.recent.len().saturating_sub(keep);
         let before: Vec<f32> = open.recent.drain(..).skip(skip).collect();
-        // Give a microphone that was just opened its full time to begin.
         open.opened_at = Instant::now();
+        open.give_up_at = (asked + FIRST_AUDIO).max(open.opened_at + FIRST_AUDIO_AT_LEAST);
         self.take = Some(take);
         for event in events {
             self.emit(event);
@@ -771,7 +778,8 @@ impl OpenSource {
         if self.last_audio.is_some() {
             (quiet > STALL).then(|| lost(&self.about.name).with_detail("the audio stopped"))
         } else {
-            (quiet > FIRST_AUDIO).then(|| no_answer().with_detail("no audio after opening"))
+            (Instant::now() > self.give_up_at)
+                .then(|| no_answer().with_detail("no audio after opening"))
         }
     }
 }

@@ -264,7 +264,8 @@ fn a_microphone_that_goes_quiet_without_a_word_is_noticed() {
 fn a_microphone_that_never_delivers_is_an_error() {
     let mut rig = rig(Scripted::new(|_, _, _| {}), |_| {});
     rig.start().unwrap();
-    rig.wait_for("MicLost", ms(5_500));
+    let waited = rig.wait_for("MicLost", ms(5_500));
+    assert!(waited < ms(5_000), "{waited:?}");
     assert!(!rig.names().contains(&"Started".to_string()));
     let recording = rig.recorder.stop().unwrap();
     assert_eq!(recording.interrupted.unwrap().kind(), ErrorKind::MicBlocked);
