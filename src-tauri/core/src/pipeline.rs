@@ -627,9 +627,9 @@ impl Core {
         }
         // The only copy of words that never became text is kept in any case.
         let keep_audio = settings.history.keep_audio || status == Status::Failed;
-        let audio = path.as_deref().filter(|p| keep_audio && p.exists());
+        let audio = path.filter(|p| keep_audio && p.exists()).map(|p| self.keep_audio(id, &entry.id, p));
         let Some(store) = self.store() else { return String::new() };
-        match store.put_history(&mut entry, audio) {
+        match store.put_history(&mut entry, audio.as_deref()) {
             Ok(()) => {
                 self.records.with(id, |r| r.audio_kept = audio.is_some());
                 self.ui.history_changed();
@@ -641,6 +641,21 @@ impl Core {
                 String::new()
             }
         }
+    }
+
+    /// Moves a recording to the folder for history, where recovery after a
+    /// crash does not look.
+    fn keep_audio(&self, id: u64, entry: &str, from: PathBuf) -> PathBuf {
+        let to = self.paths.audio.join(format!("{entry}.wav"));
+        if from == to || std::fs::rename(&from, &to).is_err() {
+            return from;
+        }
+        self.records.with(id, |r| {
+            if let Some(c) = &mut r.clip {
+                c.path = to.clone();
+            }
+        });
+        to
     }
 
     fn save_cancelled(&self, id: u64) {
@@ -680,22 +695,23 @@ impl Core {
     /// Puts recordings that a crash left behind into history (S20).
     pub(crate) fn recover(&self) {
         let Some(store) = self.store() else { return };
-        let known = store.known_audio().unwrap_or_default();
         let found = match uttered_engine::recover_recordings(&self.paths.recordings) {
             Ok(f) => f,
             Err(e) => return log::warn!("recovery: {:?}", e.kind()),
         };
         let settings = self.settings();
         let mut n = 0;
-        for r in found.into_iter().filter(|r| !known.contains(&r.path)) {
+        for r in found {
             let ms = r.duration.as_millis() as u64;
             if settings.history.keep == Keep::Never || ms < WORTH_AN_ENTRY {
                 remove(&r.path);
                 continue;
             }
             let created = r.created.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+            let id = new_id();
+            let kept = self.keep_audio(u64::MAX, &id, r.path);
             let mut entry = HistoryEntry {
-                id: new_id(),
+                id,
                 created_at: created,
                 raw: String::new(),
                 text: String::new(),
@@ -711,7 +727,7 @@ impl Core {
                 has_audio: true,
                 edits: vec![],
             };
-            if store.put_history(&mut entry, Some(&r.path)).is_ok() {
+            if store.put_history(&mut entry, Some(&kept)).is_ok() {
                 n += 1;
             }
         }

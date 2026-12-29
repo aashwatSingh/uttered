@@ -1,0 +1,340 @@
+//! Whole sessions through the real core: recording, speech detection, clean-up,
+//! history and files are real. The microphone plays a file, the recogniser says
+//! what the test wants, and the desktop writes down what it was asked to do.
+
+use parking_lot::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use uttered_core::app::{Core, Options, Paths, Ui};
+use uttered_core::desktop::*;
+use uttered_core::model::*;
+use uttered_core::session::{Event, Slot};
+use uttered_engine::{EngineError, Hints, Recognizer, Transcriber, Transcript, WavSource};
+
+struct Says(Arc<Mutex<String>>);
+
+impl Recognizer for Says {
+    fn transcribe(&mut self, _pcm: &[f32], _hints: &Hints) -> Result<Transcript, EngineError> {
+        // One piece says everything; the others were only a cough.
+        Ok(Transcript { text: std::mem::take(&mut *self.0.lock()), ..Default::default() })
+    }
+}
+
+#[derive(Default)]
+struct Room {
+    front: Mutex<FrontApp>,
+    field: Mutex<Field>,
+    pasted: Mutex<Vec<(String, PasteOptions)>>,
+    copied: Mutex<Vec<String>>,
+    enters: Mutex<u32>,
+    refuse: Mutex<Option<CopiedReason>>,
+    selected: Mutex<String>,
+}
+
+impl Desktop for Room {
+    fn front(&self) -> Option<FrontApp> {
+        Some(self.front.lock().clone())
+    }
+    fn field(&self) -> Field {
+        self.field.lock().clone()
+    }
+    fn paste(&self, text: &str, options: PasteOptions) -> Result<(), PasteError> {
+        if let Some(r) = *self.refuse.lock() {
+            return Err(PasteError::new(r, "test"));
+        }
+        self.pasted.lock().push((text.into(), options));
+        Ok(())
+    }
+    fn press_enter(&self) -> Result<(), PasteError> {
+        *self.enters.lock() += 1;
+        Ok(())
+    }
+    fn selection(&self, _app: &FrontApp, _terminal: bool) -> Result<String, PasteError> {
+        Ok(self.selected.lock().clone())
+    }
+    fn copy(&self, text: &str) -> Result<(), PasteError> {
+        self.copied.lock().push(text.into());
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Seen(Mutex<Vec<SessionState>>);
+
+impl Ui for Seen {
+    fn session(&self, s: &SessionState) {
+        self.0.lock().push(s.clone());
+    }
+    fn level(&self, _: &uttered_engine::Level) {}
+    fn partial(&self, _: &str) {}
+    fn history_changed(&self) {}
+    fn settings_changed(&self, _: &Settings) {}
+    fn shortcut_captured(&self, _: &str) {}
+}
+
+struct Stage {
+    core: Arc<Core>,
+    room: Arc<Room>,
+    seen: Arc<Seen>,
+    says: Arc<Mutex<String>>,
+    dir: tempfile::TempDir,
+}
+
+fn stage() -> Stage {
+    stage_with(|_| {})
+}
+
+fn speech() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/engine/tests/data/speech.wav")
+}
+
+fn stage_with(prepare: impl FnOnce(&Path)) -> Stage {
+    let dir = tempfile::tempdir().unwrap();
+    prepare(dir.path());
+    let room = Arc::new(Room {
+        front: Mutex::new(FrontApp { id: "notepad".into(), window: 7, ..Default::default() }),
+        ..Default::default()
+    });
+    let seen = Arc::<Seen>::default();
+    let says = Arc::<Mutex<String>>::default();
+    let options = Options {
+        desktop: room.clone(),
+        fake_audio: Arc::new(|| Some(Box::new(WavSource::new(speech(), 6.0).unwrap()) as _)),
+        keyboard: false,
+    };
+    let core = Core::start(Paths::in_folder(dir.path()), seen.clone(), options).unwrap();
+    core.models.preload(Transcriber::new(Box::new(Says(says.clone()))).unwrap());
+    core.update_settings(&serde_json::json!({ "sounds": false })).unwrap();
+    Stage { core, room, seen, says, dir }
+}
+
+fn until(what: &str, f: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !f() {
+        assert!(Instant::now() < end, "never {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+impl Stage {
+    fn send(&self, e: Event) {
+        self.core.session().send(e);
+    }
+
+    fn wait(&self, what: &str, f: impl Fn(&SessionState) -> bool) -> SessionState {
+        let end = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < end {
+            if let Some(s) = self.seen.0.lock().iter().find(|s| f(s)) {
+                return s.clone();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("never {what}: {:?}", self.labels());
+    }
+
+    fn labels(&self) -> Vec<String> {
+        self.seen.0.lock().iter().map(SessionState::label).collect()
+    }
+
+    /// Holds the key, "says" `text`, lets go, and returns how it ended.
+    fn dictate(&self, text: &str) -> SessionState {
+        self.seen.0.lock().clear();
+        *self.says.lock() = text.into();
+        self.send(Event::Press(Slot::Hold));
+        self.wait("listening", |s| matches!(s, SessionState::Listening { .. }));
+        std::thread::sleep(Duration::from_millis(900));
+        self.send(Event::Release(Slot::Hold));
+        self.wait("finished", |s| {
+            matches!(s, SessionState::Inserted { .. } | SessionState::Copied { .. } | SessionState::Notice(_))
+        })
+    }
+
+    fn history(&self) -> Vec<HistoryEntry> {
+        self.core.store().unwrap().list_history("", None, 100).unwrap().entries
+    }
+
+    /// Every sound file on disk, once the core has cleaned up behind itself.
+    fn sounds(&self) -> Vec<PathBuf> {
+        std::thread::sleep(Duration::from_millis(250));
+        ["recordings", "audio"]
+            .iter()
+            .flat_map(|d| std::fs::read_dir(self.dir.path().join(d)).unwrap())
+            .map(|e| e.unwrap().path())
+            .collect()
+    }
+}
+
+#[test]
+fn speech_becomes_text_in_the_app_and_an_entry_in_history() {
+    let s = stage();
+    let end = s.dictate("um so we should meet on tuesday at three thirty pm");
+    let SessionState::Inserted { words, entry_id } = end else { panic!("{:?}", s.labels()) };
+    let (text, options) = s.room.pasted.lock()[0].clone();
+    assert!(text.contains("Tuesday") && text.contains("3:30") && !text.contains("um"), "{text}");
+    assert!(options.restore && !options.enter);
+    assert!(words >= 6);
+    let e = &s.history()[0];
+    assert_eq!((e.id.as_str(), e.status, e.app.as_deref()), (entry_id.as_str(), Status::Ok, Some("Notepad")));
+    assert!(e.raw.starts_with("um so") && e.has_audio && e.duration_ms > 500 && !e.edits.is_empty());
+    assert_eq!(s.sounds().len(), 1);
+    assert!(s.sounds()[0].starts_with(s.dir.path().join("audio")));
+    assert!(s.core.store().unwrap().stats().unwrap().words_today >= 6);
+    s.wait("idle again", |x| *x == SessionState::Idle);
+}
+
+#[test]
+fn a_password_field_leaves_no_trace() {
+    let s = stage();
+    s.room.field.lock().kind = FieldKind::Password;
+    let end = s.dictate("correct horse battery staple");
+    assert_eq!(
+        end,
+        SessionState::Copied { text: "".into(), entry_id: "".into(), reason: CopiedReason::PasswordField }
+    );
+    assert!(s.room.pasted.lock().is_empty() && s.room.copied.lock().is_empty());
+    assert!(s.history().is_empty() && s.sounds().is_empty());
+    let wal = std::fs::read(s.dir.path().join("uttered.db-wal")).unwrap_or_default();
+    assert!(!wal.windows(5).any(|w| w == b"horse"));
+    s.room.field.lock().kind = FieldKind::Editable;
+    s.send(Event::Press(Slot::PasteLast));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(s.room.pasted.lock().is_empty(), "nor can it be pasted later");
+}
+
+#[test]
+fn text_without_a_place_is_copied_and_kept() {
+    let s = stage();
+    for (front, reason) in [
+        (FrontApp { id: "explorer".into(), shell: true, ..Default::default() }, CopiedReason::NoTextField),
+        (FrontApp { id: "regedit".into(), elevated: true, ..Default::default() }, CopiedReason::ElevatedWindow),
+    ] {
+        *s.room.front.lock() = front;
+        let SessionState::Copied { text, entry_id, reason: got } = s.dictate("please call me back later today") else {
+            panic!("{:?}", s.labels())
+        };
+        assert_eq!(got, reason);
+        assert_eq!(s.room.copied.lock().last(), Some(&text));
+        assert!(s.history().iter().any(|e| e.id == entry_id && e.status == Status::Ok));
+    }
+    // And when the app refuses at the last moment.
+    *s.room.front.lock() = FrontApp { id: "notepad".into(), ..Default::default() };
+    *s.room.refuse.lock() = Some(CopiedReason::InsertFailed);
+    let end = s.dictate("one more try");
+    assert!(matches!(end, SessionState::Copied { reason: CopiedReason::InsertFailed, .. }));
+    assert_eq!(s.history().len(), 3, "saved once each");
+}
+
+#[test]
+fn history_never_means_never() {
+    let s = stage();
+    s.core.update_settings(&serde_json::json!({ "history": { "keep": "never" } })).unwrap();
+    let end = s.dictate("a private thought about lunch");
+    assert!(matches!(end, SessionState::Inserted { ref entry_id, .. } if entry_id.is_empty()));
+    assert!(s.history().is_empty() && s.sounds().is_empty());
+    s.wait("idle", |x| *x == SessionState::Idle);
+    s.send(Event::Press(Slot::PasteLast));
+    until("pasted again", || s.room.pasted.lock().len() == 2);
+    assert!(s.room.pasted.lock()[1].0.contains("private thought"));
+}
+
+#[test]
+fn cancel_then_undo_inserts_that_recording() {
+    let s = stage();
+    s.send(Event::Start(Mode::HandsFree));
+    s.wait("listening", |x| matches!(x, SessionState::Listening { .. }));
+    std::thread::sleep(Duration::from_millis(1_000));
+    s.send(Event::Cancel);
+    s.wait("cancelled", |x| *x == SessionState::Cancelled { can_undo: true });
+    until("in history", || !s.history().is_empty());
+    assert_eq!(s.history()[0].status, Status::Cancelled);
+    assert!(s.room.pasted.lock().is_empty());
+    *s.says.lock() = "bring this one back please".into();
+    s.send(Event::Undo);
+    s.wait("inserted", |x| matches!(x, SessionState::Inserted { .. }));
+    let h = s.history();
+    assert_eq!((h.len(), h[0].status), (1, Status::Ok));
+    assert!(s.room.pasted.lock()[0].0.contains("back"));
+}
+
+#[test]
+fn nothing_heard_inserts_nothing_and_leaves_the_clipboard() {
+    let s = stage();
+    let SessionState::Notice(n) = s.dictate("um") else { panic!("{:?}", s.labels()) };
+    assert_eq!(n.code, NoticeCode::NothingHeard);
+    assert!(s.room.pasted.lock().is_empty() && s.room.copied.lock().is_empty());
+    assert_eq!(s.history()[0].status, Status::Failed);
+}
+
+#[test]
+fn polish_that_fails_costs_a_message_not_the_text() {
+    let s = stage();
+    let polish = serde_json::json!({ "enabled": true, "provider": "custom", "baseUrl": "http://127.0.0.1:9", "model": "m", "timeoutMs": 1000 });
+    s.core.update_settings(&serde_json::json!({ "polish": polish })).unwrap();
+    assert!(matches!(s.dictate("please send the report to anna tomorrow"), SessionState::Inserted { .. }));
+    let n = s.wait("polish notice", |x| matches!(x, SessionState::Notice(n) if n.code == NoticeCode::PolishFailed));
+    assert!(matches!(n, SessionState::Notice(n) if n.message.contains("without AI polish")));
+    assert!(s.room.pasted.lock()[0].0.contains("report"));
+}
+
+#[test]
+fn a_terminal_never_gets_a_line_break() {
+    let s = stage();
+    *s.room.front.lock() = FrontApp { id: "windowsterminal".into(), ..Default::default() };
+    s.dictate("echo one new line echo two new paragraph echo three");
+    let text = s.room.pasted.lock()[0].0.clone();
+    assert!(!text.contains(['\n', '\r']), "{text:?}");
+    assert!(text.contains("three"));
+}
+
+#[test]
+fn command_mode_asks_for_a_provider_before_recording() {
+    let s = stage();
+    s.send(Event::Press(Slot::Command));
+    let n = s.wait("a notice", |x| matches!(x, SessionState::Notice(_)));
+    assert!(matches!(n, SessionState::Notice(n)
+        if n.code == NoticeCode::PolishNotSetUp && n.action == Some(NoticeAction::OpenPolish)));
+    assert!(!s.labels().iter().any(|l| l.starts_with("listening")));
+}
+
+#[test]
+fn locking_the_screen_keeps_the_words_and_pastes_nothing() {
+    let s = stage();
+    *s.says.lock() = "said before the screen was locked".into();
+    s.send(Event::Press(Slot::HandsFree));
+    s.wait("listening", |x| matches!(x, SessionState::Listening { .. }));
+    std::thread::sleep(Duration::from_millis(1_000));
+    s.send(Event::Away);
+    until("in history", || !s.history().is_empty());
+    assert!(s.history()[0].text.contains("locked"));
+    s.wait("idle", |x| *x == SessionState::Idle);
+    assert!(s.room.pasted.lock().is_empty());
+}
+
+#[test]
+fn dictation_works_without_a_database() {
+    // A folder in place of the file, and another in the way of moving it.
+    let s = stage_with(|dir| std::fs::create_dir_all(dir.join("uttered.db/x")).unwrap());
+    let end = s.dictate("still works without history");
+    assert!(matches!(end, SessionState::Inserted { .. }), "{:?}", s.labels());
+}
+
+#[test]
+fn a_recording_left_by_a_crash_can_be_retried() {
+    let s = stage_with(|dir| {
+        std::fs::create_dir_all(dir.join("recordings")).unwrap();
+        let mut bytes = std::fs::read(speech()).unwrap();
+        // The process died before the sizes in the header were written.
+        bytes[4..8].fill(0);
+        bytes.truncate(bytes.len() - 1_001);
+        std::fs::write(dir.join("recordings/lost.wav"), bytes).unwrap();
+    });
+    until("recovered", || !s.history().is_empty());
+    let e = s.history().remove(0);
+    assert_eq!((e.status, e.has_audio), (Status::Failed, true));
+    *s.says.lock() = "found again after the crash".into();
+    let e = s.core.retry_history(&e.id).unwrap();
+    assert_eq!(e.status, Status::Ok);
+    assert!(e.text.contains("after the crash"));
+    assert!(s.room.pasted.lock().is_empty(), "retry does not paste");
+}

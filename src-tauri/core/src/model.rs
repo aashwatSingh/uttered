@@ -228,7 +228,7 @@ impl Default for Settings {
             shortcuts: Shortcuts::default(),
             double_tap_hands_free: true,
             microphone_id: None,
-            model_id: "parakeet-v3".into(),
+            model_id: "parakeet-v2".into(),
             language: "auto".into(),
             bar: BarSettings { visible: BarVisible::Always, position: BarPosition::Bottom },
             sounds: true,

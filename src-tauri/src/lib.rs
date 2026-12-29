@@ -1,16 +1,225 @@
-//! Uttered: the desktop app around the speech engine.
+//! Uttered: the windows, the tray and the commands around `uttered-core`.
+mod bar;
+mod commands;
 pub mod model;
 pub mod selftest;
+mod shell;
+mod tray;
 
+use shell::{show_main, Shell, Windows};
+use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+use tauri::{AppHandle, DeviceEventFilter, Listener, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_autostart::ManagerExt;
+use uttered_core::app::{Core, Options, Paths};
+use uttered_core::logfile::LogFile;
+use uttered_core::model::{BarVisible, Settings, Theme};
+use uttered_core::update;
+use uttered_engine::{AudioSource, WavSource};
+
+/// Given by the system when it starts Uttered at login.
+const HIDDEN: &str = "--hidden";
+/// Test builds take their sound from a file and may keep their data elsewhere.
+const TEST_BUILD: bool = cfg!(any(debug_assertions, feature = "e2e"));
 
 pub fn run() -> ExitCode {
-    let result = tauri::Builder::default().run(tauri::generate_context!());
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
+    let shell = Arc::new(OnceLock::<Arc<Shell>>::new());
+    let mine = shell.clone();
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _dir| show_main(app, None)))
+        .plugin(tauri_plugin_autostart::Builder::new().app_name("Uttered").args([HIDDEN]).build())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        // The keyboard hook registers for raw input itself; two cannot.
+        .device_event_filter(DeviceEventFilter::Always)
+        .invoke_handler(tauri::generate_handler![
+            commands::get_settings,
+            commands::update_settings,
+            commands::set_polish_key,
+            commands::test_polish,
+            commands::validate_shortcut,
+            commands::start_shortcut_capture,
+            commands::stop_shortcut_capture,
+            commands::list_microphones,
+            commands::start_mic_test,
+            commands::stop_mic_test,
+            commands::get_permissions,
+            commands::request_permission,
+            commands::list_models,
+            commands::download_model,
+            commands::cancel_download,
+            commands::delete_model,
+            commands::activate_model,
+            commands::get_session,
+            commands::start_session,
+            commands::finish_session,
+            commands::cancel_session,
+            commands::undo_cancel,
+            commands::dismiss_notice,
+            commands::list_history,
+            commands::delete_history,
+            commands::clear_history,
+            commands::retry_history,
+            commands::copy_text,
+            commands::paste_last,
+            commands::get_stats,
+            commands::list_dictionary,
+            commands::save_dictionary_entry,
+            commands::delete_dictionary_entry,
+            commands::list_snippets,
+            commands::save_snippet,
+            commands::delete_snippet,
+            commands::list_notes,
+            commands::save_note,
+            commands::delete_note,
+            commands::import_words,
+            commands::export_data,
+            commands::preview_cleanup,
+            commands::app_info,
+            commands::check_for_updates,
+            commands::set_bar_size,
+            commands::set_bar_interactive,
+            commands::open_external,
+        ])
+        .on_window_event(|window, event| {
+            // Closing the window leaves Uttered in the tray (U5).
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                if window.label() == "main" {
+                    let _ = window.hide();
+                }
+            }
+        })
+        .setup(move |app| setup(app.handle(), mine).map_err(Into::into))
+        .build(tauri::generate_context!());
+    let app = match app {
+        Ok(app) => app,
         Err(e) => {
+            log::error!("start: {e}");
             eprintln!("Uttered could not start: {e}");
-            ExitCode::FAILURE
+            return ExitCode::FAILURE;
+        }
+    };
+    app.run(move |_, event| {
+        if let (RunEvent::Exit, Some(shell)) = (event, shell.get()) {
+            shell.core.shut_down();
+        }
+    });
+    ExitCode::SUCCESS
+}
+
+fn data_folder(app: &AppHandle) -> tauri::Result<PathBuf> {
+    if let Some(dir) = std::env::var_os("UTTERED_DATA_DIR").filter(|_| TEST_BUILD) {
+        return Ok(dir.into());
+    }
+    app.path().app_local_data_dir()
+}
+
+/// The microphone, or in test builds the file named by `UTTERED_FAKE_AUDIO`.
+fn fake_audio() -> Option<Box<dyn AudioSource>> {
+    let path = std::env::var_os("UTTERED_FAKE_AUDIO").filter(|_| TEST_BUILD)?;
+    match WavSource::new(PathBuf::from(path), 1.0) {
+        Ok(s) => Some(Box::new(s)),
+        Err(e) => {
+            log::error!("test sound: {e}");
+            None
         }
     }
+}
+
+fn setup(app: &AppHandle, slot: Arc<OnceLock<Arc<Shell>>>) -> Result<(), Box<dyn std::error::Error>> {
+    let paths = Paths::in_folder(&data_folder(app)?);
+    paths.create()?;
+    LogFile::new(&paths.log).install();
+    log::info!("Uttered {} starts", env!("CARGO_PKG_VERSION"));
+
+    let ui = Arc::new(Windows { app: app.clone(), shell: slot.clone() });
+    let options = Options {
+        desktop: uttered_core::desktop::native(),
+        fake_audio: Arc::new(fake_audio),
+        keyboard: true,
+    };
+    let core = Core::start(paths, ui, options)?;
+    let shell = Arc::new(Shell { app: app.clone(), core, bar: Default::default() });
+    let _ = slot.set(shell.clone());
+    app.manage(shell.clone());
+
+    let settings = shell.core.settings();
+    let hidden = std::env::args().any(|a| a == HIDDEN) && settings.onboarded;
+    main_window(app, !hidden)?;
+    bar::create(app)?;
+    if let Err(e) = tray::create(&shell) {
+        // Without a tray the window is the only way in, so it stays reachable
+        // by starting Uttered again.
+        log::warn!("tray: {e}");
+    }
+    follow_settings(&shell, &settings);
+    bar::follow(shell.clone());
+
+    // The bar asks for a page of the main window, which may be hidden.
+    let handle = app.clone();
+    app.listen_any("navigate", move |_| {
+        if let Some(w) = handle.get_webview_window("main") {
+            let _ = w.show();
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+        }
+    });
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(60));
+        let stamp = shell.core.paths.data.join("last-update-check");
+        if shell.core.settings().check_for_updates && update::is_due(&stamp) {
+            match update::check() {
+                Ok(info) if info.newer => shell.emit("updateAvailable", &info),
+                Ok(_) => {}
+                Err(e) => log::info!("updates: {}", e.code),
+            }
+        }
+        std::thread::sleep(Duration::from_secs(3600));
+    });
+    Ok(())
+}
+
+fn main_window(app: &AppHandle, show: bool) -> tauri::Result<()> {
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("Uttered")
+        .inner_size(1080.0, 740.0)
+        .min_inner_size(720.0, 520.0)
+        .center()
+        .visible(false)
+        .build()?;
+    if show {
+        let window = window.clone();
+        // Give the page a moment to draw, so that no empty window flashes up.
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(250));
+            let _ = window.show();
+            let _ = window.set_focus();
+        });
+    }
+    Ok(())
+}
+
+/// Applies what the settings say about windows, login and tray.
+pub(crate) fn follow_settings(shell: &Arc<Shell>, s: &Settings) {
+    if let Some(w) = shell.app.get_webview_window("main") {
+        let _ = w.set_theme(match s.theme {
+            Theme::System => None,
+            Theme::Light => Some(tauri::Theme::Light),
+            Theme::Dark => Some(tauri::Theme::Dark),
+        });
+    }
+    // Test runs must not leave the app behind in the login items.
+    if !TEST_BUILD {
+        let login = shell.app.autolaunch();
+        let result = if s.launch_at_login { login.enable() } else if login.is_enabled().unwrap_or(false) { login.disable() } else { Ok(()) };
+        if let Err(e) = result {
+            log::warn!("login: {e}");
+        }
+    }
+    log::debug!("bar always visible: {}", s.bar.visible == BarVisible::Always);
+    bar::refresh(shell);
+    tray::refresh(shell);
 }

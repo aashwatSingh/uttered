@@ -42,8 +42,11 @@ impl Models {
     }
 
     pub fn list(&self, active: &str, language: &str) -> Vec<engine::ModelInfo> {
-        let language = (language != "auto").then_some(language);
-        self.0.store.list(Some(active), language)
+        self.0.store.list(Some(active), spoken(language).as_deref())
+    }
+
+    pub fn recommended(&self, language: &str) -> &'static str {
+        self.0.store.recommended_id(spoken(language).as_deref())
     }
 
     pub fn has(&self, id: &str) -> bool {
@@ -173,4 +176,26 @@ impl Models {
     pub fn fits_language(&self, id: &str) -> Vec<String> {
         self.0.store.list(None, None).into_iter().find(|m| m.id == id).map_or(vec![], |m| m.languages)
     }
+}
+
+/// The language in the settings, or the system's if they say "auto".
+fn spoken(setting: &str) -> Option<String> {
+    if setting != "auto" {
+        return Some(setting.to_string());
+    }
+    system_language()
+}
+
+#[cfg(target_os = "windows")]
+fn system_language() -> Option<String> {
+    let mut name = [0u16; 85];
+    let n = unsafe { windows::Win32::Globalization::GetUserDefaultLocaleName(&mut name) };
+    (n > 1).then(|| String::from_utf16_lossy(&name[..n as usize - 1]))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn system_language() -> Option<String> {
+    let lang = std::env::var("LC_ALL").or_else(|_| std::env::var("LANG")).ok()?;
+    let code = lang.split(['.', '@']).next()?.replace('_', "-");
+    (code.len() >= 2 && code != "POSIX").then_some(code).filter(|c| c != "C")
 }

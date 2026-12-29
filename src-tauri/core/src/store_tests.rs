@@ -18,7 +18,7 @@ fn heard(text: &str) -> HistoryEntry {
         mode: Mode::Hold,
         duration_ms: 1_000,
         words: count_words(text).into(),
-        model_id: "parakeet-v3".into(),
+        model_id: "parakeet-v2".into(),
         polished: false,
         status: Status::Ok,
         error: None,

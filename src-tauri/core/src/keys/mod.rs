@@ -5,8 +5,9 @@ pub mod matcher;
 mod table;
 
 #[cfg(target_os = "windows")]
-#[path = "windows.rs"]
-mod backend;
+pub mod windows;
+#[cfg(target_os = "windows")]
+use self::windows as backend;
 #[cfg(target_os = "linux")]
 #[path = "x11.rs"]
 mod backend;

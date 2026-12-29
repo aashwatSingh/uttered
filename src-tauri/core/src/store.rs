@@ -209,17 +209,6 @@ impl Store {
             .map_err(fail)
     }
 
-    /// Recordings that belong to an entry, so that recovery leaves them alone.
-    pub fn known_audio(&self) -> Result<Vec<PathBuf>> {
-        let db = self.db.lock();
-        let mut stmt = db.prepare("SELECT audio FROM history WHERE audio IS NOT NULL").map_err(fail)?;
-        let rows = stmt
-            .query_map([], |r| r.get::<_, String>(0))
-            .and_then(|r| r.collect::<rusqlite::Result<Vec<_>>>())
-            .map_err(fail)?;
-        Ok(rows.into_iter().map(PathBuf::from).collect())
-    }
-
     pub fn delete_history(&self, ids: &[String]) -> Result<()> {
         let mut db = self.db.lock();
         let tx = db.transaction().map_err(fail)?;

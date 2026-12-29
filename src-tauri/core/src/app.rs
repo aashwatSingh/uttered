@@ -22,7 +22,10 @@ pub struct Paths {
     pub data: PathBuf,
     pub settings: PathBuf,
     pub database: PathBuf,
+    /// Where a recording is written while it is made.
     pub recordings: PathBuf,
+    /// Recordings that belong to a history entry.
+    pub audio: PathBuf,
     pub models: PathBuf,
     pub log: PathBuf,
 }
@@ -34,6 +37,7 @@ impl Paths {
             settings: data.join("settings.json"),
             database: data.join("uttered.db"),
             recordings: data.join("recordings"),
+            audio: data.join("audio"),
             models: data.join("models"),
             log: data.join("uttered.log"),
         }
@@ -42,6 +46,7 @@ impl Paths {
     pub fn create(&self) -> std::io::Result<()> {
         files::private_dir(&self.data)?;
         files::private_dir(&self.recordings)?;
+        files::private_dir(&self.audio)?;
         files::private_dir(&self.models)
     }
 }
@@ -89,7 +94,8 @@ impl Core {
             AppError::new("disk", "Uttered could not create its data folder. Check that the disk is not full.")
         })?;
         let mut start_notices = Vec::new();
-        let (settings, loaded) = SettingsFile::open(&paths.settings);
+        let first_run = !paths.settings.exists();
+        let (mut settings, loaded) = SettingsFile::open(&paths.settings);
         if loaded == Loaded::Damaged {
             start_notices.push(Notice::new(NoticeCode::Internal, "The settings file was damaged, so Uttered went back to the defaults. The old file was kept."));
         }
@@ -106,6 +112,11 @@ impl Core {
             }
         };
         let models = Models::open(&paths.models)?;
+        if first_run {
+            // Offer the model that suits the language of the computer.
+            let id = models.recommended(&settings.get().language);
+            let _ = settings.patch(&serde_json::json!({ "modelId": id }));
+        }
 
         // The microphone thread reports to a core that does not exist yet.
         let me: Arc<OnceLock<std::sync::Weak<Core>>> = Arc::default();

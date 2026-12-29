@@ -10,7 +10,7 @@
 //! mean the hook is gone, and it is installed again.
 
 use super::matcher::{Input, Matcher, Out};
-use super::{Bindings, Group, Held, Key, KeyNews, KeySink, ModKey, GROUPS};
+use super::{Bindings, Group, Held, Key, KeyNews, KeySink, ModKey};
 use crate::session::{Event, Slot};
 use parking_lot::Mutex;
 use std::cell::RefCell;
@@ -534,6 +534,5 @@ mod tests {
         assert_eq!(m(0xAF, 0, true), None, "volume");
         assert_eq!(m(0xE7, 0, false), None, "typed by a program");
         assert_eq!(m(0x20, 0x39, false), Some(Input::Key(Key::from_name("Space").unwrap())));
-        assert_eq!(GROUPS.len(), 5);
     }
 }

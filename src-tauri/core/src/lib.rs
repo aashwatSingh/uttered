@@ -13,11 +13,15 @@ mod mic;
 pub mod model;
 pub mod models;
 mod pipeline;
+pub mod permissions;
 pub mod polish;
 pub mod session;
 pub mod settings;
 pub mod store;
 pub mod tone;
+pub mod update;
+#[cfg(target_os = "windows")]
+mod windows;
 
 pub const USER_AGENT: &str = concat!("Uttered/", env!("CARGO_PKG_VERSION"));
 
