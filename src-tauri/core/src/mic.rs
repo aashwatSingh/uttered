@@ -279,15 +279,15 @@ impl Worker {
         self.get_ready();
     }
 
-    /// Opens the microphone ahead of time, if the person asked for it.
+    /// Opens the microphone ahead of time, if the person asked for it, and
+    /// otherwise lets go of one that was kept open.
     fn get_ready(&mut self) {
-        if !self.ready || self.away {
-            return;
-        }
-        if (self.may_stay_open)(self.device.as_deref()) {
+        if self.ready && !self.away && (self.may_stay_open)(self.device.as_deref()) {
             if let Err(e) = self.recorder().open() {
                 log::info!("mic: not kept ready: {:?}", e.kind());
             }
+        } else if let Some(r) = &mut self.recorder {
+            r.close();
         }
     }
 }
@@ -396,6 +396,29 @@ mod tests {
         w.command(Command::Start { id: 2, tap: None });
         w.command(Command::Stop { id: 2 });
         assert!(open_now(1));
+    }
+
+    /// Second review, N5: the switch counts at the end of the recording.
+    #[test]
+    fn a_microphone_is_not_kept_ready_once_that_is_switched_off() {
+        let _alone = ALONE.lock();
+        let (mut w, _made, _dir) = worker();
+        w.command(Command::Setup { device: None, ready: true });
+        assert!(open_now(1));
+        w.command(Command::Start { id: 1, tap: None });
+        w.command(Command::Setup { device: None, ready: false });
+        assert!(open_now(1), "the recording goes on");
+        w.command(Command::Stop { id: 1 });
+        assert!(open_now(0), "switched off during a recording");
+
+        // The same when another microphone is picked that may not stay open.
+        w.command(Command::Setup { device: None, ready: true });
+        assert!(open_now(1));
+        w.may_stay_open = Box::new(|device| device != Some("headset"));
+        w.command(Command::Start { id: 2, tap: None });
+        w.command(Command::Setup { device: Some("headset".into()), ready: true });
+        w.command(Command::Stop { id: 2 });
+        assert!(open_now(0), "a headset was picked during a recording");
     }
 
     fn pick(w: &mut Worker, device: &str) {
