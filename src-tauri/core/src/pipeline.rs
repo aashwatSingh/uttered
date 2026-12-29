@@ -67,8 +67,17 @@ struct Record {
     after: Vec<Notice>,
     /// The history entry owns the audio file, or recovery will find it.
     audio_kept: bool,
-    /// The session ended without its recording, which is still being closed.
+    /// The recorder was told to stop and is still closing the file.
+    closing: bool,
+    /// Cancelled before the file was closed. It goes to history then.
+    shelved: bool,
+    /// How many are writing this session to history. See [`Saving`].
+    saving: u32,
+    /// Nobody else will ask for this session: the last one of those above
+    /// forgets it.
     given_up: bool,
+    /// Attempts before this one were given up, so they have no more say.
+    attempt: u32,
     released: Option<Instant>,
 }
 
@@ -120,6 +129,22 @@ impl Records {
     }
 }
 
+/// A session cannot be forgotten, and its sound not be deleted, as long as one
+/// of these exists.
+struct Saving(Arc<Core>, u64);
+
+impl Drop for Saving {
+    fn drop(&mut self) {
+        let given_up = self.0.records.with(self.1, |r| {
+            r.saving -= 1;
+            r.given_up
+        });
+        if given_up == Some(true) {
+            self.0.forget(self.1);
+        }
+    }
+}
+
 /// Runs the effects of the session.
 pub struct Pipeline(pub Arc<Core>);
 
@@ -147,13 +172,18 @@ impl Ports for Pipeline {
                 }
             }
             Effect::Stop { id } => {
-                core.records.with(id, |r| r.released = Some(Instant::now()));
+                core.records.with(id, |r| {
+                    r.released = Some(Instant::now());
+                    r.closing = true;
+                });
                 core.last_look(id);
                 core.mic.stop(id);
             }
             Effect::Shelve { id } => {
-                // Marked as cancelled in history once the file is closed.
-                core.shelved.lock().push(id);
+                core.records.with(id, |r| {
+                    r.closing = true;
+                    r.shelved = true;
+                });
                 core.last_look(id);
                 core.mic.stop(id);
             }
@@ -162,7 +192,21 @@ impl Ports for Pipeline {
                 core.mic.discard(id);
             }
             Effect::Process { tag, mode } => spawn("transcribe", move || core.process(tag, mode)),
-            Effect::Abandon { tag, failed } => spawn("abandon", move || core.abandon(tag, failed)),
+            Effect::Abandon { tag, failed } => {
+                // Now, because `Forget` may be the next effect.
+                let saving = core.records.with(tag.id, |r| {
+                    r.saving += 1;
+                    r.attempt = tag.attempt + 1;
+                    // Without a file yet, it is saved when that arrives.
+                    r.shelved |= r.closing && !failed;
+                    r.given_up |= r.closing && failed;
+                });
+                let saving = saving.map(|()| Saving(core.clone(), tag.id));
+                spawn("abandon", move || {
+                    core.abandon(tag, failed);
+                    drop(saving);
+                });
+            }
             Effect::Deliver { tag, how } => spawn("insert", move || core.deliver(tag, how)),
             Effect::Forget { id } => spawn("forget", move || core.forget(id)),
             Effect::CancelKey(on) => core.keyboard_session(on),
@@ -380,42 +424,31 @@ impl Core {
             }
             MicNews::Clip(clip) => {
                 let ms = clip.duration.as_millis() as u64;
-                let shelved = {
-                    let mut s = self.shelved.lock();
-                    let n = s.len();
-                    s.retain(|i| *i != id);
-                    s.len() < n
-                };
-                let given_up = self.records.with(id, |r| {
+                let how = self.records.with(id, |r| {
                     r.clip = Some(Clip::from(&clip));
-                    r.given_up
+                    r.closing = false;
+                    let shelved = std::mem::take(&mut r.shelved);
+                    r.saving += u32::from(shelved || r.given_up);
+                    (shelved, r.given_up)
                 });
-                match given_up {
-                    Some(false) => {}
-                    Some(true) => {
-                        // Too late for the session, but not for History.
-                        let core = self.clone();
-                        return spawn("late recording", move || {
-                            if shelved {
-                                core.save_cancelled(id);
-                            } else {
-                                core.save(id, Status::Failed, None, Some(LATE));
-                                core.ui.history_changed();
-                            }
-                            core.forget(id);
-                        });
-                    }
+                let shelved = match how {
                     None => return mic::erase(&clip.path),
-                }
-                if shelved {
-                    // Asks the app first, which the microphone must not wait for.
-                    let core = self.clone();
-                    return spawn("cancelled", move || {
+                    Some((false, false)) => return session.send(Event::Clip { id, ms }),
+                    Some((shelved, _)) => shelved,
+                };
+                // Waits for the last answer of the app, which the microphone must not.
+                let saving = Saving(self.clone(), id);
+                spawn("save", move || {
+                    let core = &saving.0;
+                    if shelved {
                         core.save_cancelled(id);
-                        core.session().send(Event::Clip { id, ms });
-                    });
-                }
-                session.send(Event::Clip { id, ms });
+                    } else {
+                        // Too late for the session, but not for History.
+                        core.save(id, Status::Failed, None, Some(LATE));
+                        core.ui.history_changed();
+                    }
+                    core.session().send(Event::Clip { id, ms });
+                });
             }
         }
     }
@@ -502,6 +535,10 @@ impl Core {
     }
 
     fn fail_job(&self, tag: Tag, mut notice: Notice, retry: bool) {
+        // Cancelled meanwhile, and in history as that.
+        if self.records.with(tag.id, |r| tag.attempt < r.attempt) != Some(false) {
+            return;
+        }
         let id = self.save(tag.id, Status::Failed, None, Some(&notice.message));
         if !id.is_empty() {
             if retry && notice.action.is_none() {
@@ -863,6 +900,9 @@ impl Core {
         if settings.history.keep == Keep::Never || self.is_secret(id) {
             return String::new();
         }
+        // One after the other, so that the second knows where the first has put
+        // the recording.
+        let _one = self.saving.lock();
         let Some((mut entry, path)) = self.records.with(id, |r| {
             let clip = r.clip.clone();
             let c = r.result.clone().unwrap_or_default();
@@ -968,8 +1008,7 @@ impl Core {
         let r = {
             let mut all = self.records.0.lock();
             let Some(r) = all.get_mut(&id) else { return };
-            if r.clip.is_none() && r.released.is_some() {
-                // The recorder is still closing the file. It will be along.
+            if r.closing || r.saving > 0 {
                 r.given_up = true;
                 return;
             }

@@ -696,6 +696,69 @@ fn cancel_then_undo_inserts_that_recording() {
     assert!(s.room.pasted.lock()[0].0.contains("back"));
 }
 
+/// Second review, N6 (S15): saving a cancelled recording can take a moment, and
+/// what the person does meanwhile must not delete it.
+#[test]
+fn a_cancelled_recording_is_kept_whatever_comes_next() {
+    let still_talking: fn(&Stage) = |_| {};
+    let let_go: fn(&Stage) = |s| {
+        s.send(Event::Release(Slot::Hold));
+        s.wait("transcribing", |x| matches!(x, SessionState::Transcribing { .. }));
+    };
+    let transcribing: fn(&Stage) = |s| {
+        s.send(Event::Release(Slot::Hold));
+        std::thread::sleep(Duration::from_millis(600));
+    };
+    let nothing_to_transcribe: fn(&Stage) = |s| {
+        s.says.lock().clear();
+        s.send(Event::Release(Slot::Hold));
+        std::thread::sleep(Duration::from_millis(600));
+    };
+    // What happens before Escape, questions without an answer, and how long the
+    // microphone needs to close.
+    let cases = [
+        ("still talking", still_talking, 0, 0),
+        ("still talking, an app that hangs", still_talking, 20, 0),
+        ("still talking, a slow microphone", still_talking, 0, 1_500),
+        ("just let go", let_go, 0, 500),
+        ("just let go, an app that hangs", let_go, 20, 0),
+        ("while transcribing", transcribing, 20, 0),
+        ("while transcribing nothing", nothing_to_transcribe, 0, 0),
+    ];
+    // Talking again, closing the message, and just waiting for it to go.
+    let nexts = [Event::Press(Slot::Hold), Event::Dismiss, Event::Tick];
+    std::thread::scope(|all| {
+        for (name, before, silent, sticky) in cases {
+            for next in nexts.clone() {
+                all.spawn(move || {
+                    let what = format!("{name}, {next:?}");
+                    let s = stage();
+                    s.slow.store(2_000, SeqCst);
+                    s.talk(Slot::Hold, "the first words that matter");
+                    s.room.silent.store(silent, SeqCst);
+                    s.sticky.store(sticky, SeqCst);
+                    before(&s);
+                    s.send(Event::Press(Slot::Cancel));
+                    s.send(Event::Release(Slot::Hold));
+                    s.wait("cancelled", |x| matches!(x, SessionState::Cancelled { can_undo: true }));
+                    s.send(next);
+                    std::thread::sleep(Duration::from_millis(100));
+                    // The second recording is not what this is about.
+                    s.send(Event::OtherKey);
+                    // Longer than the message, and than any of it can take.
+                    std::thread::sleep(Duration::from_millis(6_500));
+                    let h = s.history();
+                    assert_eq!(h.len(), 1, "{what}");
+                    assert_eq!((h[0].status, h[0].has_audio), (Status::Cancelled, true), "{what}: {:?}", h[0]);
+                    let sounds = s.sounds();
+                    assert_eq!(sounds.len(), 1, "{what}: {sounds:?}");
+                    assert!(sounds[0].starts_with(s.dir.path().join("audio")), "{what}: {sounds:?}");
+                });
+            }
+        }
+    });
+}
+
 #[test]
 fn nothing_heard_inserts_nothing_and_leaves_the_clipboard() {
     let s = stage();

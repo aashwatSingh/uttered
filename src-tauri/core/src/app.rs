@@ -101,7 +101,8 @@ pub struct Core {
     pub models: Models,
     pub(crate) mic: Mic,
     pub(crate) records: Records,
-    pub(crate) shelved: Mutex<Vec<u64>>,
+    /// Held while an entry and its recording are put into history.
+    pub(crate) saving: Mutex<()>,
     pub(crate) last_text: Mutex<Option<String>>,
     pub(crate) levels: AtomicU32,
     pub(crate) keys_in_use: KeysInUse,
@@ -171,7 +172,7 @@ impl Core {
             models,
             mic,
             records: Records::default(),
-            shelved: Mutex::default(),
+            saving: Mutex::new(()),
             last_text: Mutex::default(),
             levels: AtomicU32::new(0),
             keys_in_use,
