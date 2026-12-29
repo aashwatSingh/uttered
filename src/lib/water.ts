@@ -88,7 +88,7 @@ void main() {
     day = mix(day, 0.16, rim * 0.8);
     day = mix(day, 1.0, core * (0.25 + 0.75 * gleam));
     night = mix(night, 0.5, rim * 0.6);
-    night = mix(night, 1.0, core * (0.16 + 0.84 * gleam) * mix(0.75, 1.0, calm) * mix(calm, 1.0, near * 0.6));
+    night = mix(night, 1.0, core * (0.16 + 0.84 * gleam) * calm);
   }
   float shade = mix(day, night, u_dark);
   shade += (fract(sin(dot(frag, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.01;
