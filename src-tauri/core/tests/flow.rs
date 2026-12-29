@@ -475,9 +475,13 @@ fn a_terminal_never_gets_a_line_break() {
     let s = stage();
     *s.room.front.lock() = FrontApp { id: "windowsterminal".into(), ..Default::default() };
     s.dictate("echo one new line echo two new paragraph echo three");
-    let text = s.room.pasted.lock()[0].0.clone();
-    assert!(!text.contains(['\n', '\r']), "{text:?}");
-    assert!(text.contains("three"));
+    *s.room.front.lock() = FrontApp { id: "python".into(), console: true, ..Default::default() };
+    s.dictate("echo one new line echo two new paragraph echo three");
+    for (text, _) in s.room.pasted.lock().iter() {
+        assert!(!text.contains(['\n', '\r']), "{text:?}");
+        assert!(text.contains("three"));
+    }
+    assert_eq!(s.room.pasted.lock().len(), 2);
 }
 
 #[test]

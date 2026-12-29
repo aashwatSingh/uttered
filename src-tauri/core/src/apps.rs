@@ -101,8 +101,8 @@ pub fn look_up(front: &FrontApp, overrides: &[AppOverride]) -> Known {
         Some(r) => r.1.to_string(),
         None => pretty(&front.id),
     };
-    let kind = row.map_or(App, |r| r.3);
-    let mut category = row.map_or(Other, |r| r.2);
+    let kind = if front.console { Terminal } else { row.map_or(App, |r| r.3) };
+    let mut category = if front.console { Code } else { row.map_or(Other, |r| r.2) };
     if kind == Browser {
         category = site(&front.title).unwrap_or(Other);
     }
@@ -115,6 +115,7 @@ pub fn look_up(front: &FrontApp, overrides: &[AppOverride]) -> Known {
         category = o.category;
     }
     let keys = match front.id.as_str() {
+        _ if front.console => PasteKeys::ConsoleMenu,
         "xterm" | "uxterm" | "urxvt" | "mintty" | "putty" | "conemu" | "conemu64" | "mobaxterm" => {
             PasteKeys::ShiftInsert
         }
@@ -189,6 +190,20 @@ mod tests {
         for app in ["Notepad", "notepad.exe", "NOTEPAD"] {
             let o = [AppOverride { app: app.into(), category: Code }];
             assert_eq!(look_up(&front, &o).category, Code, "{app}");
+        }
+    }
+
+    /// Windows reports a console under the name of the program that runs in it.
+    #[test]
+    fn a_console_is_a_terminal_whatever_runs_in_it() {
+        for id in ["ubuntu", "python", "ssh", "bash", "node", "cmd", ""] {
+            let front = FrontApp { id: id.into(), console: true, ..Default::default() };
+            let k = look_up(&front, &[]);
+            assert!(k.terminal, "{id}");
+            assert_eq!((k.category, k.keys), (Code, PasteKeys::ConsoleMenu), "{id}");
+            // Choosing another style does not make line breaks safe.
+            let o = [AppOverride { app: id.into(), category: Personal }];
+            assert!(look_up(&front, &o).terminal, "{id}");
         }
     }
 

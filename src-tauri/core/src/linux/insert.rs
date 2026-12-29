@@ -88,6 +88,7 @@ impl X11Desktop {
             pid: number(self.property(window, "_NET_WM_PID")?),
             window: window as usize,
             elevated: false,
+            console: false,
             shell: kind != 0
                 && (kind == self.atom("_NET_WM_WINDOW_TYPE_DESKTOP")?
                     || kind == self.atom("_NET_WM_WINDOW_TYPE_DOCK")?),
@@ -210,7 +211,7 @@ impl X11Desktop {
         self.release_modifiers(&k).inspect_err(|_| self.clipboard.return_now())?;
         let v = u32::from(b'v');
         let sent = match o.keys {
-            PasteKeys::CtrlV => self.chord(&k, &[CTRL], v),
+            PasteKeys::CtrlV | PasteKeys::ConsoleMenu => self.chord(&k, &[CTRL], v),
             PasteKeys::CtrlShiftV => self.chord(&k, &[CTRL, SHIFT], v),
             PasteKeys::ShiftInsert => self.chord(&k, &[SHIFT], INSERT),
         };

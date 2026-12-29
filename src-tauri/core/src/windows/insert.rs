@@ -11,7 +11,7 @@ use std::sync::atomic::Ordering::SeqCst;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use windows::core::{BOOL, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, HANDLE, HWND, LPARAM};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
@@ -21,7 +21,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MapVirtualKeyW, INPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, GetClassNameW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    EnumChildWindows, GetClassNameW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, PostMessageW, WM_COMMAND,
 };
 
 const CTRL: u16 = 0x11;
@@ -127,6 +127,13 @@ impl WindowsDesktop {
     }
 }
 
+/// Chooses Edit, Paste in the menu of the console in front.
+fn console_paste() -> Result<(), PasteError> {
+    const PASTE: usize = 0xFFF1;
+    unsafe { PostMessageW(Some(GetForegroundWindow()), WM_COMMAND, WPARAM(PASTE), LPARAM(0)) }
+        .map_err(|e| failed(&format!("the console did not take it: {e}")))
+}
+
 fn event(vk: u16, down: bool) -> INPUT {
     let scan = unsafe { MapVirtualKeyW(vk.into(), MAPVK_VK_TO_VSC) } as u16;
     let mut flags = if down { KEYBD_EVENT_FLAGS(0) } else { KEYEVENTF_KEYUP };
@@ -172,6 +179,7 @@ impl Desktop for WindowsDesktop {
                 title: String::from_utf16_lossy(&title[..n]),
                 pid,
                 window: window.0 as usize,
+                console: class == "ConsoleWindowClass",
                 elevated: is_above_us(window),
                 shell: matches!(
                     class.as_str(),
@@ -201,6 +209,7 @@ impl Desktop for WindowsDesktop {
                 PasteKeys::CtrlV => self.chord(&[CTRL], V),
                 PasteKeys::CtrlShiftV => self.chord(&[CTRL, SHIFT], V),
                 PasteKeys::ShiftInsert => self.chord(&[SHIFT], INSERT),
+                PasteKeys::ConsoleMenu => console_paste(),
             };
             if let Err(e) = pressed {
                 self.clipboard.return_now();
@@ -363,5 +372,45 @@ mod tests {
         assert!(modifiers_down().is_empty());
         press(WIN, false);
         press(CTRL, false);
+    }
+
+    /// A classic console with a program that is not on any list, waiting for a line.
+    #[test]
+    fn a_console_takes_the_text_through_its_menu() {
+        let _turn = TURN.lock();
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("line.txt");
+        let script = format!("$x = Read-Host; Set-Content -LiteralPath '{}' -Value $x", out.display());
+        let mut console = std::process::Command::new("conhost.exe")
+            .args(["powershell.exe", "-NoProfile", "-Command", &script])
+            .spawn()
+            .unwrap();
+        let d = WindowsDesktop::new();
+        let front = |what: &str| {
+            let end = Instant::now() + Duration::from_secs(20);
+            loop {
+                let f = d.front().unwrap();
+                if f.console {
+                    return f;
+                }
+                assert!(Instant::now() < end, "{what}: in front is {f:?}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        let f = front("the console opens");
+        let known = crate::apps::look_up(&f, &[]);
+        assert!(known.terminal, "{f:?}");
+        // PowerShell needs a moment until it reads.
+        std::thread::sleep(Duration::from_secs(4));
+        assert_eq!(d.selection(&f, known.terminal).unwrap(), "");
+        d.copy("the old clipboard").unwrap();
+        d.paste("said out loud", PasteOptions { keys: known.keys, restore: true, remote: false, enter: true }).unwrap();
+        let end = Instant::now() + Duration::from_secs(15);
+        while !out.exists() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let _ = console.kill();
+        assert_eq!(std::fs::read_to_string(&out).unwrap_or_default().trim(), "said out loud");
     }
 }

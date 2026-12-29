@@ -16,6 +16,8 @@ pub struct FrontApp {
     pub window: usize,
     /// Runs as administrator while Uttered does not: Windows blocks our keys.
     pub elevated: bool,
+    /// A classic Windows console, whatever program runs in it.
+    pub console: bool,
     /// The desktop, the taskbar or nothing at all.
     pub shell: bool,
 }
@@ -47,6 +49,9 @@ pub enum PasteKeys {
     CtrlV,
     CtrlShiftV,
     ShiftInsert,
+    /// The Paste entry of a classic console's own menu. Programs in it can
+    /// take Ctrl+V for themselves.
+    ConsoleMenu,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
