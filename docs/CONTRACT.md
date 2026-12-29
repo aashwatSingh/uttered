@@ -36,6 +36,7 @@ Rules: exactly one session at a time. Every path returns to `idle`. A press whil
 | `historyChanged`, `dictionaryChanged`, `snippetsChanged`, `notesChanged` | `null` |
 | `settingsChanged` | `Settings` |
 | `updateAvailable` | `UpdateInfo` |
+| `accountChanged` | `Account` |
 | `permissionsChanged` | `Permissions` |
 | `navigate` | `{ page: string }`: tray and bar ask the main window to open a page |
 
@@ -76,6 +77,13 @@ interface ModelInfo { id: string; name: string; description: string; languages: 
 interface Microphone { id: string; name: string; isDefault: boolean; bluetooth: boolean }
 interface Permissions { microphone: "granted" | "denied" | "unknown"; accessibility: "granted" | "denied" | "notNeeded"; platform: "macos" | "windows" | "linux"; displayServer: "x11" | "wayland" | null }
 interface UpdateInfo { current: string; latest: string | null; newer: boolean; url: string }   // url = release page
+type Provider = "github" | "google";
+type Account =
+  | { state: "unavailable" }                                     // built without a sign-in service
+  | { state: "signedOut" }
+  | { state: "inBrowser"; provider: Provider }                   // waiting for the person's browser
+  | { state: "codeSent"; provider: Provider; email: string; resendAt: number; expiresAt: number; triesLeft: number }
+  | { state: "signedIn"; provider: Provider; email: string; name: string; since: number };
 interface AppError { code: string; message: string }   // every command rejects with this
 ```
 
@@ -112,6 +120,10 @@ interface AppError { code: string; message: string }   // every command rejects 
 | `preview_cleanup` | `{ raw: string, category: Category, tone?: Tone }` | `{ text: string, edits: Edit[] }` |
 | `app_info` | | `{ version, platform, dataDir, logPath }` |
 | `check_for_updates` | | `UpdateInfo`; never downloads or installs anything |
+| `get_account` | | `Account` |
+| `start_sign_in` | `{ provider: Provider }` | `Account`; opens the system browser |
+| `verify_code` | `{ code: string }` | `Account`, or rejects with `wrongCode`, `codeExpired`, `tooManyTries` or `offline` |
+| `resend_code`, `cancel_sign_in`, `sign_out`, `delete_account` | | `Account` |
 | `set_bar_size` | `{ width: number, height: number }` | bar window only; logical pixels, clamped to 80..560 by 24..360, anchor edge stays put |
 | `set_bar_interactive` | `{ interactive: boolean }` | bar window only; false lets clicks through |
 | `open_external` | `{ url }` only https on an allow list | |
