@@ -73,6 +73,8 @@ mod level;
 mod native;
 mod recognizer;
 mod recorder;
+#[cfg(test)]
+mod recorder_tests;
 mod resample;
 mod source;
 mod spool;
