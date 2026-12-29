@@ -60,9 +60,14 @@ pub fn refresh(shell: &Arc<Shell>) {
 }
 
 pub fn on_session(shell: &Arc<Shell>, state: &SessionState) {
-    if let Some(item) = shell.toggle.lock().as_ref() {
-        let _ = item.set_text(toggle_text(state));
-    }
+    // The session must not wait for the main thread, and the main thread may
+    // be building a new menu.
+    let (text, theirs) = (toggle_text(state), shell.clone());
+    let _ = shell.app.run_on_main_thread(move || {
+        if let Some(item) = theirs.toggle.lock().as_ref() {
+            let _ = item.set_text(text);
+        }
+    });
 }
 
 fn toggle_text(state: &SessionState) -> &'static str {

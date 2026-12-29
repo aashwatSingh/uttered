@@ -12,8 +12,9 @@ use uttered_core::model::*;
 pub struct Shell {
     pub app: AppHandle,
     pub core: Arc<Core>,
-    pub bar: Mutex<bar::Bar>,
-    /// The tray line that starts and stops a dictation.
+    pub bar: bar::Bar,
+    /// The tray line that starts and stops a dictation. Only the main thread
+    /// may lock this: changing a menu waits for that thread.
     pub toggle: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
 }
 
@@ -81,7 +82,7 @@ impl Ui for Windows {
     fn session(&self, state: &SessionState) {
         emit(&self.app, "session", state);
         if let Some(shell) = self.shell.get() {
-            bar::on_session(shell, state);
+            shell.bar.on_session(state);
             tray::on_session(shell, state);
         }
     }

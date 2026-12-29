@@ -6,8 +6,10 @@
 //! any style.
 use crate::model::*;
 use crate::shell::Shell;
+use uttered_core::app::Core;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, Monitor, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 /// Space between the bar and the edge of the work area, in logical pixels.
@@ -23,20 +25,166 @@ pub struct Rect {
     pub h: u32,
 }
 
-pub struct Bar {
-    size: (f64, f64),
-    placed: Option<Rect>,
-    shown: bool,
-    busy: bool,
+/// What the bar thread is told.
+pub enum News {
+    Size(f64, f64),
+    /// A session is running or has something to show. `true` when one starts.
+    Busy(bool),
+    Idle,
+    /// Settings changed, or something else that may matter.
+    Look,
 }
 
-impl Default for Bar {
-    fn default() -> Self {
-        Self { size: (120.0, 40.0), placed: None, shown: false, busy: false }
+/// Tells the bar what happens. Never waits, whoever calls.
+pub struct Bar(Sender<News>);
+
+impl Bar {
+    pub fn on_session(&self, state: &SessionState) {
+        self.tell(match state {
+            SessionState::Idle => News::Idle,
+            SessionState::Arming { .. } => News::Busy(true),
+            _ => News::Busy(false),
+        });
+    }
+
+    pub fn refresh(&self) {
+        self.tell(News::Look);
+    }
+
+    pub fn resize(&self, width: f64, height: f64) {
+        if width.is_finite() && height.is_finite() {
+            self.tell(News::Size(width.clamp(MIN.0, MAX.0), height.clamp(MIN.1, MAX.1)));
+        }
+    }
+
+    fn tell(&self, news: News) {
+        let _ = self.0.send(news);
+    }
+
+    /// Starts the thread that owns the bar. It alone moves, shows and hides the
+    /// window, and most of that waits for the main thread. So nothing here may
+    /// be shared through a lock: whoever held it would wait for the other.
+    fn start(screen: impl Screen, rx: Receiver<News>) {
+        let mut owner = Owner { screen, size: (120.0, 40.0), placed: None, busy: false, rest_at: None };
+        std::thread::Builder::new()
+            .name("bar".into())
+            .spawn(move || loop {
+                // Once a second, to follow the person to another screen.
+                let mut wait = Duration::from_secs(1);
+                if let Some(t) = owner.rest_at {
+                    wait = wait.min(t.saturating_duration_since(Instant::now()));
+                }
+                match rx.recv_timeout(wait) {
+                    Ok(news) => {
+                        owner.hear(news);
+                        while let Ok(news) = rx.try_recv() {
+                            owner.hear(news);
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+                owner.update();
+            })
+            .expect("the bar thread starts");
+    }
+
+    /// The bar can be told things before its window exists: [`create`] takes the other end.
+    pub fn new() -> (Self, Receiver<News>) {
+        let (tx, rx) = mpsc::channel();
+        (Self(tx), rx)
     }
 }
 
-pub fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+/// What the bar thread needs from the outside.
+trait Screen: Send + 'static {
+    /// Where a bar of this size goes now, or `None` if there is no screen.
+    fn place(&self, size: (f64, f64)) -> Option<Rect>;
+    /// Whether the bar rests on the screen between sessions.
+    fn rests(&self) -> bool;
+    fn show_at(&self, rect: Rect);
+    fn hide(&self);
+    /// It should be visible and is not.
+    fn is_lost(&self) -> bool;
+}
+
+struct Owner<S> {
+    screen: S,
+    size: (f64, f64),
+    /// Where it is shown. `None` while it is hidden.
+    placed: Option<Rect>,
+    busy: bool,
+    /// When a finished session lets go of the bar: the page needs a moment to
+    /// make it small again.
+    rest_at: Option<Instant>,
+}
+
+impl<S: Screen> Owner<S> {
+    fn hear(&mut self, news: News) {
+        match news {
+            News::Size(w, h) => self.size = (w, h),
+            News::Busy(starts) => {
+                self.busy = true;
+                self.rest_at = None;
+                if starts {
+                    // Another window may have come on top since.
+                    self.placed = None;
+                }
+            }
+            News::Idle => self.rest_at = Some(Instant::now() + Duration::from_millis(260)),
+            News::Look => {}
+        }
+    }
+
+    fn update(&mut self) {
+        if self.rest_at.is_some_and(|t| t <= Instant::now()) {
+            self.rest_at = None;
+            self.busy = false;
+        }
+        if !self.busy && !self.screen.rests() {
+            if self.placed.take().is_some() {
+                self.screen.hide();
+            }
+            return;
+        }
+        let Some(rect) = self.screen.place(self.size) else { return };
+        if self.placed != Some(rect) || self.screen.is_lost() {
+            self.placed = Some(rect);
+            self.screen.show_at(rect);
+        }
+    }
+}
+
+/// The real window.
+struct Window {
+    window: WebviewWindow,
+    core: Arc<Core>,
+}
+
+impl Screen for Window {
+    fn place(&self, size: (f64, f64)) -> Option<Rect> {
+        let monitor = screen(&self.window)?;
+        Some(place_on(work_area(&monitor), monitor.scale_factor(), size, self.core.settings().bar.position))
+    }
+    fn rests(&self) -> bool {
+        let s = self.core.settings();
+        s.onboarded && s.bar.visible == BarVisible::Always
+    }
+    fn show_at(&self, rect: Rect) {
+        native::show_at(&self.window, rect);
+        if cfg!(feature = "e2e") {
+            log::info!("bar: {}", native::describe(&self.window));
+        }
+    }
+    fn hide(&self) {
+        native::hide(&self.window);
+    }
+    fn is_lost(&self) -> bool {
+        native::is_lost(&self.window)
+    }
+}
+
+pub fn create(app: &AppHandle, core: Arc<Core>, news: Receiver<News>) -> tauri::Result<()> {
     let window = WebviewWindowBuilder::new(app, "bar", WebviewUrl::App("bar.html".into()));
     let window = crate::for_tests(window)
         .title("Uttered bar")
@@ -58,7 +206,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .visible(false)
         .build()?;
     native::prepare(&window);
-    Ok(window)
+    Bar::start(Window { window, core }, news);
+    Ok(())
 }
 
 /// Where the bar goes on a screen, in physical pixels. `scale` is the screen's own.
@@ -91,81 +240,10 @@ fn screen(window: &WebviewWindow) -> Option<Monitor> {
         .or_else(|| window.available_monitors().ok()?.into_iter().next())
 }
 
-/// Puts the bar where it belongs and shows or hides it.
-fn update(shell: &Arc<Shell>) {
-    let Some(window) = shell.app.get_webview_window("bar") else { return };
-    let settings = shell.core.settings();
-    let mut bar = shell.bar.lock();
-    let show = bar.busy || (settings.bar.visible == BarVisible::Always && settings.onboarded);
-    if !show {
-        if std::mem::take(&mut bar.shown) {
-            bar.placed = None;
-            native::hide(&window);
-        }
-        return;
-    }
-    let Some(monitor) = screen(&window) else { return };
-    let rect = place_on(work_area(&monitor), monitor.scale_factor(), bar.size, settings.bar.position);
-    if bar.placed != Some(rect) || !bar.shown || native::is_lost(&window) {
-        bar.placed = Some(rect);
-        bar.shown = true;
-        native::show_at(&window, rect);
-        if cfg!(feature = "e2e") {
-            log::info!("bar: {}", native::describe(&window));
-        }
-    }
-}
-
-pub fn on_session(shell: &Arc<Shell>, state: &SessionState) {
-    let busy = *state != SessionState::Idle;
-    let starts = matches!(state, SessionState::Arming { .. });
-    {
-        let mut bar = shell.bar.lock();
-        bar.busy = busy;
-        if starts {
-            // Another window may have come on top since.
-            bar.placed = None;
-        }
-    }
-    if busy {
-        update(shell);
-    } else {
-        // Leave the page a moment to shrink the bar.
-        let shell = shell.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(260));
-            update(&shell);
-        });
-    }
-}
-
-pub fn refresh(shell: &Arc<Shell>) {
-    shell.bar.lock().placed = None;
-    update(shell);
-}
-
-pub fn resize(shell: &Arc<Shell>, width: f64, height: f64) {
-    if !width.is_finite() || !height.is_finite() {
-        return;
-    }
-    shell.bar.lock().size = (width.clamp(MIN.0, MAX.0), height.clamp(MIN.1, MAX.1));
-    update(shell);
-}
-
 pub fn set_interactive(shell: &Shell, on: bool) {
     if let Some(w) = shell.app.get_webview_window("bar") {
         native::set_interactive(&w, on);
     }
-}
-
-/// Follows the person to another screen, and taskbars that move.
-pub fn follow(shell: Arc<Shell>) {
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(1));
-        if shell.bar.lock().shown {
-            update(&shell);
-        }
-    });
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -332,6 +410,100 @@ mod tests {
                 assert_eq!(got, edge);
             }
         }
+    }
+
+    /// Writes down what it is asked to do, slowly if told so.
+    struct Fake {
+        log: Sender<String>,
+        rests: bool,
+        slow: Duration,
+        lost: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Screen for Fake {
+        fn place(&self, size: (f64, f64)) -> Option<Rect> {
+            Some(place_on(Rect { x: 0, y: 0, w: 1920, h: 1032 }, 1.0, size, BarPosition::Bottom))
+        }
+        fn rests(&self) -> bool {
+            self.rests
+        }
+        fn show_at(&self, r: Rect) {
+            std::thread::sleep(self.slow);
+            let _ = self.log.send(format!("show {}x{}", r.w, r.h));
+        }
+        fn hide(&self) {
+            let _ = self.log.send("hide".into());
+        }
+        fn is_lost(&self) -> bool {
+            self.lost.swap(false, std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    fn fake(rests: bool, slow: u64) -> (Bar, mpsc::Receiver<String>, Arc<std::sync::atomic::AtomicBool>) {
+        let (log, seen) = mpsc::channel();
+        let lost = Arc::<std::sync::atomic::AtomicBool>::default();
+        let (bar, news) = Bar::new();
+        Bar::start(Fake { log, rests, slow: Duration::from_millis(slow), lost: lost.clone() }, news);
+        (bar, seen, lost)
+    }
+
+    fn next(seen: &mpsc::Receiver<String>) -> Option<String> {
+        seen.recv_timeout(Duration::from_millis(700)).ok()
+    }
+
+    #[test]
+    fn shows_for_a_session_and_hides_a_moment_later() {
+        let (bar, seen, _) = fake(false, 0);
+        bar.refresh();
+        assert_eq!(next(&seen), None, "hidden between sessions");
+        bar.resize(200.0, 40.0);
+        bar.on_session(&SessionState::Arming { mode: Mode::Hold });
+        assert_eq!(next(&seen).as_deref(), Some("show 200x40"));
+        bar.on_session(&SessionState::Transcribing { mode: Mode::Hold });
+        assert_eq!(next(&seen), None, "nothing to move");
+        let t = Instant::now();
+        bar.on_session(&SessionState::Idle);
+        assert_eq!(next(&seen).as_deref(), Some("hide"));
+        assert!(t.elapsed() >= Duration::from_millis(250));
+    }
+
+    #[test]
+    fn a_new_session_right_after_the_last_keeps_it_visible() {
+        let (bar, seen, _) = fake(false, 0);
+        bar.on_session(&SessionState::Arming { mode: Mode::Hold });
+        assert!(next(&seen).unwrap().starts_with("show"));
+        bar.on_session(&SessionState::Idle);
+        bar.on_session(&SessionState::Arming { mode: Mode::Hold });
+        while let Some(did) = next(&seen) {
+            assert_ne!(did, "hide");
+        }
+    }
+
+    #[test]
+    fn comes_back_when_something_hides_it() {
+        let (_bar, seen, lost) = fake(true, 0);
+        assert_eq!(seen.recv_timeout(Duration::from_secs(3)).as_deref(), Ok("show 120x40"));
+        lost.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(seen.recv_timeout(Duration::from_secs(3)).as_deref(), Ok("show 120x40"));
+    }
+
+    /// Placing the window waits for the main thread, so the main thread, the
+    /// page and the session must never wait for the bar.
+    #[test]
+    fn nobody_waits_for_the_bar() {
+        let (bar, seen, _) = fake(true, 300);
+        let t = Instant::now();
+        for i in 0..200 {
+            bar.resize(100.0 + f64::from(i), 40.0);
+            bar.on_session(&SessionState::Listening { mode: Mode::Hold, started_at: 0, warn_limit: false });
+        }
+        assert!(t.elapsed() < Duration::from_millis(50), "{:?}", t.elapsed());
+        let mut all = vec![];
+        while let Ok(did) = seen.recv_timeout(Duration::from_millis(900)) {
+            all.push(did);
+        }
+        assert_eq!(all.last().map(String::as_str), Some("show 299x40"), "ends at the last size");
+        assert!(all.len() < 10, "and skips what is out of date: {}", all.len());
     }
 
     #[test]

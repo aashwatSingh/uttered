@@ -17,7 +17,7 @@ use tauri::{AppHandle, DeviceEventFilter, Listener, Manager, RunEvent, WebviewUr
 use tauri_plugin_autostart::ManagerExt;
 use uttered_core::app::{Core, Options, Paths};
 use uttered_core::logfile::LogFile;
-use uttered_core::model::{BarVisible, Settings, Theme};
+use uttered_core::model::{Settings, Theme};
 use uttered_core::{permissions, update};
 use uttered_engine::{AudioSource, WavSource};
 
@@ -144,21 +144,22 @@ fn setup(app: &AppHandle, slot: Arc<OnceLock<Arc<Shell>>>) -> Result<(), Box<dyn
         keyboard: true,
     };
     let core = Core::start(paths, ui, options)?;
-    let shell = Arc::new(Shell { app: app.clone(), core, bar: Default::default(), toggle: Default::default() });
-    let _ = slot.set(shell.clone());
+    let (bar, news) = bar::Bar::new();
+    let shell = Arc::new(Shell { app: app.clone(), core, bar, toggle: Default::default() });
+    // The pages call commands as soon as they load, which need the shell.
     app.manage(shell.clone());
+    let _ = slot.set(shell.clone());
 
     let settings = shell.core.settings();
     let hidden = std::env::args().any(|a| a == HIDDEN) && settings.onboarded;
     main_window(app, !hidden, settings.theme)?;
-    bar::create(app)?;
+    bar::create(app, shell.core.clone(), news)?;
     if let Err(e) = tray::create(&shell) {
         // Without a tray the window is the only way in, so it stays reachable
         // by starting Uttered again.
         log::warn!("tray: {e}");
     }
     follow_settings(&shell, &settings);
-    bar::follow(shell.clone());
 
     // The bar asks for a page of the main window, which may be hidden.
     let handle = app.clone();
@@ -281,7 +282,6 @@ pub(crate) fn follow_settings(shell: &Arc<Shell>, s: &Settings) {
             log::warn!("login: {e}");
         }
     }
-    log::debug!("bar always visible: {}", s.bar.visible == BarVisible::Always);
-    bar::refresh(shell);
+    shell.bar.refresh();
     tray::refresh(shell);
 }

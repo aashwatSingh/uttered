@@ -305,7 +305,7 @@ pub fn check_for_updates(app: App<'_>) -> Result<UpdateInfo> {
 
 #[tauri::command(async)]
 pub fn set_bar_size(app: App<'_>, width: f64, height: f64) {
-    bar::resize(&app, width, height);
+    app.bar.resize(width, height);
 }
 
 #[tauri::command(async)]
