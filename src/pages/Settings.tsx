@@ -625,7 +625,13 @@ function Privacy() {
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const rank = (k: HistoryKeep) => KEEP.findIndex((x) => x.value === k);
-  const keep = (value: HistoryKeep) => (rank(value) > rank(history.keep) ? setAsking(value) : void change({ history: { keep: value } }));
+  const keep = (value: HistoryKeep) => {
+    // Off doesn't mean empty: after a damaged settings file older entries are still there, and a
+    // time limit would delete them. Only "Until I delete it" is sure to delete nothing.
+    const mayDelete = value !== "forever" && (history.keep === "never" || rank(value) > rank(history.keep));
+    if (mayDelete) setAsking(value);
+    else void change({ history: { keep: value } });
+  };
 
   const clear = async () => {
     setBusy(true);
