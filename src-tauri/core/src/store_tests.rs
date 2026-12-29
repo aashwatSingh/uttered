@@ -1,0 +1,231 @@
+use super::*;
+
+fn store() -> (tempfile::TempDir, Store) {
+    let dir = tempfile::tempdir().unwrap();
+    let (s, o) = Store::open(&dir.path().join("uttered.db")).unwrap();
+    assert_eq!(o, Opened::Fine);
+    (dir, s)
+}
+
+fn heard(text: &str) -> HistoryEntry {
+    HistoryEntry {
+        id: new_id(),
+        created_at: now(),
+        raw: text.to_lowercase(),
+        text: text.into(),
+        app: Some("Notepad".into()),
+        category: Category::Other,
+        mode: Mode::Hold,
+        duration_ms: 1_000,
+        words: count_words(text).into(),
+        model_id: "parakeet-v3".into(),
+        polished: false,
+        status: Status::Ok,
+        error: None,
+        has_audio: false,
+        edits: vec![Edit { kind: EditKind::Filler, from: "um".into(), to: "".into() }],
+    }
+}
+
+fn word(w: &str) -> DictionaryEntry {
+    DictionaryEntry { id: "".into(), word: w.into(), sounds_like: vec![], starred: false, source: Source::Manual, created_at: 0 }
+}
+
+#[test]
+fn history_comes_back_newest_first_and_in_pages() {
+    let (_d, s) = store();
+    for i in 0..25 {
+        s.put_history(&mut heard(&format!("Entry {i}")), None).unwrap();
+    }
+    let mut seen = vec![];
+    let mut before = None;
+    loop {
+        let p = s.list_history("", before, 10).unwrap();
+        before = p.entries.last().map(|e| e.created_at);
+        seen.extend(p.entries.into_iter().map(|e| e.text));
+        if !p.more {
+            break;
+        }
+    }
+    let want: Vec<_> = (0..25).rev().map(|i| format!("Entry {i}")).collect();
+    assert_eq!(seen, want, "entries saved in the same millisecond are neither lost nor doubled");
+}
+
+#[test]
+fn search_takes_percent_and_underscore_literally() {
+    let (_d, s) = store();
+    for t in ["100% sure", "100 sure", "a_b", "acb", r"c:\temp"] {
+        s.put_history(&mut heard(t), None).unwrap();
+    }
+    let find = |q: &str| -> Vec<String> {
+        s.list_history(q, None, 50).unwrap().entries.into_iter().map(|e| e.text).collect()
+    };
+    assert_eq!(find("0%"), ["100% sure"]);
+    assert_eq!(find("a_b"), ["a_b"]);
+    assert_eq!(find(r"c:\t"), [r"c:\temp"]);
+    assert_eq!(find("SURE").len(), 2);
+    assert_eq!(find("' OR 1=1 --").len(), 0);
+    assert_eq!(find("notepad").len(), 5);
+}
+
+#[test]
+fn an_entry_round_trips_and_can_be_updated() {
+    let (_d, s) = store();
+    let mut e = heard("Hello");
+    s.put_history(&mut e, None).unwrap();
+    assert_eq!(s.history_entry(&e.id).unwrap().unwrap().0, e);
+    e.text = "Changed".into();
+    e.status = Status::Failed;
+    s.put_history(&mut e, None).unwrap();
+    assert_eq!(s.history_entry(&e.id).unwrap().unwrap().0, e);
+    assert_eq!(s.last_text().unwrap(), None, "only what worked can be pasted again");
+}
+
+#[test]
+fn deleting_and_tidying_remove_the_audio_too() {
+    let (d, s) = store();
+    let wav = |n: &str| {
+        let p = d.path().join(n);
+        std::fs::write(&p, b"x").unwrap();
+        p
+    };
+    let (a, b, c) = (wav("a.wav"), wav("b.wav"), wav("c.wav"));
+    let mut one = heard("one");
+    s.put_history(&mut one, Some(&a)).unwrap();
+    let mut two = heard("two");
+    two.created_at = now() - 2 * DAY_MS;
+    s.put_history(&mut two, Some(&b)).unwrap();
+    let mut old = heard("old");
+    old.created_at = now() - 20 * DAY_MS;
+    s.put_history(&mut old, Some(&c)).unwrap();
+
+    assert!(!s.tidy(Keep::Forever, true).unwrap());
+    assert!(!c.exists(), "audio goes after 14 days");
+    assert!(!s.history_entry(&old.id).unwrap().unwrap().0.has_audio);
+    assert!(s.tidy(Keep::Hours24, true).unwrap());
+    assert!(!b.exists() && a.exists());
+    s.delete_history(&[one.id]).unwrap();
+    assert!(!a.exists());
+    assert!(s.list_history("", None, 10).unwrap().entries.is_empty());
+
+    let e = wav("e.wav");
+    s.put_history(&mut heard("gone"), Some(&e)).unwrap();
+    s.tidy(Keep::Never, true).unwrap();
+    assert!(!e.exists());
+    assert!(s.list_history("", None, 10).unwrap().entries.is_empty());
+}
+
+#[test]
+fn a_damaged_file_is_kept_aside_and_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("uttered.db");
+    std::fs::write(&path, b"this is not a database, not even close to one").unwrap();
+    let (s, opened) = Store::open(&path).unwrap();
+    let Opened::Damaged(kept) = opened else { panic!("not noticed") };
+    assert!(std::fs::read(kept).unwrap().starts_with(b"this is not"));
+    s.put_history(&mut heard("works"), None).unwrap();
+}
+
+#[test]
+fn a_file_with_a_broken_page_is_noticed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("uttered.db");
+    {
+        let (s, _) = Store::open(&path).unwrap();
+        for i in 0..400 {
+            s.put_history(&mut heard(&format!("Entry number {i} with some more words")), None).unwrap();
+        }
+        s.db.lock().execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+    }
+    let mut bytes = std::fs::read(&path).unwrap();
+    let n = bytes.len();
+    bytes[4096 * 3..n / 2].fill(0xAB);
+    std::fs::write(&path, bytes).unwrap();
+    assert!(matches!(Store::open(&path).unwrap().1, Opened::Damaged(_)));
+}
+
+#[test]
+fn an_empty_database_from_an_older_version_moves_forward() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("uttered.db");
+    drop(Connection::open(&path).unwrap());
+    let (s, o) = Store::open(&path).unwrap();
+    assert_eq!(o, Opened::Fine);
+    let v: i64 = s.db.lock().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    assert_eq!(v as usize, MIGRATIONS.len());
+}
+
+#[test]
+fn stats_count_days_and_streaks() {
+    let (_d, s) = store();
+    assert_eq!(s.stats().unwrap().day_streak, 0);
+    s.add_to_stats(300, 120_000).unwrap();
+    s.add_to_stats(100, 60_000).unwrap();
+    s.db.lock()
+        .execute_batch(
+            "INSERT INTO daily VALUES (date('now','localtime','-1 day'),50,1000),
+             (date('now','localtime','-2 day'),50,1000),(date('now','localtime','-4 day'),50,1000)",
+        )
+        .unwrap();
+    let st = s.stats().unwrap();
+    assert_eq!((st.words_today, st.total_words, st.day_streak), (400, 550, 3));
+    assert_eq!(st.per_day.len(), 84);
+    assert_eq!(st.per_day.last().unwrap().words, 400);
+    assert_eq!(st.average_wpm, 180);
+    // Nothing said today yet: the streak is not broken before the day is over.
+    s.db.lock().execute("DELETE FROM daily WHERE day=date('now','localtime')", []).unwrap();
+    assert_eq!(s.stats().unwrap().day_streak, 2);
+}
+
+#[test]
+fn dictionary_refuses_nonsense_and_duplicates() {
+    let (_d, s) = store();
+    s.save_dictionary(DictionaryEntry { sounds_like: vec!["a mended".into(), " A  mended ".into()], ..word("Amended") }).unwrap();
+    assert_eq!(s.dictionary().unwrap()[0].sounds_like, ["a mended"]);
+    for bad in ["", "  ", "?!", &"x".repeat(61)] {
+        assert_eq!(s.save_dictionary(word(bad)).unwrap_err().code, "invalid", "{bad:?}");
+    }
+    assert_eq!(s.save_dictionary(word("amended")).unwrap_err().code, "duplicate");
+    let mut e = s.dictionary().unwrap().remove(0);
+    e.starred = true;
+    assert!(s.save_dictionary(e).unwrap()[0].starred);
+}
+
+#[test]
+fn import_reads_lists_and_csv() {
+    let (_d, s) = store();
+    let r = s.import_words("\u{feff}Uttered\n\nkuber netes,Kubernetes\n\"kube, netes\",Kubernetes\nUTTERED\n???\n  \nZoë\r\n").unwrap();
+    assert_eq!((r.added, r.skipped), (4, 2));
+    let k = s.dictionary().unwrap().into_iter().find(|e| e.word == "Kubernetes").unwrap();
+    assert_eq!(k.sounds_like, ["kuber netes", "kube, netes"]);
+}
+
+#[test]
+fn snippets_and_notes() {
+    let (_d, s) = store();
+    let snip = |t: &str, e: &str| Snippet { id: "".into(), trigger: t.into(), expansion: e.into(), created_at: 0 };
+    s.save_snippet(snip("my address", "1 Road\r\nTown")).unwrap();
+    assert_eq!(s.snippets().unwrap()[0].expansion, "1 Road\nTown");
+    assert_eq!(s.save_snippet(snip("My Address", "x")).unwrap_err().code, "duplicate");
+    assert!(s.save_snippet(snip("x", &"a".repeat(4_001))).is_err());
+    let n = s.save_note(Note { id: "".into(), title: "a".into(), body: "b".into(), updated_at: 0, pinned: false }).unwrap().remove(0);
+    let pinned = s.save_note(Note { pinned: true, ..n.clone() }).unwrap().remove(0);
+    assert_eq!(pinned.updated_at, n.updated_at, "pinning is not an edit");
+    assert!(s.delete_note(&n.id).unwrap().is_empty());
+}
+
+#[test]
+fn ten_thousand_entries_open_fast() {
+    let (_d, s) = store();
+    s.db.lock().execute_batch("BEGIN").unwrap();
+    for i in 0..10_000 {
+        let mut e = heard("The quick brown fox jumps over the lazy dog again and again");
+        e.created_at = 1_700_000_000_000 + i * 60_000;
+        s.put_history(&mut e, None).unwrap();
+    }
+    s.db.lock().execute_batch("COMMIT").unwrap();
+    let t = std::time::Instant::now();
+    s.list_history("", None, 50).unwrap();
+    s.list_history("nothing matches this", None, 50).unwrap();
+    assert!(t.elapsed().as_millis() < 500, "{:?}", t.elapsed());
+}

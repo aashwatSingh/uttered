@@ -176,7 +176,10 @@ impl Matcher {
             .iter()
             .find(|(slot, s)| *slot != Slot::Cancel && s.only_mods() && s.mods_match(all))
             .copied();
-        let Some((slot, _)) = hit else { return Verdict::default() };
+        // The other Alt on top of the first is still the same shortcut.
+        let Some((slot, _)) = hit.filter(|(slot, _)| !self.active.contains(slot)) else {
+            return Verdict::default();
+        };
         if self.latched.is_empty() {
             self.active.push(slot);
             out(Out::Press(slot));

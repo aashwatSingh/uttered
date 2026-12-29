@@ -1,0 +1,629 @@
+//! History, dictionary, snippets, notes and totals, in one SQLite file.
+use crate::files;
+use crate::model::*;
+use parking_lot::Mutex;
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use std::path::{Path, PathBuf};
+
+/// Each entry brings the file one version further. Never change one that shipped.
+const MIGRATIONS: &[&str] = &["
+CREATE TABLE history (
+  id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, raw TEXT NOT NULL, text TEXT NOT NULL,
+  app TEXT, category TEXT NOT NULL, mode TEXT NOT NULL, duration_ms INTEGER NOT NULL,
+  words INTEGER NOT NULL, model_id TEXT NOT NULL, polished INTEGER NOT NULL,
+  status TEXT NOT NULL, error TEXT, audio TEXT, edits TEXT NOT NULL
+);
+CREATE UNIQUE INDEX history_time ON history (created_at);
+CREATE TABLE daily (day TEXT PRIMARY KEY, words INTEGER NOT NULL, ms INTEGER NOT NULL);
+CREATE TABLE dictionary (
+  id TEXT PRIMARY KEY, word TEXT NOT NULL UNIQUE COLLATE NOCASE, sounds_like TEXT NOT NULL,
+  starred INTEGER NOT NULL, source TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE TABLE snippets (
+  id TEXT PRIMARY KEY, trigger TEXT NOT NULL UNIQUE COLLATE NOCASE, expansion TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE notes (
+  id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, updated_at INTEGER NOT NULL,
+  pinned INTEGER NOT NULL
+);
+"];
+
+pub const MAX_FIELD: usize = 60;
+pub const MAX_EXPANSION: usize = 4_000;
+const TYPING_WPM: f64 = 40.0;
+const AUDIO_DAYS: i64 = 14;
+const AUDIO_BYTES: u64 = 500 * 1024 * 1024;
+const DAY_MS: i64 = 86_400_000;
+
+pub struct Store {
+    db: Mutex<Connection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opened {
+    Fine,
+    /// The old file was damaged. It is kept here and a new one was started.
+    Damaged(PathBuf),
+}
+
+fn fail(e: rusqlite::Error) -> AppError {
+    log::error!("store: {}", redact(&e));
+    AppError::new("storage", "Uttered could not read or write its data. Check that the disk is not full, then try again.")
+}
+
+/// SQLite messages can quote statements, but never values. Conversion errors can.
+fn redact(e: &rusqlite::Error) -> String {
+    match e {
+        rusqlite::Error::SqliteFailure(code, _) => format!("{code}"),
+        other => std::any::type_name_of_val(other).to_string(),
+    }
+}
+
+fn now() -> i64 {
+    crate::session::runner::unix_ms() as i64
+}
+
+pub fn new_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+pub fn count_words(text: &str) -> u32 {
+    text.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count() as u32
+}
+
+fn text_of<T: serde::Serialize>(v: T) -> String {
+    match serde_json::to_value(v) {
+        Ok(serde_json::Value::String(s)) => s,
+        Ok(other) => other.to_string(),
+        Err(_) => String::new(),
+    }
+}
+
+fn name_from<T: serde::de::DeserializeOwned>(s: String, or: T) -> T {
+    serde_json::from_value(serde_json::Value::String(s)).unwrap_or(or)
+}
+
+impl Store {
+    /// Opens the file, repairing what can be repaired.
+    pub fn open(path: &Path) -> Result<(Self, Opened)> {
+        match Self::connect(path) {
+            Ok(db) => Ok((Self { db: Mutex::new(db) }, Opened::Fine)),
+            Err(e) if is_locked(&e) => Err(fail(e)),
+            Err(e) => {
+                log::error!("store: starting a new file: {}", redact(&e));
+                let kept = files::set_aside(path).map_err(|e| {
+                    log::error!("store: {e}");
+                    AppError::new("storage", "Uttered could not open its data folder.")
+                })?;
+                for tail in ["-wal", "-shm"] {
+                    let mut name = path.as_os_str().to_os_string();
+                    name.push(tail);
+                    let _ = files::set_aside(Path::new(&name));
+                }
+                let db = Self::connect(path).map_err(fail)?;
+                Ok((Self { db: Mutex::new(db) }, Opened::Damaged(kept)))
+            }
+        }
+    }
+
+    fn connect(path: &Path) -> rusqlite::Result<Connection> {
+        // Create it with the right permissions before SQLite does.
+        let _ = files::open_append(path);
+        let mut db = Connection::open(path)?;
+        db.busy_timeout(std::time::Duration::from_secs(3))?;
+        db.pragma_update(None, "journal_mode", "wal")?;
+        db.pragma_update(None, "synchronous", "normal")?;
+        db.pragma_update(None, "secure_delete", "on")?;
+        let healthy: String = db.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+        if healthy != "ok" {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let version: usize = db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
+        for (i, sql) in MIGRATIONS.iter().enumerate().skip(version) {
+            let tx = db.transaction()?;
+            tx.execute_batch(sql)?;
+            tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+            tx.commit()?;
+        }
+        // Proves that the tables are there, whatever the version number says.
+        db.prepare("SELECT id FROM history LIMIT 1")?.exists([])?;
+        Ok(db)
+    }
+
+    // --- history --------------------------------------------------------
+
+    /// Adds or replaces an entry. `audio` is the recording to keep with it.
+    pub fn put_history(&self, e: &mut HistoryEntry, audio: Option<&Path>) -> Result<()> {
+        let db = self.db.lock();
+        let exists: bool = db
+            .query_row("SELECT 1 FROM history WHERE id=?1", [&e.id], |_| Ok(true))
+            .optional()
+            .map_err(fail)?
+            .unwrap_or(false);
+        if !exists {
+            // Paging goes by time, so no two entries may share one.
+            let latest: Option<i64> = db
+                .query_row("SELECT max(created_at) FROM history WHERE created_at BETWEEN ?1 AND ?1+1000", [e.created_at], |r| r.get(0))
+                .map_err(fail)?;
+            if let Some(latest) = latest {
+                e.created_at = latest + 1;
+            }
+        }
+        e.has_audio = audio.is_some();
+        db.execute(
+            "INSERT INTO history (id,created_at,raw,text,app,category,mode,duration_ms,words,model_id,polished,status,error,audio,edits)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
+             ON CONFLICT(id) DO UPDATE SET raw=?3,text=?4,app=?5,category=?6,mode=?7,duration_ms=?8,words=?9,
+               model_id=?10,polished=?11,status=?12,error=?13,audio=?14,edits=?15",
+            params![
+                e.id, e.created_at, e.raw, e.text, e.app, text_of(e.category), text_of(e.mode), e.duration_ms,
+                e.words, e.model_id, e.polished, text_of(e.status), e.error,
+                audio.map(|p| p.to_string_lossy().into_owned()),
+                serde_json::to_string(&e.edits).unwrap_or_else(|_| "[]".into()),
+            ],
+        )
+        .map_err(fail)?;
+        Ok(())
+    }
+
+    pub fn list_history(&self, query: &str, before: Option<i64>, limit: u32) -> Result<HistoryPage> {
+        let limit = limit.clamp(1, 500);
+        let like = format!("%{}%", escape_like(query.trim()));
+        let db = self.db.lock();
+        let mut stmt = db
+            .prepare_cached(
+                "SELECT * FROM history WHERE created_at < ?1
+                 AND (?2 = '%%' OR text LIKE ?2 ESCAPE '\\' OR raw LIKE ?2 ESCAPE '\\' OR app LIKE ?2 ESCAPE '\\')
+                 ORDER BY created_at DESC LIMIT ?3",
+            )
+            .map_err(fail)?;
+        let mut entries = stmt
+            .query_map(params![before.unwrap_or(i64::MAX), like, limit + 1], entry)
+            .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
+            .map_err(fail)?;
+        let more = entries.len() > limit as usize;
+        entries.truncate(limit as usize);
+        Ok(HistoryPage { entries, more })
+    }
+
+    pub fn history_entry(&self, id: &str) -> Result<Option<(HistoryEntry, Option<PathBuf>)>> {
+        self.db
+            .lock()
+            .query_row("SELECT * FROM history WHERE id=?1", [id], |r| {
+                Ok((entry(r)?, r.get::<_, Option<String>>("audio")?.map(PathBuf::from)))
+            })
+            .optional()
+            .map_err(fail)
+    }
+
+    pub fn last_text(&self) -> Result<Option<String>> {
+        self.db
+            .lock()
+            .query_row(
+                "SELECT text FROM history WHERE status='ok' AND text<>'' ORDER BY created_at DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(fail)
+    }
+
+    /// Recordings that belong to an entry, so that recovery leaves them alone.
+    pub fn known_audio(&self) -> Result<Vec<PathBuf>> {
+        let db = self.db.lock();
+        let mut stmt = db.prepare("SELECT audio FROM history WHERE audio IS NOT NULL").map_err(fail)?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .and_then(|r| r.collect::<rusqlite::Result<Vec<_>>>())
+            .map_err(fail)?;
+        Ok(rows.into_iter().map(PathBuf::from).collect())
+    }
+
+    pub fn delete_history(&self, ids: &[String]) -> Result<()> {
+        let mut db = self.db.lock();
+        let tx = db.transaction().map_err(fail)?;
+        for id in ids {
+            drop_audio(&tx, "id=?1", params![id]).map_err(fail)?;
+            tx.execute("DELETE FROM history WHERE id=?1", [id]).map_err(fail)?;
+        }
+        tx.commit().map_err(fail)
+    }
+
+    pub fn clear_history(&self) -> Result<()> {
+        let db = self.db.lock();
+        drop_audio(&db, "1=1", []).map_err(fail)?;
+        db.execute("DELETE FROM history", []).map_err(fail)?;
+        // Text also lingers in the write-ahead log until it is emptied.
+        let _ = db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
+        Ok(())
+    }
+
+    /// Removes what the settings no longer allow to be kept (H4, H5).
+    /// Returns true if entries went away.
+    pub fn tidy(&self, keep: Keep, keep_audio: bool) -> Result<bool> {
+        let oldest = match keep {
+            Keep::Forever => 0,
+            Keep::Days30 => now() - 30 * DAY_MS,
+            Keep::Hours24 => now() - DAY_MS,
+            Keep::Never => i64::MAX,
+        };
+        let audio_oldest = if keep_audio { now() - AUDIO_DAYS * DAY_MS } else { i64::MAX };
+        let db = self.db.lock();
+        drop_audio(&db, "created_at < ?1", [oldest.max(audio_oldest)]).map_err(fail)?;
+        let gone = db.execute("DELETE FROM history WHERE created_at < ?1", [oldest]).map_err(fail)?;
+
+        let mut stmt = db
+            .prepare("SELECT id, audio FROM history WHERE audio IS NOT NULL ORDER BY created_at DESC")
+            .map_err(fail)?;
+        let rows: Vec<(String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .and_then(|r| r.collect())
+            .map_err(fail)?;
+        let mut total = 0;
+        for (id, audio) in rows {
+            total += std::fs::metadata(&audio).map_or(0, |m| m.len());
+            if total > AUDIO_BYTES {
+                drop_audio(&db, "id=?1", params![id]).map_err(fail)?;
+            }
+        }
+        Ok(gone > 0)
+    }
+
+    // --- totals ---------------------------------------------------------
+
+    /// Counts a finished dictation. Kept apart from history, so the numbers
+    /// survive when texts are deleted or never stored.
+    pub fn add_to_stats(&self, words: u32, ms: u64) -> Result<()> {
+        self.db
+            .lock()
+            .execute(
+                "INSERT INTO daily VALUES (date('now','localtime'),?1,?2)
+                 ON CONFLICT(day) DO UPDATE SET words=words+?1, ms=ms+?2",
+                params![words, ms as i64],
+            )
+            .map(drop)
+            .map_err(fail)
+    }
+
+    pub fn stats(&self) -> Result<Stats> {
+        let db = self.db.lock();
+        let (total, ms): (i64, i64) = db
+            .query_row("SELECT coalesce(sum(words),0), coalesce(sum(ms),0) FROM daily", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .map_err(fail)?;
+        let mut stmt = db
+            .prepare_cached(
+                "WITH RECURSIVE d(n) AS (SELECT 83 UNION ALL SELECT n-1 FROM d WHERE n>0)
+                 SELECT date('now','localtime','-'||n||' days') AS day, coalesce(daily.words,0)
+                 FROM d LEFT JOIN daily ON daily.day = date('now','localtime','-'||n||' days') ORDER BY n DESC",
+            )
+            .map_err(fail)?;
+        let per_day: Vec<DayWords> = stmt
+            .query_map([], |r| Ok(DayWords { day: r.get(0)?, words: r.get(1)? }))
+            .and_then(|r| r.collect())
+            .map_err(fail)?;
+        // A streak still counts today if nothing was said yet today.
+        let streak: i64 = db
+            .query_row(
+                "WITH RECURSIVE s(day, n) AS (
+                   SELECT CASE WHEN EXISTS (SELECT 1 FROM daily WHERE day=date('now','localtime') AND words>0)
+                     THEN date('now','localtime') ELSE date('now','localtime','-1 day') END, 0
+                   UNION ALL
+                   SELECT date(s.day,'-1 day'), n+1 FROM s JOIN daily d ON d.day=s.day WHERE d.words>0)
+                 SELECT max(n) FROM s",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(fail)?;
+        let minutes = ms as f64 / 60_000.0;
+        Ok(Stats {
+            total_words: total,
+            words_today: per_day.last().map_or(0, |d| d.words),
+            average_wpm: if minutes > 0.05 { (total as f64 / minutes).round() as i64 } else { 0 },
+            day_streak: streak,
+            minutes_saved: (total as f64 / TYPING_WPM - minutes).max(0.0).round() as i64,
+            per_day,
+        })
+    }
+
+    // --- dictionary -----------------------------------------------------
+
+    pub fn dictionary(&self) -> Result<Vec<DictionaryEntry>> {
+        let db = self.db.lock();
+        let mut stmt = db
+            .prepare_cached("SELECT * FROM dictionary ORDER BY starred DESC, created_at DESC, word COLLATE NOCASE")
+            .map_err(fail)?;
+        let rows = stmt.query_map([], |r| {
+            Ok(DictionaryEntry {
+                id: r.get("id")?,
+                word: r.get("word")?,
+                sounds_like: serde_json::from_str(&r.get::<_, String>("sounds_like")?).unwrap_or_default(),
+                starred: r.get("starred")?,
+                source: name_from(r.get("source")?, Source::Manual),
+                created_at: r.get("created_at")?,
+            })
+        });
+        rows.and_then(|r| r.collect()).map_err(fail)
+    }
+
+    pub fn save_dictionary(&self, mut e: DictionaryEntry) -> Result<Vec<DictionaryEntry>> {
+        e.word = clean_field(&e.word);
+        check_field(&e.word, "word")?;
+        let mut seen = Vec::<String>::new();
+        for s in &e.sounds_like {
+            let s = clean_field(s);
+            if s.is_empty() || seen.iter().any(|t| t.eq_ignore_ascii_case(&s)) || s == e.word {
+                continue;
+            }
+            check_field(&s, "spoken form")?;
+            seen.push(s);
+        }
+        if e.id.is_empty() {
+            e.id = new_id();
+            e.created_at = now();
+        }
+        self.db
+            .lock()
+            .execute(
+                "INSERT INTO dictionary VALUES (?1,?2,?3,?4,?5,?6)
+                 ON CONFLICT(id) DO UPDATE SET word=?2, sounds_like=?3, starred=?4",
+                params![e.id, e.word, serde_json::to_string(&seen).unwrap_or_default(), e.starred, text_of(e.source), e.created_at],
+            )
+            .map_err(|err| duplicate(err, &format!("\"{}\" is already in your dictionary.", e.word)))?;
+        self.dictionary()
+    }
+
+    pub fn delete_dictionary(&self, id: &str) -> Result<Vec<DictionaryEntry>> {
+        self.db.lock().execute("DELETE FROM dictionary WHERE id=?1", [id]).map_err(fail)?;
+        self.dictionary()
+    }
+
+    /// One word on each line, or `misheard,correct` (D4).
+    pub fn import_words(&self, text: &str) -> Result<ImportResult> {
+        let (mut added, mut skipped) = (0, 0);
+        let mut db = self.db.lock();
+        let tx = db.transaction().map_err(fail)?;
+        for line in text.trim_start_matches('\u{feff}').lines().take(20_000) {
+            let cells = csv_cells(line);
+            let (heard, word) = match cells.as_slice() {
+                [] => continue,
+                [word] => (None, clean_field(word)),
+                [heard, word, ..] => (Some(clean_field(heard)), clean_field(word)),
+            };
+            if word.is_empty() && heard.as_deref().unwrap_or("").is_empty() {
+                continue;
+            }
+            let heard: Vec<String> = heard.into_iter().filter(|h| !h.is_empty() && *h != word).collect();
+            let fits = check_field(&word, "word").is_ok()
+                && heard.iter().all(|h| check_field(h, "spoken form").is_ok());
+            let known: Option<(String, String)> = tx
+                .query_row("SELECT id, sounds_like FROM dictionary WHERE word=?1", [&word], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()
+                .map_err(fail)?;
+            let changed = match (fits, known) {
+                (false, _) => false,
+                (true, None) => {
+                    let list = serde_json::to_string(&heard).unwrap_or_default();
+                    tx.execute("INSERT INTO dictionary VALUES (?1,?2,?3,0,'manual',?4)", params![new_id(), word, list, now()])
+                        .map_err(fail)?;
+                    true
+                }
+                (true, Some((id, list))) => {
+                    let mut list: Vec<String> = serde_json::from_str(&list).unwrap_or_default();
+                    let new: Vec<_> = heard.into_iter().filter(|h| !list.iter().any(|l| l.eq_ignore_ascii_case(h))).collect();
+                    let any = !new.is_empty();
+                    if any {
+                        list.extend(new);
+                        tx.execute("UPDATE dictionary SET sounds_like=?2 WHERE id=?1", params![id, serde_json::to_string(&list).unwrap_or_default()])
+                            .map_err(fail)?;
+                    }
+                    any
+                }
+            };
+            *if changed { &mut added } else { &mut skipped } += 1;
+        }
+        tx.commit().map_err(fail)?;
+        Ok(ImportResult { added, skipped })
+    }
+
+    // --- snippets -------------------------------------------------------
+
+    pub fn snippets(&self) -> Result<Vec<Snippet>> {
+        let db = self.db.lock();
+        let mut stmt = db.prepare_cached("SELECT * FROM snippets ORDER BY created_at DESC").map_err(fail)?;
+        let rows = stmt.query_map([], |r| {
+            Ok(Snippet { id: r.get(0)?, trigger: r.get(1)?, expansion: r.get(2)?, created_at: r.get(3)? })
+        });
+        rows.and_then(|r| r.collect()).map_err(fail)
+    }
+
+    pub fn save_snippet(&self, mut s: Snippet) -> Result<Vec<Snippet>> {
+        s.trigger = clean_field(&s.trigger);
+        check_field(&s.trigger, "trigger")?;
+        s.expansion = s.expansion.replace("\r\n", "\n");
+        if s.expansion.trim().is_empty() {
+            return Err(AppError::new("invalid", "Write the text this snippet should insert."));
+        }
+        if s.expansion.chars().count() > MAX_EXPANSION {
+            return Err(AppError::new("invalid", "Snippets can have up to 4,000 characters."));
+        }
+        if s.id.is_empty() {
+            s.id = new_id();
+            s.created_at = now();
+        }
+        self.db
+            .lock()
+            .execute(
+                "INSERT INTO snippets VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET trigger=?2, expansion=?3",
+                params![s.id, s.trigger, s.expansion, s.created_at],
+            )
+            .map_err(|e| duplicate(e, &format!("You already have a snippet for \"{}\".", s.trigger)))?;
+        self.snippets()
+    }
+
+    pub fn delete_snippet(&self, id: &str) -> Result<Vec<Snippet>> {
+        self.db.lock().execute("DELETE FROM snippets WHERE id=?1", [id]).map_err(fail)?;
+        self.snippets()
+    }
+
+    // --- notes ----------------------------------------------------------
+
+    pub fn notes(&self) -> Result<Vec<Note>> {
+        let db = self.db.lock();
+        let mut stmt = db.prepare_cached("SELECT * FROM notes ORDER BY pinned DESC, updated_at DESC").map_err(fail)?;
+        let rows = stmt.query_map([], |r| {
+            Ok(Note { id: r.get(0)?, title: r.get(1)?, body: r.get(2)?, updated_at: r.get(3)?, pinned: r.get(4)? })
+        });
+        rows.and_then(|r| r.collect()).map_err(fail)
+    }
+
+    pub fn save_note(&self, mut n: Note) -> Result<Vec<Note>> {
+        if n.title.len() + n.body.len() > 4_000_000 {
+            return Err(AppError::new("invalid", "This note is too long to save. Split it into two."));
+        }
+        if n.id.is_empty() {
+            n.id = new_id();
+        }
+        self.db
+            .lock()
+            .execute(
+                "INSERT INTO notes VALUES (?1,?2,?3,?4,?5)
+                 ON CONFLICT(id) DO UPDATE SET title=?2, body=?3, updated_at=CASE WHEN title=?2 AND body=?3 THEN updated_at ELSE ?4 END, pinned=?5",
+                params![n.id, n.title, n.body, now(), n.pinned],
+            )
+            .map_err(fail)?;
+        self.notes()
+    }
+
+    pub fn delete_note(&self, id: &str) -> Result<Vec<Note>> {
+        self.db.lock().execute("DELETE FROM notes WHERE id=?1", [id]).map_err(fail)?;
+        self.notes()
+    }
+
+    /// Everything the person made, for `export_data`. No keys, no audio.
+    pub fn export(&self, settings: &Settings) -> Result<serde_json::Value> {
+        let mut history = Vec::new();
+        let mut before = None;
+        loop {
+            let page = self.list_history("", before, 500)?;
+            before = page.entries.last().map(|e| e.created_at);
+            history.extend(page.entries);
+            if !page.more {
+                break;
+            }
+        }
+        Ok(serde_json::json!({
+            "app": "Uttered", "format": 1, "exportedAt": now(), "settings": settings,
+            "dictionary": self.dictionary()?, "snippets": self.snippets()?, "notes": self.notes()?,
+            "history": history,
+        }))
+    }
+}
+
+fn is_locked(e: &rusqlite::Error) -> bool {
+    matches!(
+        e.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
+
+fn duplicate(e: rusqlite::Error, message: &str) -> AppError {
+    if e.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) {
+        AppError::new("duplicate", message)
+    } else {
+        fail(e)
+    }
+}
+
+/// Deletes the recordings of the entries that match and forgets them.
+fn drop_audio(db: &Connection, filter: &str, params: impl rusqlite::Params + Clone) -> rusqlite::Result<()> {
+    let mut stmt = db.prepare(&format!("SELECT audio FROM history WHERE audio IS NOT NULL AND {filter}"))?;
+    let paths: Vec<String> = stmt.query_map(params.clone(), |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    for path in &paths {
+        if let Err(e) = std::fs::remove_file(path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                log::warn!("store: could not delete a recording: {e}");
+            }
+        }
+    }
+    if !paths.is_empty() {
+        db.execute(&format!("UPDATE history SET audio=NULL WHERE {filter}"), params)?;
+    }
+    Ok(())
+}
+
+fn entry(r: &Row<'_>) -> rusqlite::Result<HistoryEntry> {
+    Ok(HistoryEntry {
+        id: r.get("id")?,
+        created_at: r.get("created_at")?,
+        raw: r.get("raw")?,
+        text: r.get("text")?,
+        app: r.get("app")?,
+        category: name_from(r.get("category")?, Category::Other),
+        mode: name_from(r.get("mode")?, Mode::Hold),
+        duration_ms: r.get("duration_ms")?,
+        words: r.get("words")?,
+        model_id: r.get("model_id")?,
+        polished: r.get("polished")?,
+        status: name_from(r.get("status")?, Status::Failed),
+        error: r.get("error")?,
+        has_audio: r.get::<_, Option<String>>("audio")?.is_some(),
+        edits: serde_json::from_str(&r.get::<_, String>("edits")?).unwrap_or_default(),
+    })
+}
+
+fn escape_like(q: &str) -> String {
+    let mut out = String::with_capacity(q.len());
+    for c in q.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn clean_field(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn check_field(s: &str, what: &str) -> Result<()> {
+    let problem = if s.is_empty() {
+        format!("Write a {what} first.")
+    } else if !s.chars().any(char::is_alphanumeric) {
+        format!("A {what} needs at least one letter or number.")
+    } else if s.chars().count() > MAX_FIELD {
+        format!("A {what} can have up to {MAX_FIELD} characters.")
+    } else {
+        return Ok(());
+    };
+    Err(AppError::new("invalid", problem))
+}
+
+fn csv_cells(line: &str) -> Vec<String> {
+    let mut cells = vec![String::new()];
+    let mut quoted = false;
+    let mut chars = line.trim().chars().peekable();
+    while let Some(c) = chars.next() {
+        let cell = cells.last_mut().expect("never empty");
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                chars.next();
+                cell.push('"');
+            }
+            '"' if quoted || cell.trim().is_empty() => quoted = !quoted,
+            ',' | ';' | '\t' if !quoted => cells.push(String::new()),
+            c => cell.push(c),
+        }
+    }
+    if cells.iter().all(|c| c.trim().is_empty()) {
+        cells.clear();
+    }
+    cells
+}
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod tests;
