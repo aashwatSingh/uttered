@@ -13,6 +13,8 @@
 
 <p align="center">About 14 MB &middot; Windows 10 and 11, 64-bit &middot; free, no account, no administrator needed</p>
 
+<p align="center"><a href="https://aashwatsingh.github.io/uttered/">Try it in your browser first</a></p>
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.jpg">

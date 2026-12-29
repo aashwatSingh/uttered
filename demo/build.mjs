@@ -10,8 +10,9 @@ const root = dirname(demo);
 const target = resolve(process.env.CARGO_TARGET_DIR ?? join(demo, "engine", "target"));
 const run = (command, args) => execFileSync(command, args, { cwd: root, stdio: "inherit" });
 
+// Not --locked: the lock file names the version of crates/text, which changes with every release.
 run("cargo", [
-  "build", "--release", "--locked", "--target", "wasm32-unknown-unknown",
+  "build", "--release", "--target", "wasm32-unknown-unknown",
   "--manifest-path", join(demo, "engine", "Cargo.toml"), "--target-dir", target,
 ]);
 const wasm = join(demo, "web", "engine", "pkg", "uttered_engine.wasm");
