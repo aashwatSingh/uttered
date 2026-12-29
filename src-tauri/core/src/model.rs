@@ -249,8 +249,8 @@ impl Default for Settings {
             polish: PolishSettings {
                 enabled: false,
                 provider: Provider::Ollama,
-                base_url: String::new(),
-                model: String::new(),
+                base_url: "http://localhost:11434".into(),
+                model: "llama3.2".into(),
                 has_key: false,
                 timeout_ms: 8000,
             },

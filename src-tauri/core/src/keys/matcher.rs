@@ -559,7 +559,7 @@ mod tests {
             b.m.set_session(session);
             let mut seen_down = [None::<bool>; 5];
             let mut all = vec![];
-            let mut go = |b: &mut Board, i: usize, down: bool, seen: &mut [Option<bool>; 5]| {
+            let go = |b: &mut Board, i: usize, down: bool, seen: &mut [Option<bool>; 5]| {
                 if i < 5 {
                     b.m(mods[i], down);
                 } else {

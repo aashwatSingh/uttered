@@ -1,9 +1,22 @@
 //! Uttered without its windows.
+pub mod apps;
+pub mod desktop;
 pub mod files;
+pub mod keychain;
 pub mod keys;
 #[cfg(target_os = "linux")]
 pub mod linux;
+pub mod logfile;
 pub mod model;
+pub mod polish;
 pub mod session;
 pub mod settings;
 pub mod store;
+pub mod tone;
+
+pub const USER_AGENT: &str = concat!("Uttered/", env!("CARGO_PKG_VERSION"));
+
+/// Certificates come from the system, so that company networks work.
+pub fn tls() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build()
+}
