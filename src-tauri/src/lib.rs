@@ -100,6 +100,7 @@ pub fn run() -> ExitCode {
         Ok(app) => app,
         Err(e) => {
             log::error!("start: {e}");
+            log::logger().flush();
             eprintln!("Uttered could not start: {e}");
             return ExitCode::FAILURE;
         }
@@ -107,6 +108,7 @@ pub fn run() -> ExitCode {
     app.run(move |_, event| {
         if let (RunEvent::Exit, Some(shell)) = (event, shell.get()) {
             shell.core.shut_down();
+            log::logger().flush();
         }
     });
     ExitCode::SUCCESS

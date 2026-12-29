@@ -193,7 +193,7 @@ impl Core {
         }
         let s = core.settings();
         let theirs = core.clone();
-        let handle = session::runner::spawn(s.double_tap_hands_free, move |_| Pipeline(theirs));
+        let handle = session::runner::spawn(s.double_tap_hands_free, move |_| Pipeline::new(theirs));
         let _ = core.session.set(handle);
 
         // Before anything can start a recording: a running one looks the same.

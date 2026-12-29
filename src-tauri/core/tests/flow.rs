@@ -111,6 +111,8 @@ impl Desktop for Room {
 #[derive(Default)]
 struct Seen {
     states: Mutex<Vec<SessionState>>,
+    /// Whoever holds this makes the windows hang.
+    hang: Mutex<()>,
     room: OnceLock<Arc<Room>>,
     /// How many texts were pasted each time history was announced.
     told: Mutex<Vec<usize>>,
@@ -118,6 +120,7 @@ struct Seen {
 
 impl Ui for Seen {
     fn session(&self, s: &SessionState) {
+        let _turn = self.hang.lock();
         self.states.lock().push(s.clone());
     }
     fn level(&self, _: &uttered_engine::Level) {}
@@ -506,6 +509,32 @@ fn questions_about_the_field_never_delay_the_keys() {
         s.ended();
         assert!(released.elapsed() < Duration::from_secs(5), "{:?}", released.elapsed());
     }
+}
+
+/// Nor must windows that hang: the microphone and the keys go on without them,
+/// and when they are back they hear everything, in order.
+#[test]
+fn windows_that_hang_delay_nothing_and_miss_nothing() {
+    let s = stage();
+    let state = || s.core.session().state();
+    let hang = s.seen.hang.lock();
+    *s.says.lock() = "said while the windows hang".into();
+    let pressed = Instant::now();
+    s.send(Event::Press(Slot::Hold));
+    until("listening", || matches!(state(), SessionState::Listening { .. }));
+    assert!(pressed.elapsed() < Duration::from_millis(1_000), "{:?}", pressed.elapsed());
+    std::thread::sleep(Duration::from_millis(900));
+    let released = Instant::now();
+    s.send(Event::Release(Slot::Hold));
+    until("the keys were let go", || !matches!(state(), SessionState::Listening { .. }));
+    assert!(released.elapsed() < Duration::from_millis(200), "{:?}", released.elapsed());
+    until("the text is in", || s.room.pasted.lock().len() == 1);
+    until("idle", || state() == SessionState::Idle);
+    assert!(s.labels().is_empty(), "the windows heard {:?}", s.labels());
+
+    drop(hang);
+    s.wait("idle", |x| *x == SessionState::Idle);
+    assert_eq!(s.labels(), ["arming Hold", "listening Hold", "transcribing Hold", "inserted words=5", "idle"]);
 }
 
 /// Finding 7: a browser needs time for its first answer.

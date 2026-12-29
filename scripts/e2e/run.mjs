@@ -593,8 +593,9 @@ async function appTests() {
       copyFileSync(join(out, "long-first.wav"), wav.live);
       const down = Date.now();
       await win("down", { keys: HOLD });
-      // Usually 20 ms. Once in 345 dictations the session thread stood still for 2.4 s, for a
-      // reason not found yet: that has to fail here, and the app log says what held it up.
+      // Usually 20 ms. Once in 345 dictations the session thread stood still for 2.4 s, most
+      // likely because the disk took that long to take a line of the log. Neither the log nor
+      // the windows can hold it up any more; the app log says so when either is slow.
       await waitFor("listening within 2 s", session, (x) => x.kind === "listening", 2000);
       const took = Date.now() - down;
       await sleep(1500); // the pill grows

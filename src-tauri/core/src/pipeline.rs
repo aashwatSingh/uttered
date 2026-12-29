@@ -8,6 +8,7 @@ use crate::mic::{self, MicNews};
 use crate::model::*;
 use crate::polish;
 use crate::session::machine::Delivery;
+use crate::session::runner::HELD_UP;
 use crate::session::{Copy, Effect, Event, Outcome, Ports, Slot, Tag};
 use crate::store::{count_words, new_id};
 use crate::tone::{self, Tone as Sound};
@@ -15,6 +16,7 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::atomic::Ordering::SeqCst;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uttered_engine::{EngineError, ErrorKind, Hints, Live, RecorderEvent, Recording};
@@ -146,7 +148,33 @@ impl Drop for Saving {
 }
 
 /// Runs the effects of the session.
-pub struct Pipeline(pub Arc<Core>);
+pub struct Pipeline {
+    core: Arc<Core>,
+    /// States on their way to the windows.
+    shown: Sender<SessionState>,
+}
+
+impl Pipeline {
+    pub fn new(core: Arc<Core>) -> Self {
+        let (shown, states) = mpsc::channel();
+        let ui = core.ui.clone();
+        // The session must not wait for windows. One thread tells them every
+        // state in order, so what they hear last is how things are.
+        std::thread::Builder::new()
+            .name("windows".into())
+            .spawn(move || {
+                for state in states {
+                    let began = Instant::now();
+                    ui.session(&state);
+                    if began.elapsed() > HELD_UP {
+                        log::warn!("session: the windows took {} ms to take a state", began.elapsed().as_millis());
+                    }
+                }
+            })
+            .expect("the windows thread starts");
+        Self { core, shown }
+    }
+}
 
 fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
     if let Err(e) = std::thread::Builder::new().name(name.into()).spawn(f) {
@@ -156,7 +184,7 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
 
 impl Ports for Pipeline {
     fn run(&mut self, effect: Effect) {
-        let core = self.0.clone();
+        let core = self.core.clone();
         match effect {
             Effect::Open { id, mode } => core.open(id, mode),
             Effect::Retarget { id, mode } => {
@@ -224,7 +252,7 @@ impl Ports for Pipeline {
                     core.session().send(Event::Release(Slot::Hold));
                 }
             }
-            Effect::Show(state) => core.ui.session(&state),
+            Effect::Show(state) => drop(self.shown.send(state)),
         }
     }
 }
