@@ -1085,6 +1085,7 @@ mod tests {
             silent: false,
             interrupted: None,
             not_saved: None,
+            missed: Duration::ZERO,
         };
         assert_eq!(Clip::from(&recording(dir.path())).path, None);
         assert_eq!(Clip::from(&recording(&dir.path().join("gone.wav"))).path, None);
