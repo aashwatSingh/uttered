@@ -125,6 +125,8 @@ export interface Edit {
   kind: EditKind;
   from: string;
   to: string;
+  /** Where `from` starts in the raw text. Missing on polish and old entries. */
+  at?: number;
 }
 
 export interface HistoryEntry {

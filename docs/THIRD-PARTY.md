@@ -24,6 +24,7 @@ Models are not part of the installer. Uttered downloads the one you pick.
 | [Tauri](https://tauri.app) | MIT or Apache 2.0 |
 | React | MIT |
 | SQLite | Public domain |
+| English word list, derived from SCOWL | SCOWL notice, in full in `crates/text/data/README.txt` |
 | Newsreader font | SIL Open Font License 1.1, see `public/fonts/OFL-Newsreader.txt` |
 | IBM Plex Mono font | SIL Open Font License 1.1, see `public/fonts/OFL-IBMPlexMono.txt` |
 

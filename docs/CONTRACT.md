@@ -67,7 +67,7 @@ type Tone = "formal" | "casual" | "veryCasual";
 type Category = "personal" | "work" | "email" | "code" | "other";
 
 interface HistoryEntry { id: string; createdAt: number; raw: string; text: string; app: string | null; category: Category; mode: Mode; durationMs: number; words: number; modelId: string; polished: boolean; status: "ok" | "failed" | "cancelled"; error: string | null; hasAudio: boolean; edits: Edit[] }
-interface Edit { kind: "filler" | "backtrack" | "punctuation" | "dictionary" | "snippet" | "list" | "number" | "style" | "polish"; from: string; to: string }
+interface Edit { kind: "filler" | "backtrack" | "punctuation" | "dictionary" | "snippet" | "list" | "number" | "style" | "polish"; from: string; to: string; at?: number }   // at: where `from` starts in raw, as a JavaScript string index; missing on polish and old entries
 interface Stats { totalWords: number; wordsToday: number; averageWpm: number; dayStreak: number; minutesSaved: number; perDay: { day: string; words: number }[] } // last 84 days
 interface DictionaryEntry { id: string; word: string; soundsLike: string[]; starred: boolean; source: "manual" | "learned"; createdAt: number }
 interface Snippet { id: string; trigger: string; expansion: string; createdAt: number }
