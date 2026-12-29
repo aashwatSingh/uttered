@@ -180,7 +180,7 @@ function Shortcuts() {
       <Row title="Command" about="Select text, hold this and say how to change it. Needs an AI provider.">
         <ShortcutField slot="command" label="command" />
       </Row>
-      <Row title="Paste last" about="Write the last thing you said again.">
+      <Row title="Paste last" about="Write your last dictation again, wherever the cursor is.">
         <ShortcutField slot="pasteLast" label="paste last" />
       </Row>
       <Row title="Cancel" about="Only listened for while you are dictating.">
@@ -201,7 +201,7 @@ function Microphone() {
   const options = useMemo(() => {
     const standard = list.find((m) => m.isDefault);
     return [
-      { value: "", label: standard ? `Same as ${systemName(permissions.platform)} (${standard.name})` : `Same as ${systemName(permissions.platform)}` },
+      { value: "", label: standard ? `Same as ${systemName(permissions.platform)}: ${standard.name}` : `Same as ${systemName(permissions.platform)}` },
       ...list.map((m) => ({ value: m.id, label: m.bluetooth ? `${m.name}, Bluetooth` : m.name })),
       ...(missing ? [{ value: settings.microphoneId!, label: "Your chosen microphone (not connected)" }] : []),
     ];
@@ -211,7 +211,7 @@ function Microphone() {
     <Section id="microphone" title="Microphone">
       {(permissions.microphone === "denied" || permissions.accessibility === "denied") && <MicHelp />}
       <Row
-        title="Use this one"
+        title="Which one"
         tall
         about={
           mics.error
@@ -423,7 +423,7 @@ function Polish() {
   };
 
   return (
-    <Section id="polish" title="AI polish" about="A language model can tidy what the built-in rules cannot, and carry out spoken commands. Off, Uttered never sends your words anywhere.">
+    <Section id="polish" title="AI polish" about="A language model can tidy what the built-in rules cannot, and carry out spoken commands. While it is off, your words never leave this computer.">
       <Toggle
         title="Use AI polish"
         about={
@@ -687,8 +687,8 @@ function AppSection() {
   const { settings, permissions, change } = useApp();
   return (
     <Section id="app" title="App">
-      <Row title="Look">
-        <Pick label="Look" value={settings.theme} options={THEMES} onChange={(theme) => void change({ theme })} />
+      <Row title="Appearance">
+        <Pick label="Appearance" value={settings.theme} options={THEMES} onChange={(theme) => void change({ theme })} />
       </Row>
       <Toggle title="Open when I sign in" about={permissions.platform === "windows" ? "Uttered starts quietly in the tray, next to the clock." : "Uttered starts quietly, ready for your shortcut."} on={settings.launchAtLogin} onChange={(launchAtLogin) => void change({ launchAtLogin })} />
       {permissions.platform === "macos" && <Toggle title="Show in the Dock" on={settings.showInDock} onChange={(showInDock) => void change({ showInDock })} />}
@@ -737,8 +737,8 @@ function Updates() {
   };
   return (
     <>
-      <Toggle title="Look for new versions" about="Asks GitHub once a day for the latest version number. It sends nothing about you, and nothing is installed by itself." on={settings.checkForUpdates} onChange={(checkForUpdates) => void change({ checkForUpdates })} />
-      <Row title="Look now" about={<span role="status">{slow ? "Asking GitHub…" : said}</span>}>
+      <Toggle title="Check for new versions" about="Asks GitHub once a day for the latest version number. It sends nothing about you, and nothing is installed by itself." on={settings.checkForUpdates} onChange={(checkForUpdates) => void change({ checkForUpdates })} />
+      <Row title="Check now" about={<span role="status">{slow ? "Asking GitHub…" : said}</span>}>
         <Button small busy={busy} onClick={() => void check()}>
           Check
         </Button>

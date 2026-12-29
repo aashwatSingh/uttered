@@ -12,7 +12,7 @@ h1 { font: 300 clamp(2.4rem, 6vw, 3.25rem)/1.02 var(--serif); letter-spacing: -0
 .page > h1 { margin-bottom: 0.7rem; }
 h2 { font: 400 1.5rem/1.2 var(--serif); letter-spacing: -0.01em; outline: none; }
 h3 { font: 500 1.0625rem/1.35 var(--serif); }
-.lede { font-size: 1.25rem; line-height: 1.5; color: var(--ink-2); max-width: 34em; text-wrap: pretty; }
+.lede { font-size: 1.25rem; line-height: 1.5; color: var(--ink-2); max-width: 34em; text-wrap: pretty; text-wrap: balance; }
 .page > .lede { margin-bottom: 1.9rem; }
 .lede .keys { vertical-align: 0.1em; }
 
@@ -386,7 +386,8 @@ code { font: 400 0.8125rem/1.5 var(--mono); overflow-wrap: anywhere; }
   .nav-link { padding-inline: 0.6rem; }
   .settings { grid-template-columns: minmax(0, 1fr); gap: 1.6rem; }
   .settings > aside { position: static; }
-  .settings > aside ul { display: flex; flex-wrap: wrap; gap: 0.1rem; margin-left: 0.1rem; }
+  .settings > aside ul { display: flex; flex-wrap: wrap; margin-left: -0.55rem; }
+  .settings > aside a { margin-left: 0; padding: 0.4rem 0.55rem; }
 }
 @media (max-width: 700px) {
   .page { padding: 5.5rem 1rem 6rem; }
@@ -411,6 +412,7 @@ code { font: 400 0.8125rem/1.5 var(--mono); overflow-wrap: anywhere; }
   .notes > aside { position: static; max-height: none; }
   .notes[data-open] > aside, .notes:not([data-open]) > .editor { display: none; }
   .editor-back { display: inline-grid; }
+  .note-list a[aria-current] { background: none; }
   .editor-title, .editor-body { padding-inline: 1.25rem; }
   .live .bare, .live-text { min-height: 0; }
 }
@@ -442,7 +444,7 @@ code { font: 400 0.8125rem/1.5 var(--mono); overflow-wrap: anywhere; }
   .plot-bars > span[data-on] > i { background: Highlight; }
   .radio::after, .pips i[data-on] { background: CanvasText; forced-color-adjust: none; }
   .tone[data-on], .choice[data-on] { outline: 2px solid Highlight; outline-offset: -3px; }
-  .sheet + .sheet, .leaf + .leaf { border-left: 1px solid CanvasText; }
+  .sheet + .sheet, .leaf + .leaf, .tone-list { border-left: 1px solid CanvasText; }
   .heard-as { border: 1px solid CanvasText; }
   .chev { border-color: CanvasText; }
 }
