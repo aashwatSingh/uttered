@@ -1,13 +1,16 @@
 //! Settings in one JSON file. A bad value costs that one value, not the file.
 use crate::files;
-use crate::keys;
 use crate::model::{AppError, Result, Settings};
+use crate::{keychain, keys, polish};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+
+type DropKey = Box<dyn Fn() -> Result<()> + Send>;
 
 pub struct SettingsFile {
     path: PathBuf,
     current: Settings,
+    drop_key: DropKey,
 }
 
 /// What happened while reading the file.
@@ -20,9 +23,13 @@ pub enum Loaded {
 
 impl SettingsFile {
     pub fn open(path: impl Into<PathBuf>) -> (Self, Loaded) {
+        Self::open_with(path, Box::new(|| keychain::set(None)))
+    }
+
+    fn open_with(path: impl Into<PathBuf>, drop_key: DropKey) -> (Self, Loaded) {
         let path = path.into();
         let (current, loaded) = load(&path);
-        (Self { path, current }, loaded)
+        (Self { path, current, drop_key }, loaded)
     }
 
     pub fn get(&self) -> &Settings {
@@ -30,6 +37,8 @@ impl SettingsFile {
     }
 
     /// Applies a partial change and saves it. Nothing changes if any part is wrong.
+    /// If AI polish would go to somebody else, it is turned off and the key is
+    /// removed first, so the new host never gets the old one's key (V7).
     pub fn patch(&mut self, patch: &Value) -> Result<Settings> {
         let mut next = self.current.clone();
         overlay(&mut next, patch).map_err(|path| {
@@ -38,7 +47,25 @@ impl SettingsFile {
         // Only `set_has_key` may change this: it mirrors the keychain.
         next.polish.has_key = self.current.polish.has_key;
         check_shortcuts(&next)?;
+        let new_provider = next.polish.provider != self.current.polish.provider;
+        if new_provider && patch.pointer("/polish/baseUrl").is_none() {
+            next.polish.base_url = polish::own_address(next.polish.provider).into();
+        }
         tidy(&mut next);
+        let moves = polish::moves(&self.current.polish, &next.polish);
+        if moves {
+            next.polish.enabled = false;
+            next.polish.has_key = false;
+        }
+        let new_address = !next.polish.base_url.is_empty() && next.polish.base_url != self.current.polish.base_url;
+        if new_address || (next.polish.enabled && !self.current.polish.enabled) {
+            polish::check_address(&next.polish).map_err(|e| AppError::new("badSetting", e.0))?;
+        }
+        if moves {
+            (self.drop_key)()?;
+            // Even if saving fails: the key is gone.
+            self.current.polish.has_key = false;
+        }
         self.store(next)
     }
 
@@ -157,6 +184,8 @@ mod tests {
     use super::*;
     use crate::model::{Shortcuts, Theme};
     use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::sync::Arc;
 
     fn file(content: &str) -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
@@ -224,5 +253,84 @@ mod tests {
         assert_eq!(e.code, "badShortcut");
         s.patch(&json!({"polish":{"hasKey":true}})).unwrap();
         assert!(!s.get().polish.has_key, "only the keychain decides this");
+    }
+
+    /// Settings with polish in use, and a count of how often the key was removed.
+    fn with_polish(polish: Value) -> (tempfile::TempDir, SettingsFile, Arc<AtomicUsize>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, json!({ "polish": polish }).to_string()).unwrap();
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let count = dropped.clone();
+        let (mut s, _) = SettingsFile::open_with(path, Box::new(move || {
+            count.fetch_add(1, SeqCst);
+            Ok(())
+        }));
+        s.set_has_key(true).unwrap();
+        (dir, s, dropped)
+    }
+
+    const CLAUDE: &str = r#"{"enabled":true,"provider":"anthropic","baseUrl":"https://api.anthropic.com","model":"m"}"#;
+
+    #[test]
+    fn a_new_provider_or_host_turns_polish_off_and_removes_the_key() {
+        for patch in [
+            json!({"provider":"custom","baseUrl":"","model":""}),
+            json!({"provider":"openai"}),
+            json!({"provider":"openai","baseUrl":"https://api.openai.com/v1","enabled":true}),
+            json!({"baseUrl":"https://api.anthropic.com.example.org"}),
+            json!({"baseUrl":"https://api.anthropic.com:8443"}),
+            json!({"baseUrl":"http://localhost:11434"}),
+        ] {
+            let (_d, mut s, dropped) = with_polish(serde_json::from_str(CLAUDE).unwrap());
+            let now = s.patch(&json!({ "polish": patch.clone() })).unwrap().polish;
+            assert!(!now.enabled && !now.has_key, "{patch}");
+            assert_eq!(dropped.load(SeqCst), 1, "{patch}");
+            assert_eq!(SettingsFile::open(&s.path).0.get(), s.get(), "saved as well");
+        }
+        for patch in [
+            json!({"polish":{"baseUrl":"https://API.anthropic.com:443/v1/"}}),
+            json!({"polish":{"model":"n","timeoutMs":2000}}),
+            json!({"theme":"dark"}),
+        ] {
+            let (_d, mut s, dropped) = with_polish(serde_json::from_str(CLAUDE).unwrap());
+            let now = s.patch(&patch).unwrap().polish;
+            assert!(now.enabled && now.has_key && dropped.load(SeqCst) == 0, "{patch}");
+        }
+    }
+
+    #[test]
+    fn a_new_provider_without_an_address_gets_its_own() {
+        let (_d, mut s, _) = with_polish(serde_json::from_str(CLAUDE).unwrap());
+        let mut to = |provider: &str| s.patch(&json!({"polish":{"provider":provider}})).unwrap().polish.base_url;
+        assert_eq!(to("openai"), "https://api.openai.com/v1");
+        assert_eq!(to("custom"), "");
+        assert_eq!(to("ollama"), "http://localhost:11434");
+        assert_eq!(to("anthropic"), "https://api.anthropic.com");
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_removed_keeps_everything_as_it_was() {
+        let (_d, path) = file(&format!(r#"{{"polish":{CLAUDE}}}"#));
+        let (mut s, _) = SettingsFile::open_with(path, Box::new(|| Err(AppError::new("keychain", "no"))));
+        let before = s.set_has_key(true).unwrap();
+        let patch = json!({"theme":"dark","polish":{"provider":"openai"}});
+        assert_eq!(s.patch(&patch).unwrap_err().code, "keychain");
+        assert_eq!(s.get(), &before);
+    }
+
+    #[test]
+    fn polish_cannot_be_turned_on_without_a_safe_address() {
+        let (_d, mut s, _) = with_polish(json!({"provider":"custom","baseUrl":"","model":"m"}));
+        let e = s.patch(&json!({"polish":{"enabled":true}})).unwrap_err();
+        assert!(e.message.contains("address"), "{e}");
+        for bad in ["http://192.168.1.4:11434", "http://api.example.com", "nonsense", "https://a@b.example"] {
+            assert!(s.patch(&json!({"polish":{"baseUrl":bad}})).is_err(), "{bad}");
+        }
+        s.patch(&json!({"polish":{"baseUrl":"https://ai.example.com/v1/"}})).unwrap();
+        assert!(s.patch(&json!({"polish":{"enabled":true}})).unwrap().polish.enabled);
+        // An address from an older version is refused when it is used. Other settings still work.
+        let (_d, mut s, _) = with_polish(json!({"enabled":true,"provider":"custom","baseUrl":"http://10.0.0.1","model":"m"}));
+        s.patch(&json!({"theme":"dark"})).unwrap();
     }
 }

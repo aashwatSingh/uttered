@@ -23,30 +23,41 @@ impl PolishError {
     }
 }
 
-/// Enough is filled in to try a request, and Ollama is running if that is the
-/// choice. Asks nobody but this computer, and takes at most 250 ms.
+/// Everything is filled in, and Ollama is running if that is the choice.
+/// Asks nobody but this computer, and takes at most 250 ms.
 pub fn is_set_up(p: &Provided) -> bool {
+    ready(p).is_ok_and(|place| p.settings.provider != Provider::Ollama || !place.here || listens(&place))
+}
+
+/// What is still missing before anything may be sent. Asks nobody.
+fn ready(p: &Provided) -> Result<Place, PolishError> {
     let s = &p.settings;
-    let has_key = p.key.as_deref().is_some_and(|k| !k.is_empty());
+    let place = check_url(address(s))?;
+    let has_key = p.key.as_deref().is_some_and(|k| !k.trim().is_empty());
     match s.provider {
-        Provider::Ollama => !s.model.is_empty() && listens(&s.base_url),
-        Provider::Openai => has_key && !s.model.is_empty(),
-        Provider::Anthropic => has_key,
-        Provider::Custom => !s.base_url.is_empty() && !s.model.is_empty(),
+        Provider::Openai | Provider::Anthropic if !has_key => {
+            Err(PolishError::new(format!("{} needs an API key. Add it in settings.", name_of(s.provider))))
+        }
+        Provider::Ollama | Provider::Openai | Provider::Custom if s.model.is_empty() => {
+            Err(PolishError::new("Type the name of the model in settings first."))
+        }
+        _ => Ok(place),
     }
 }
 
-fn listens(url: &str) -> bool {
+fn name_of(p: Provider) -> &'static str {
+    match p {
+        Provider::Ollama => "Ollama",
+        Provider::Openai => "OpenAI",
+        Provider::Anthropic => "Anthropic",
+        Provider::Custom => "The AI provider",
+    }
+}
+
+fn listens(place: &Place) -> bool {
     use std::net::{TcpStream, ToSocketAddrs};
-    let Some((_, rest)) = url.split_once("://") else { return false };
-    let authority = rest.split('/').next().unwrap_or("");
-    let address = if authority.rsplit(']').next().unwrap_or("").contains(':') {
-        authority.to_string()
-    } else {
-        format!("{authority}:11434")
-    };
     // "localhost" can be two addresses, and Ollama may listen on only one.
-    address.to_socket_addrs().is_ok_and(|all| {
+    format!("{}:{}", place.host, place.port).to_socket_addrs().is_ok_and(|all| {
         all.into_iter().any(|a| TcpStream::connect_timeout(&a, Duration::from_millis(120)).is_ok())
     })
 }
@@ -61,6 +72,9 @@ pub struct Context<'a> {
 
 /// Tidies a dictation. The result has passed [`acceptable`].
 pub fn tidy(p: &Provided, text: &str, ctx: &Context<'_>) -> Result<String, PolishError> {
+    if !p.settings.enabled {
+        return Err(PolishError::new("AI polish is off."));
+    }
     let out = ask(p, &tidy_prompt(ctx), &format!("<dictation>\n{}\n</dictation>", unmark(text)), text.len())?;
     let out = unwrap(&out, text);
     if acceptable(text, &out) {
@@ -216,31 +230,77 @@ pub fn acceptable(input: &str, output: &str) -> bool {
     overlap(&a, &b) >= 0.5 && overlap(&b, &a) >= 0.5
 }
 
-/// `https`, or `http` on this computer or the local network.
-fn check_url(url: &str) -> Result<(), PolishError> {
-    let bad = || PolishError::new("The address of the AI provider is not valid. It should start with https://.");
-    let (scheme, rest) = url.split_once("://").ok_or_else(bad)?;
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = if let Some(v6) = authority.strip_prefix('[') {
-        v6.split(']').next().unwrap_or("")
-    } else {
-        authority.split(':').next().unwrap_or("")
+/// The server that an address leads to, in one spelling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Place {
+    https: bool,
+    host: String,
+    port: u16,
+    /// It is this computer. Only then is `http` allowed, and no proxy is asked.
+    here: bool,
+}
+
+/// Read by the same parser that makes the request, so both see the same host.
+fn place_of(url: &str) -> Option<Place> {
+    let uri: ureq::http::Uri = url.trim().parse().ok()?;
+    let https = match uri.scheme_str()? {
+        "https" => true,
+        "http" => false,
+        _ => return None,
     };
-    if host.is_empty() || authority.contains('@') {
-        return Err(bad());
+    let host = uri.host()?.to_lowercase();
+    // Anything else in there is a user name or a port that is not a number.
+    match uri.authority()?.as_str().to_lowercase().strip_prefix(&host)? {
+        "" => {}
+        rest if rest.strip_prefix(':') == uri.port_u16().map(|p| p.to_string()).as_deref() => {}
+        _ => return None,
     }
-    let near = host == "localhost"
-        || host.ends_with(".local")
-        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
-            std::net::IpAddr::V4(v) => v.is_loopback() || v.is_private(),
-            std::net::IpAddr::V6(v) => v.is_loopback(),
-        });
-    match scheme {
-        "https" => Ok(()),
-        "http" if near => Ok(()),
-        "http" => Err(PolishError::new("Use an https:// address, so that your words are not sent in the open.")),
-        _ => Err(bad()),
+    // A name with a dot at the end is asked of the network.
+    let here = matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]");
+    let host = host.strip_suffix('.').unwrap_or(&host).to_string();
+    let port = uri.port_u16().unwrap_or(if https { 443 } else { 80 });
+    (!host.is_empty()).then_some(Place { https, host, port, here })
+}
+
+/// `https`, or `http` on this computer (V7).
+fn check_url(url: &str) -> Result<Place, PolishError> {
+    if url.is_empty() {
+        return Err(PolishError::new("Type the address of the AI provider in settings first."));
     }
+    match place_of(url) {
+        Some(place) if place.https || place.here => Ok(place),
+        Some(_) => Err(PolishError::new(
+            "Use an https:// address, or run the model on this computer. Others on your network could read plain http.",
+        )),
+        None => Err(PolishError::new("The address of the AI provider is not valid. It should start with https://.")),
+    }
+}
+
+/// Each provider's own address. `custom` has none, and gets nobody else's.
+pub fn own_address(p: Provider) -> &'static str {
+    match p {
+        Provider::Ollama => "http://localhost:11434",
+        Provider::Openai => "https://api.openai.com/v1",
+        Provider::Anthropic => "https://api.anthropic.com",
+        Provider::Custom => "",
+    }
+}
+
+fn address(s: &PolishSettings) -> &str {
+    match s.base_url.trim().trim_end_matches('/') {
+        "" => own_address(s.provider),
+        typed => typed,
+    }
+}
+
+/// Whether words may be sent to the address in these settings.
+pub fn check_address(s: &PolishSettings) -> Result<(), PolishError> {
+    check_url(address(s)).map(drop)
+}
+
+/// Whether the words and the key would go to somebody else after this change.
+pub fn moves(before: &PolishSettings, after: &PolishSettings) -> bool {
+    before.provider != after.provider || place_of(address(before)) != place_of(address(after))
 }
 
 struct Call {
@@ -253,16 +313,12 @@ struct Call {
 
 fn call(p: &Provided, system: &str, user: &str, budget: usize) -> Call {
     let s = &p.settings;
-    let base = |default: &str| {
-        let b = s.base_url.trim_end_matches('/');
-        if b.is_empty() { default.to_string() } else { b.to_string() }
-    };
+    let base = address(s);
     let key = p.key.clone().unwrap_or_default();
     // About three bytes to a token, and room for the model to add punctuation.
     let max_tokens = (budget / 2 + 256).clamp(256, 8_192);
     if s.provider == Provider::Anthropic {
-        let base = base("https://api.anthropic.com");
-        let base = base.strip_suffix("/v1").unwrap_or(&base).to_string();
+        let base = base.strip_suffix("/v1").unwrap_or(base);
         let model = if s.model.is_empty() { DEFAULT_CLAUDE } else { &s.model };
         return Call {
             url: format!("{base}/v1/messages"),
@@ -272,19 +328,13 @@ fn call(p: &Provided, system: &str, user: &str, budget: usize) -> Call {
             path: "/content/0/text",
         };
     }
-    let base = match s.provider {
-        Provider::Ollama => {
-            let b = base("http://localhost:11434");
-            if b.ends_with("/v1") { b } else { format!("{b}/v1") }
-        }
-        _ => base("https://api.openai.com/v1"),
-    };
+    let version = if s.provider == Provider::Ollama && !base.ends_with("/v1") { "/v1" } else { "" };
     let mut headers = vec![];
     if !key.is_empty() && s.provider != Provider::Ollama {
         headers.push(("authorization", format!("Bearer {key}")));
     }
     Call {
-        url: format!("{base}/chat/completions"),
+        url: format!("{base}{version}/chat/completions"),
         headers,
         body: json!({"model": s.model, "stream": false,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}),
@@ -293,9 +343,14 @@ fn call(p: &Provided, system: &str, user: &str, budget: usize) -> Call {
 }
 
 fn ask(p: &Provided, system: &str, user: &str, budget: usize) -> Result<String, PolishError> {
+    ready(p)?;
     let c = call(p, system, user, budget);
-    check_url(&c.url)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let place = check_url(&c.url)?;
+    let mut config = ureq::Agent::config_builder();
+    if place.here {
+        config = config.proxy(None);
+    }
+    let agent: ureq::Agent = config
         .timeout_global(Some(Duration::from_millis(p.settings.timeout_ms)))
         .http_status_as_error(false)
         // A redirect could carry the key to another server.
@@ -309,12 +364,7 @@ fn ask(p: &Provided, system: &str, user: &str, budget: usize) -> Result<String, 
     for (name, value) in &c.headers {
         request = request.header(*name, value);
     }
-    let name = match p.settings.provider {
-        Provider::Ollama => "Ollama",
-        Provider::Openai => "OpenAI",
-        Provider::Anthropic => "Anthropic",
-        Provider::Custom => "The AI provider",
-    };
+    let name = name_of(p.settings.provider);
     let started = Instant::now();
     let mut response = request.send_json(&c.body).map_err(|e| {
         log::warn!("polish: no answer after {} ms", started.elapsed().as_millis());
