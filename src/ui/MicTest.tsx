@@ -89,7 +89,9 @@ export function MicTest({ micId, auto, onHeard }: { micId: string | null; auto?:
               ? "That worked."
               : "Say something and watch the line move."
             : heard === "heard"
-              ? "It hears you."
+              ? auto
+                ? ""
+                : "It hears you."
               : heard === "quiet"
                 ? "Nothing so far. Check that it is not muted, or pick another one."
                 : "Say something.")}

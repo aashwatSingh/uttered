@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { api, errorMessage } from "../lib/api";
 import { useApp } from "../lib/store";
-import { bytes } from "../lib/format";
+import { bytes, languageName } from "../lib/format";
+import { mismatch } from "../lib/language";
 import { go } from "../lib/route";
 import { toast } from "../lib/toast";
 import { Button, Progress } from "./controls";
@@ -9,7 +10,7 @@ import { CloseIcon } from "./Icons";
 
 /** Anything that stops dictation from working, most important first, then quiet news. */
 export function Notices() {
-  const { permissions, models, progress, update, dismissUpdate } = useApp();
+  const { permissions, settings, models, progress, update, dismissUpdate } = useApp();
   const items: ReactNode[] = [];
 
   if (permissions.microphone === "denied") {
@@ -51,6 +52,18 @@ export function Notices() {
         </Notice>,
       );
     }
+  }
+
+  const wrong = mismatch(models, settings.language);
+  if (wrong) {
+    items.push(
+      <Notice key="language" action={<Button small onClick={() => go("settings/models")}>Fix it</Button>}>
+        <b>
+          {wrong.active.name} does not know {languageName(settings.language)}.
+        </b>{" "}
+        {wrong.better ? `${wrong.better.name} does.` : "Pick another language or model."}
+      </Notice>,
+    );
   }
 
   if (update?.newer) {

@@ -87,6 +87,12 @@ export function mockClean(raw: string, o: MockCleanOptions): CleanupPreview {
     }
   }
   if (o.cleanup.numbers) {
+    const clock = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+    text = text.replace(/\bat (one|two|three|four|five|six|seven|eight|nine)\b(?! (?:of|thirty|fifteen))/gi, (_, n: string) => {
+      const digit = String(clock.indexOf(n.toLowerCase()) + 1);
+      edits.push({ kind: "number", from: n, to: digit });
+      return `at ${digit}`;
+    });
     for (const [pattern, digits] of NUMBERS) {
       text = text.replace(pattern, (m) => {
         edits.push({ kind: "number", from: m, to: digits });
@@ -98,6 +104,7 @@ export function mockClean(raw: string, o: MockCleanOptions): CleanupPreview {
     .replace(/ {2,}/g, " ")
     .replace(/\s+([,.?!])/g, "$1")
     .replace(/\bi\b/g, "I")
+    .replace(/\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|april|june|july|august|september|october|november|december|march(?= (?:is|was|and|to|\d))|may(?= \d))\b/g, (m) => m[0]!.toUpperCase() + m.slice(1))
     .trim();
   if (!text) return { text, edits };
 

@@ -13,6 +13,27 @@ export function Nav({ page }: { page: Page }) {
   const button = useRef<HTMLButtonElement>(null);
 
   useEffect(() => setOpen(false), [page]);
+
+  // Like Amended's bar: out of the way while you read down, back as soon as you go up.
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    setAway(false);
+    let last = window.scrollY;
+    let raf = 0;
+    const read = () => {
+      raf = 0;
+      const y = window.scrollY;
+      if (y < 120 || y < last - 8) setAway(false);
+      else if (y > last + 8 && !ref.current?.contains(document.activeElement)) setAway(true);
+      if (Math.abs(y - last) > 8 || y < 120) last = y;
+    };
+    const queue = () => (raf ||= requestAnimationFrame(read));
+    window.addEventListener("scroll", queue, { passive: true });
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", queue);
+    };
+  }, [page]);
   useEffect(() => {
     if (!open) return;
     const away = (ev: Event) => {
@@ -33,8 +54,15 @@ export function Nav({ page }: { page: Page }) {
     };
   }, [open]);
 
+  // Things that stick below the bar can use its room while it is gone.
+  const gone = away && !open;
+  useEffect(() => {
+    document.documentElement.toggleAttribute("data-nav-away", gone);
+    return () => document.documentElement.removeAttribute("data-nav-away");
+  }, [gone]);
+
   return (
-    <header className="nav" ref={ref}>
+    <header className="nav" ref={ref} data-away={gone || undefined} onFocus={() => setAway(false)}>
       <nav aria-label="Pages" data-open={open || undefined}>
         <a className="wordmark" href={hrefFor("home")} aria-label="Uttered, home" tabIndex={page === "home" ? -1 : undefined}>
           <Mark />

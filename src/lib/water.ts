@@ -143,7 +143,10 @@ export function startWater(canvas: HTMLCanvasElement): { stop(): void; stats: Wa
   let lowBattery = false;
   let touched = performance.now();
   let slow = 0;
-  let tooSlow = false;
+  // Without a graphics card the processor would have to paint every frame. One picture will do.
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const renderer = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "";
+  let tooSlow = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer) && !window.location.search.includes("water=move");
   let lost = false;
   let paused = 0;
   let pausedAt = 0;

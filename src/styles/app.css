@@ -18,7 +18,10 @@ h3 { font: 500 1.0625rem/1.35 var(--serif); }
 
 /* The bar of pages, floating like Amended's */
 .nav { position: fixed; top: 0.9rem; left: 0; right: 0; z-index: var(--z-nav); display: flex; justify-content: center; padding: 0 0.75rem; pointer-events: none; }
-.nav nav { pointer-events: auto; position: relative; display: flex; align-items: center; gap: 0.1rem; padding: 0.3rem 0.35rem 0.3rem 0.8rem; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); }
+.nav nav { transition: opacity 0.45s var(--ease), transform 0.45s var(--ease), visibility 0s; }
+.nav[data-away] nav { opacity: 0; transform: translateY(-0.9rem); }
+.nav:not([data-away]) nav { pointer-events: auto; }
+.nav nav { position: relative; display: flex; align-items: center; gap: 0.1rem; padding: 0.3rem 0.35rem 0.3rem 0.8rem; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); }
 @supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
   .nav nav { background: var(--surface); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
 }
@@ -106,7 +109,7 @@ h3 { font: 500 1.0625rem/1.35 var(--serif); }
 .days[data-stale] { opacity: 0.55; }
 .day { padding: 0 0.5rem 0.75rem; content-visibility: auto; contain-intrinsic-size: auto 30rem; }
 .day h3 { padding: 0.85rem 1rem 0.5rem; font: italic 400 1.0625rem/1.3 var(--serif); color: var(--muted); }
-.row { border-top: 1px solid var(--line-soft); }
+.row { border-top: 1px solid var(--line-soft); scroll-margin: 5.5rem 0 1.5rem; }
 .row-head { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr) minmax(0, 8.5rem) 0.8rem; gap: 1rem; align-items: center; width: 100%; min-height: 3.1rem; padding: 0.6rem 1rem; border: 0; border-radius: 10px; background: transparent; text-align: start; cursor: pointer; transition: background-color 0.4s var(--ease); }
 .row-head:hover { background: var(--wash); }
 .row-head:focus-visible, .row-head:focus-within:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: -2px; }
@@ -230,6 +233,9 @@ input:checked ~ .radio::after, input:checked ~ * .radio::after { transform: none
 .note-none { display: grid; place-content: center; justify-items: center; gap: 1rem; color: var(--ink-2); }
 .editor { display: flex; flex-direction: column; }
 .editor-bar { position: sticky; top: 4.6rem; z-index: 1; display: flex; align-items: center; gap: 0.6rem; padding: 0.75rem 0.9rem 0.6rem; border-radius: 16px 16px 0 0; background: var(--raised); }
+[data-nav-away] .editor-bar { top: 0.5rem; }
+[data-nav-away] .settings > aside, [data-nav-away] .notes > aside { top: 2rem; }
+.editor-bar, .settings > aside, .notes > aside { transition: top 0.45s var(--ease); }
 .editor-state { flex: 1 1 auto; }
 .editor-count { white-space: nowrap; }
 .editor-back { display: none; }
@@ -253,6 +259,7 @@ input:checked ~ .radio::after, input:checked ~ * .radio::after { transform: none
 .setting { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: 0.6rem 1.6rem; align-items: center; padding: 0.95rem 1.4rem; }
 .setting-rows > * + .setting, .setting-rows > * + .about { border-top: 1px solid var(--line-soft); }
 .setting-say h3 { line-height: 1.4; }
+.wrong-language { animation: appear 0.4s var(--ease); }
 .setting-say .hint { max-width: 34em; }
 .setting-do { display: flex; justify-content: flex-end; min-width: 0; }
 .setting[data-tall] { grid-template-columns: minmax(0, 1fr); }
@@ -328,6 +335,10 @@ code { font: 400 0.8125rem/1.5 var(--mono); overflow-wrap: anywhere; }
 .setup-panel .mic-test { margin-top: 0; }
 .setup .help { max-width: 40rem; margin-top: 1.6rem; }
 .setup-mic { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.8rem; margin-top: 1.1rem; padding-top: 1.1rem; border-top: 1px solid var(--line-soft); }
+.setup-language { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.8rem; }
+.setup-language .select { flex: 1 1 14rem; width: auto; }
+.setup-coming { margin-top: 1.2rem; padding-top: 1.3rem; border-top: 1px solid var(--line-soft); }
+.setup-coming .wrong { margin-top: 0.6rem; }
 .setup-mic .select { flex: 1 1 14rem; width: auto; }
 .setup-download { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 2.2rem; margin-top: 0.7rem; }
 .setup .wrong { margin-top: 1.2rem; }
@@ -387,7 +398,7 @@ code { font: 400 0.8125rem/1.5 var(--mono); overflow-wrap: anywhere; }
   .settings { grid-template-columns: minmax(0, 1fr); gap: 1.6rem; }
   .settings > aside { position: static; }
   .settings > aside ul { display: flex; flex-wrap: wrap; margin-left: -0.55rem; }
-  .settings > aside a { margin-left: 0; padding: 0.4rem 0.55rem; }
+  .settings > aside a { margin-left: 0; padding: 0.4rem 0.5rem; }
 }
 @media (max-width: 700px) {
   .page { padding: 5.5rem 1rem 6rem; }

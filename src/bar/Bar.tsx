@@ -128,7 +128,7 @@ export function Bar() {
   );
 
   const speaking = state.kind === "arming" || state.kind === "listening";
-  const through = state.kind === "inserted" || (speaking && state.mode !== "handsFree");
+  const through = hidden || state.kind === "inserted" || (speaking && state.mode !== "handsFree");
   useEffect(() => sizer.touchable(!through), [sizer, through]);
 
   const scenes = useScenes(scene, state);
@@ -266,9 +266,9 @@ function LiveView({ state, here, fit, onCancel, onFinish }: { state: Live; here:
         Command
       </span>
       <span className="live-piece live-line" style={at(look.line.x)}>
-        {calm ? <span className="calm-label">{state.kind === "arming" ? "Starting" : listening ? "Listening" : ""}</span> : <canvas ref={canvas} aria-hidden="true" />}
+        {calm ? <span className="calm-label">{state.kind === "arming" ? "Starting" : listening ? "Listening" : state.kind === "transcribing" ? "Writing" : "Polishing"}</span> : <canvas ref={canvas} aria-hidden="true" />}
       </span>
-      <span className="live-piece mono" data-warn={warn || undefined} style={at(look.side.x, look.side.on)}>
+      <span className="live-piece mono" data-warn={warn || undefined} style={at(look.side.x, look.side.on && !(calm && !listening))}>
         {side}
       </span>
       <button type="button" className="round round-solid live-piece" style={at(look.finish.x, look.finish.on)} aria-label="Finish and write it" title="Finish" onClick={onFinish}>

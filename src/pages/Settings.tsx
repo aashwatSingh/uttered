@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSPrope
 import { api, errorMessage } from "../lib/api";
 import { useApp, useDelayed, usePermissionWatch, useResource, forgetLists } from "../lib/store";
 import { languageName, bytes } from "../lib/format";
+import { allLanguages } from "../lib/language";
 import { hrefFor, useRoute } from "../lib/route";
 import { toast } from "../lib/toast";
 import type { CleanupLevel, HistoryKeep, Platform, PolishProvider, PolishTest, Settings, Theme } from "../lib/types";
@@ -9,7 +10,7 @@ import { Button, Field, Keys, Pick, Select, Switch } from "../ui/controls";
 import { Confirm } from "../ui/Dialog";
 import { MicTest } from "../ui/MicTest";
 import { MicHelp } from "../ui/MicHelp";
-import { Models } from "../ui/Models";
+import { Models, WrongLanguage } from "../ui/Models";
 import { ShortcutField } from "../ui/ShortcutField";
 
 const SECTIONS = [
@@ -247,22 +248,30 @@ const systemName = (platform: Platform) => (platform === "windows" ? "Windows" :
 
 function Language() {
   const { settings, models, change } = useApp();
-  const active = models?.find((m) => m.active);
-  const codes = active?.languages ?? [];
+  const active = models?.find((m) => m.active && m.state === "ready");
+  const { language } = settings;
   const options = useMemo(() => {
-    const known = [...codes].sort((a, b) => languageName(a).localeCompare(languageName(b)));
-    const list = [{ value: "auto", label: languageName("auto") }, ...known.map((c) => ({ value: c, label: languageName(c) }))];
-    if (settings.language !== "auto" && !codes.includes(settings.language)) list.push({ value: settings.language, label: `${languageName(settings.language)} (not known by this model)` });
+    const list = [{ value: "auto", label: languageName("auto") }, ...allLanguages(models ?? [])];
+    if (!list.some((o) => o.value === language)) list.push({ value: language, label: languageName(language) });
     return list;
-  }, [codes, settings.language]);
-  const only = codes.length === 1 ? codes[0]! : null;
+  }, [models, language]);
+  const only = active?.languages.length === 1 ? languageName(active.languages[0]!) : null;
   return (
-    <Row
-      title="Language"
-      about={only ? `${active!.name} only knows ${languageName(only)}.` : codes.length ? `${active!.name} knows ${codes.length} languages. Pick yours if it guesses wrong.` : "Pick a model first."}
-    >
-      <Select label="Language" value={settings.language} options={options} disabled={!codes.length} onChange={(language) => void change({ language })} />
-    </Row>
+    <>
+      <Row
+        title="Language"
+        about={
+          language !== "auto"
+            ? "What you speak. Pick “Detect automatically” if you switch between languages."
+            : only
+              ? `${active!.name} only knows ${only}, so there is nothing to detect.`
+              : "Pick yours if it guesses wrong."
+        }
+      >
+        <Select label="Language" value={language} options={options} disabled={!models} onChange={(value) => void change({ language: value })} />
+      </Row>
+      <WrongLanguage />
+    </>
   );
 }
 

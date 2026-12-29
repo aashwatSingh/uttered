@@ -19,6 +19,7 @@ import {
   mockSnippets,
   mockStats,
   random,
+  recommendedModel,
 } from "./mockData";
 import type {
   AppError,
@@ -206,6 +207,7 @@ export class MockApi implements Api {
     const ready = !fresh && !this.has("modelMissing") && !this.has("downloading");
     this.settings = mockSettings(this.platform);
     this.settings.onboarded = !fresh;
+    if (fresh) this.settings.language = "auto";
     if (this.has("polish")) this.settings.polish.enabled = true;
     if (empty) this.settings.appOverrides = [];
     const theme = query.get("theme");
@@ -228,7 +230,7 @@ export class MockApi implements Api {
     this.snippets = empty ? [] : mockSnippets(now);
     this.notes = empty ? [] : mockNotes(now);
 
-    if (this.has("downloading")) setTimeout(() => void this.downloadModel("parakeet-tdt-0.6b-v3"), 50);
+    if (this.has("downloading")) setTimeout(() => void this.downloadModel("parakeet-v2"), 50);
     if (this.has("update")) setTimeout(() => this.emit("updateAvailable", this.updateInfo()), 300);
     if (typeof window !== "undefined") this.listenForKeys();
   }
@@ -375,7 +377,13 @@ export class MockApi implements Api {
 
   // Models
 
-  listModels = () => this.read(() => this.models, "the speech models");
+  listModels = () =>
+    this.read(() => {
+      const { language } = this.settings;
+      const pick = recommendedModel(language === "auto" ? (typeof navigator === "undefined" ? "en" : navigator.language) : language);
+      this.models = this.models.map((m) => ({ ...m, recommended: m.id === pick }));
+      return this.models;
+    }, "the speech models");
 
   downloadModel = async (id: string) => {
     const model = this.models.find((m) => m.id === id);
@@ -387,7 +395,7 @@ export class MockApi implements Api {
     const stop = (state: ModelInfo["state"]) => {
       clearInterval(this.downloads.get(id));
       this.downloads.delete(id);
-      model.state = state;
+      this.models = this.models.map((m) => (m.id === id ? { ...m, state } : m));
     };
     this.emit("modelProgress", { id, receivedBytes: this.received.get(id) ?? 0, totalBytes: total, phase: "downloading" });
     this.downloads.set(
@@ -410,7 +418,10 @@ export class MockApi implements Api {
         setTimeout(() => {
           stop("ready");
           this.received.delete(id);
-          if (!this.models.some((m) => m.active)) model.active = true;
+          if (!this.models.some((m) => m.active)) {
+            this.models = this.models.map((m) => ({ ...m, active: m.id === id }));
+            this.settings.modelId = id;
+          }
           this.flags.delete("modelMissing");
           this.emit("modelProgress", { id, receivedBytes, totalBytes: total, phase: "done" });
         }, 1100);

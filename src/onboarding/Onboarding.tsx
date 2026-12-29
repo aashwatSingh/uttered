@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { api } from "../lib/api";
 import { useApp, useEvent } from "../lib/store";
 import { DEFAULT_SHORTCUTS, HOLD_CHOICES, spokenShortcut } from "../lib/keys";
-import { bytes } from "../lib/format";
+import { bytes, languageName } from "../lib/format";
+import { allLanguages, knows, modelFor, systemLanguage } from "../lib/language";
 import type { HistoryEntry } from "../lib/types";
 import { Button, Keys, Progress, Switch } from "../ui/controls";
 import { CheckIcon } from "../ui/Icons";
@@ -227,37 +228,65 @@ function Accessibility({ next, back }: StepProps) {
 }
 
 function Model({ next, back }: StepProps) {
-  const { models, modelsError, progress, reloadModels } = useApp();
+  const { models, modelsError, progress, settings, change, reloadModels } = useApp();
   const actions = useModelActions();
-  const ready = models?.find((m) => m.state === "ready");
+  const { language } = settings;
+
+  // Start from the language of the computer. Whatever the person picks after that is theirs.
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!models || asked.current) return;
+    asked.current = true;
+    const system = language === "auto" && !models.some((m) => m.state !== "absent") ? systemLanguage(models) : null;
+    if (system) void change({ language: system });
+  }, [models, language, change]);
+
+  const ready = models?.find((m) => m.state === "ready" && knows(m, language));
   const coming = models?.find((m) => m.state === "downloading");
-  const model = coming ?? models?.find((m) => m.recommended) ?? models?.[0];
+  const model = models ? modelFor(models, language) : null;
+  const wrongOne = Boolean(coming && !knows(coming, language));
   const p = model && progress[model.id];
+  const moving = coming && progress[coming.id];
   const failed = p?.phase === "failed" && !coming && !ready;
-  const checking = p?.phase === "verifying" || p?.phase === "unpacking";
+  const checking = moving?.phase === "verifying" || moving?.phase === "unpacking";
+  const spoken = language === "auto" ? null : languageName(language);
+
+  const go = async () => {
+    if (ready && !ready.active) await actions.activate(ready.id);
+    next();
+  };
 
   return (
     <StepFrame
-      title={ready ? "Ready to listen" : coming ? "On its way" : "One download"}
+      title={ready ? "Ready to listen" : coming && !wrongOne ? "On its way" : "One download"}
       lede={
         ready
           ? `${ready.name} is on this computer. It works without the internet from now on.`
-          : coming
+          : coming && !wrongOne
             ? "It carries on by itself. You can go on, or even close this window."
             : model
-              ? `A speech model turns your voice into words on this computer. ${model.name} is ${bytes(model.downloadBytes)} and knows ${model.languages.length} languages.`
-              : "A speech model turns your voice into words on this computer."
+              ? `Your voice becomes words on this computer, with a speech model that is downloaded once. For ${spoken ?? "several languages"}, that is ${model.name}, ${bytes(model.downloadBytes)}.`
+              : "Your voice becomes words on this computer, with a speech model that is downloaded once."
       }
       actions={
         <>
-          {ready || coming ? (
-            <Button look="primary" onClick={next}>
+          {ready || (coming && !wrongOne) ? (
+            <Button look="primary" onClick={() => void go()}>
               Continue
             </Button>
           ) : (
             <>
-              <Button look="primary" disabled={!model} busy={Boolean(model && actions.busy === model.id)} onClick={() => model && void actions.download(model.id)}>
-                {failed ? "Try again" : p?.phase === "cancelled" && p.receivedBytes > 0 ? "Carry on" : "Download it"}
+              <Button
+                look="primary"
+                disabled={!model}
+                busy={Boolean(model && actions.busy === model.id)}
+                onClick={() => {
+                  if (!model) return;
+                  if (coming) void actions.cancel(coming.id);
+                  void actions.download(model.id);
+                }}
+              >
+                {failed ? "Try again" : p?.phase === "cancelled" && p.receivedBytes > 0 ? "Carry on" : wrongOne ? `Get ${model?.name} instead` : "Download it"}
               </Button>
               <Button look="quiet" onClick={next}>
                 Later
@@ -276,19 +305,35 @@ function Model({ next, back }: StepProps) {
           </Button>
         </p>
       )}
-      {coming && (
-        <div className="panel setup-panel">
-          <Progress label={`${coming.name} download`} value={(p?.receivedBytes ?? 0) / (p?.totalBytes || coming.downloadBytes)} busy={checking} />
-          <div className="setup-download">
-            <span className="mono muted">{downloadText(p, coming)}</span>
-            {!checking && (
-              <Button small look="quiet" onClick={() => void actions.cancel(coming.id)}>
-                Stop
-              </Button>
-            )}
+      <div className="panel setup-panel">
+        <label className="setup-language">
+          <span className="label">I speak</span>
+          <select className="select" value={language} disabled={!models} onChange={(ev) => void change({ language: ev.target.value })}>
+            <option value="auto">Several languages</option>
+            {allLanguages(models ?? []).map((l) => (
+              <option key={l.value} value={l.value}>
+                {l.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {coming && (
+          <div className="setup-coming">
+            <Progress label={`${coming.name} download`} value={(moving?.receivedBytes ?? 0) / (moving?.totalBytes || coming.downloadBytes)} busy={checking} />
+            <div className="setup-download">
+              <span className="mono muted">
+                {coming.name}: {downloadText(moving, coming)}
+              </span>
+              {!checking && (
+                <Button small look="quiet" onClick={() => void actions.cancel(coming.id)}>
+                  Stop
+                </Button>
+              )}
+            </div>
+            {wrongOne && <p className="wrong">{`${coming.name} does not know ${spoken}.`}</p>}
           </div>
-        </div>
-      )}
+        )}
+      </div>
       {failed && (
         <p className="wrong" role="alert">
           {p.error || "The download stopped."}
@@ -378,7 +423,7 @@ function Try({ next, back }: StepProps) {
   const [text, setText] = useState("");
   const [entry, setEntry] = useState<HistoryEntry | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
-  const ready = models?.some((m) => m.state === "ready");
+  const ready = models?.some((m) => m.active && m.state === "ready");
   const coming = models?.some((m) => m.state === "downloading");
   const { platform } = permissions;
 

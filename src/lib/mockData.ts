@@ -22,8 +22,8 @@ export function mockSettings(platform: Platform): Settings {
     shortcuts: { ...DEFAULT_SHORTCUTS[platform] },
     doubleTapHandsFree: true,
     microphoneId: null,
-    modelId: "parakeet-tdt-0.6b-v3",
-    language: "auto",
+    modelId: "parakeet-v2",
+    language: "en",
     bar: { visible: "always", position: "bottom" },
     sounds: true,
     soundVolume: 0.5,
@@ -167,7 +167,7 @@ export function mockHistory(now: number, total: number): HistoryEntry[] {
       mode: line.mode ?? (i % 5 === 3 ? "handsFree" : "hold"),
       durationMs: Math.round((spoken / (130 + rand() * 50)) * MINUTE),
       words: wordCount(line.text),
-      modelId: "parakeet-tdt-0.6b-v3",
+      modelId: "parakeet-v2",
       polished: line.polished ?? false,
       status: line.status ?? "ok",
       error: line.error ?? null,
@@ -256,50 +256,43 @@ export function mockNotes(now: number): Note[] {
   ];
 }
 
-const EUROPEAN = ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "ru", "sk", "sl", "es", "sv", "uk"];
+// The same line-up as crates/engine/src/catalogue.rs.
+const EUROPEAN = "en bg cs da de el es et fi fr hr hu it lt lv mt nl pl pt ro ru sk sl sv uk".split(" ");
+const WHISPER =
+  "en af ar az be bg bn bs ca cs cy da de el es et fa fi fr gl he hi hr hu hy id is it ja kk kn ko lt lv mi mk mr ms ne nl no pl pt ro ru sk sl sr sv sw ta th tl tr uk ur vi zh".split(" ");
+
+export function recommendedModel(language: string): string {
+  const code = language.split(/[-_]/)[0]!.toLowerCase();
+  if (code === "en") return "parakeet-v2";
+  return !EUROPEAN.includes(code) && WHISPER.includes(code) ? "whisper-turbo" : "parakeet-ultra";
+}
 
 export function mockModels(ready: boolean): ModelInfo[] {
-  return [
-    {
-      id: "parakeet-tdt-0.6b-v3",
-      name: "Parakeet v3",
-      description: "Fast and accurate on most computers. Adds punctuation itself.",
-      languages: EUROPEAN,
-      downloadBytes: 487_000_000,
-      diskBytes: 670_000_000,
-      speed: 5,
-      accuracy: 5,
-      recommended: true,
-      state: ready ? "ready" : "absent",
-      active: ready,
-    },
-    {
-      id: "whisper-turbo",
-      name: "Whisper turbo",
-      description: "Knows many more languages. Slower without a strong processor.",
-      languages: [...EUROPEAN, "ar", "hi", "ja", "ko", "tr", "vi", "zh"],
-      downloadBytes: 538_000_000,
-      diskBytes: 1_030_000_000,
-      speed: 2,
-      accuracy: 4,
-      recommended: false,
-      state: "absent",
-      active: false,
-    },
-    {
-      id: "moonshine-base-en",
-      name: "Moonshine base",
-      description: "Small and quick, for older laptops. English only.",
-      languages: ["en"],
-      downloadBytes: 160_000_000,
-      diskBytes: 290_000_000,
-      speed: 5,
-      accuracy: 3,
-      recommended: false,
-      state: ready ? "ready" : "absent",
-      active: false,
-    },
+  const model = (id: string, name: string, description: string, languages: string[], downloadBytes: number, diskBytes: number, speed: 1 | 2 | 3 | 4 | 5, accuracy: 1 | 2 | 3 | 4 | 5): ModelInfo => ({
+    id,
+    name,
+    description,
+    languages,
+    downloadBytes,
+    diskBytes,
+    speed,
+    accuracy,
+    recommended: false,
+    state: "absent",
+    active: false,
+  });
+  const models = [
+    model("parakeet-v2", "Parakeet English", "The most accurate for English. Punctuation and capitals included.", ["en"], 482_423_982, 661_346_489, 4, 5),
+    model("parakeet-ultra", "Parakeet Multilingual", "25 European languages, detected as you speak.", EUROPEAN, 487_805_035, 671_770_972, 4, 4),
+    model("parakeet-small", "Parakeet Small", "English. A quarter of the download and several times faster. Good for older computers.", ["en"], 108_035_095, 136_490_421, 5, 4),
+    model("whisper-turbo", "Whisper Turbo", "More languages, including Chinese, Japanese, Hindi and Arabic. Slow without a fast computer.", WHISPER, 563_790_207, 1_036_613_791, 1, 4),
+    model("whisper-base-en", "Whisper Base", "English. An older model for computers that cannot run the others.", ["en"], 208_576_005, 160_626_066, 3, 2),
   ];
+  if (ready) {
+    models[0] = { ...models[0]!, state: "ready", active: true };
+    models[2] = { ...models[2]!, state: "ready" };
+  }
+  return models;
 }
 
 export const UTTERANCES = [

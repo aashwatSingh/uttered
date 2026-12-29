@@ -92,6 +92,21 @@ test("on a narrow window the pages fold into a menu that works by keyboard", asy
   await expect(page.getByRole("link", { name: "Notes" })).toBeHidden();
 });
 
+test("the bar of pages steps aside while you read down and comes back going up, or for the keyboard", async ({ page }) => {
+  await open(page);
+  const nav = page.locator(".nav nav");
+  await expect(page.locator(".row").first()).toBeVisible();
+  await page.mouse.move(500, 400);
+  await page.mouse.wheel(0, 900);
+  await expect(nav).toHaveCSS("opacity", "0");
+  await page.mouse.wheel(0, -120);
+  await expect(nav).toHaveCSS("opacity", "1");
+  await page.mouse.wheel(0, 900);
+  await expect(nav).toHaveCSS("opacity", "0");
+  await page.getByRole("link", { name: "Insights" }).focus();
+  await expect(nav).toHaveCSS("opacity", "1");
+});
+
 test("a page opens without moving anything once it is up", async ({ page }) => {
   await page.addInitScript(() => {
     const w = window as unknown as { shift: number };
@@ -127,6 +142,9 @@ test("no waiting message for something that takes under 200 ms", async ({ page }
 test("the water rests when it should", async ({ page }) => {
   await open(page);
   const why = () => page.evaluate(() => window.__water?.why);
+  // This browser paints in software, which is itself a reason to rest.
+  await expect.poll(why).toBe("slow graphics");
+  await page.goto("/?water=move");
   await page.mouse.move(200, 200);
   await expect.poll(why).toBe("moving");
   await page.emulateMedia({ reducedMotion: "reduce" });

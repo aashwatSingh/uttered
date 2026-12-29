@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { api, errorMessage } from "../lib/api";
 import { useApp, type DownloadProgress } from "../lib/store";
-import { bytes } from "../lib/format";
+import { bytes, languageName } from "../lib/format";
+import { mismatch } from "../lib/language";
 import { toast } from "../lib/toast";
 import type { ModelInfo } from "../lib/types";
 import { Button, Ghosts, Problem, Progress } from "./controls";
@@ -155,5 +156,41 @@ export function Models() {
         />
       )}
     </ul>
+  );
+}
+
+/** The chosen language and the model in use do not go together: say so and offer the one that does. */
+export function WrongLanguage() {
+  const { models, settings, progress } = useApp();
+  const actions = useModelActions();
+  const wrong = mismatch(models, settings.language);
+  if (!wrong) return null;
+  const { active, better } = wrong;
+  const language = languageName(settings.language);
+  const p = better && progress[better.id];
+  return (
+    <div className="setting wrong-language" role="status">
+      <div className="setting-say">
+        <h3>
+          {active.name} does not know {language}
+        </h3>
+        <p className="hint">
+          {!better
+            ? "None of the models does yet."
+            : better.state === "ready"
+              ? `${better.name} does, and it is on this computer already.`
+              : better.state === "downloading"
+                ? `${better.name} is on its way. ${downloadText(p ?? undefined, better)}`
+                : `${better.name} does. It is a ${bytes(better.downloadBytes)} download.`}
+        </p>
+      </div>
+      {better && better.state !== "downloading" && (
+        <div className="setting-do">
+          <Button small look="primary" busy={actions.busy === better.id} onClick={() => void (better.state === "ready" ? actions.activate(better.id) : actions.download(better.id))}>
+            {better.state === "ready" ? `Use ${better.name}` : `Download ${better.name}`}
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }

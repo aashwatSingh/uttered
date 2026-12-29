@@ -216,17 +216,17 @@ test("shortcuts: capture, conflicts, and Escape to leave it", async ({ page }) =
 
 test("models: download, stop, carry on, use, delete", async ({ page }) => {
   await open(page, "/#/settings/models");
-  const model = page.locator(".model", { hasText: "Whisper turbo" });
-  await model.getByRole("button", { name: "Download Whisper turbo" }).click();
+  const model = page.locator(".model", { hasText: "Whisper Turbo" });
+  await model.getByRole("button", { name: "Download Whisper Turbo" }).click();
   await expect(model.getByRole("progressbar")).toBeVisible();
-  await expect(model).toContainText(/MB of 538/);
+  await expect(model).toContainText(/MB of 564/);
   await model.getByRole("button", { name: /Stop/ }).click();
   await expect(model).toContainText("already here");
   await model.getByRole("button", { name: /Carry on/ }).click();
-  await expect(model.getByRole("button", { name: "Use this: Whisper turbo" })).toBeVisible({ timeout: 15_000 });
-  await model.getByRole("button", { name: "Use this: Whisper turbo" }).click();
+  await expect(model.getByRole("button", { name: "Use this: Whisper Turbo" })).toBeVisible({ timeout: 15_000 });
+  await model.getByRole("button", { name: "Use this: Whisper Turbo" }).click();
   await expect(model).toContainText("In use");
-  await model.getByRole("button", { name: "Delete Whisper turbo" }).click();
+  await model.getByRole("button", { name: "Delete Whisper Turbo" }).click();
   await expect(page.getByRole("dialog")).toContainText("model in use");
   await page.getByRole("dialog").getByRole("button", { name: "Keep it" }).click();
   await expect(model).toContainText("In use");
@@ -361,4 +361,47 @@ test("10,000 entries: opens fast and pages in", async ({ page }) => {
   expect(await page.locator(".row").count()).toBeGreaterThan(300);
   await page.locator(".row-head").nth(200).click();
   await expect(page.locator(".entry")).toBeVisible();
+});
+
+test("first run suggests the model for the language of the computer, and follows a change", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("uttered.setup", "model"));
+  await open(page, "/?mock=onboarding");
+  const speak = page.getByLabel("I speak");
+  await expect(speak).toHaveValue("en");
+  await expect(page.locator(".lede")).toContainText("For English, that is Parakeet English");
+  await speak.selectOption("de");
+  await expect(page.locator(".lede")).toContainText("For German, that is Parakeet Multilingual");
+  await page.getByRole("button", { name: "Download it" }).click();
+  await expect(page.getByRole("heading", { name: "On its way" })).toBeVisible();
+  await speak.selectOption("ja");
+  await expect(page.getByText("Parakeet Multilingual does not know Japanese.")).toBeVisible();
+  await page.getByRole("button", { name: "Get Whisper Turbo instead" }).click();
+  await expect(page.getByRole("progressbar", { name: "Whisper Turbo download" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "On its way" })).toBeVisible();
+});
+
+test.describe("on a computer in German", () => {
+  test.use({ locale: "de-DE" });
+  test("first run starts from German", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("uttered.setup", "model"));
+    await open(page, "/?mock=onboarding");
+    await expect(page.getByLabel("I speak")).toHaveValue("de");
+    await expect(page.locator(".lede")).toContainText("Parakeet Multilingual");
+  });
+});
+
+test("a language the model cannot do is said at once, with the model that can", async ({ page }) => {
+  await open(page, "/#/settings/models");
+  await page.getByRole("combobox", { name: "Language" }).selectOption("hi");
+  const said = page.locator(".wrong-language");
+  await expect(said).toContainText("Parakeet English does not know Hindi");
+  await expect(page.locator(".model", { hasText: "Whisper Turbo" })).toContainText("Suggested");
+  await said.getByRole("button", { name: "Download Whisper Turbo" }).click();
+  await expect(said).toContainText("on its way");
+  await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Home" }).click();
+  await expect(page.locator(".notice")).toContainText("does not know Hindi");
+  await page.locator(".notice").getByRole("button", { name: "Fix it" }).click();
+  await said.getByRole("button", { name: "Use Whisper Turbo" }).click({ timeout: 15_000 });
+  await expect(said).toHaveCount(0);
+  await expect(page.locator(".model", { hasText: "Whisper Turbo" })).toContainText("In use");
 });

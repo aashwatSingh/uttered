@@ -115,7 +115,8 @@ function Ready({ boot, children }: { boot: Boot; children: ReactNode }) {
     setModelsError(null);
     api.listModels().then(setModels, (error) => setModelsError(errorMessage(error)));
   }, []);
-  useEffect(reloadModels, [reloadModels]);
+  // Which model is recommended depends on the language.
+  useEffect(reloadModels, [reloadModels, saved.language]);
 
   useEvent("settingsChanged", setSaved);
   useEvent("permissionsChanged", setPermissions);
