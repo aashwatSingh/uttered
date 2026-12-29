@@ -67,10 +67,10 @@
   --grey: oklch(0.29 0 0);
   --veil: oklch(0.08 0 0 / 0.6);
 
-  --said: oklch(0.405 0.076 84);
-  --said-soft: oklch(0.25 0.03 80);
-  --said-mark: oklch(0.44 0.078 82);
-  --said-ink: oklch(0.88 0.085 88);
+  --said: oklch(0.76 0.118 86);
+  --said-soft: oklch(0.79 0.104 87);
+  --said-mark: oklch(0.78 0.114 87);
+  --said-ink: oklch(0.33 0.065 76);
   --written: oklch(0.4 0.004 255);
   --written-soft: oklch(0.265 0.003 255);
   --written-mark: oklch(0.43 0.004 255);
@@ -78,6 +78,21 @@
   --written-bar: oklch(0.77 0.004 255);
   --sheen: linear-gradient(112deg, oklch(1 0 0 / 0) 18%, oklch(1 0 0 / 0.1) 38%, oklch(1 0 0 / 0.02) 52%, oklch(0 0 0 / 0.2) 100%);
 }
+
+/* Gold stays bright in the dark, or it would look brown. So the words on it are dark, as they are by day. */
+:root[data-theme="dark"] :is(.said, .tone-said, .heard-as, del) {
+  --bg: oklch(0.965 0.03 90);
+  --ink: oklch(0.17 0 0);
+  --ink-2: oklch(0.3 0 0);
+  --muted: oklch(0.34 0.02 80);
+  --edge: oklch(0.42 0.05 80);
+  --wash: oklch(0 0 0 / 0.07);
+  --said-mark: oklch(0.93 0.06 90);
+  --sheen: linear-gradient(112deg, oklch(1 0 0 / 0) 18%, oklch(1 0 0 / 0.32) 38%, oklch(1 0 0 / 0.06) 52%, oklch(0 0 0 / 0.1) 100%);
+  color: var(--ink);
+}
+:root[data-theme="dark"] del:not(.said del) { --said-mark: oklch(0.78 0.114 87); }
+:root[data-theme="dark"] .said .bare::placeholder { opacity: 0.88; }
 
 /* Changing theme: the colours themselves fade, so everything that uses them fades together.
    Other transitions stand aside for that moment, or they would trail behind. Same time as FADE_MS in water.ts. */
