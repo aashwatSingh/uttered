@@ -136,10 +136,10 @@ fn without_audio_only_what_became_text_loses_its_recording() {
     }
 }
 
-/// Everything on the disk that belongs to the database.
+/// In the database or its log. The third file holds no text, and is locked on Windows.
 fn on_disk(dir: &Path, text: &str) -> bool {
-    std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().is_file()).any(|f| {
-        std::fs::read(f.path()).unwrap().windows(text.len()).any(|w| w == text.as_bytes())
+    ["uttered.db", "uttered.db-wal"].iter().any(|f| {
+        std::fs::read(dir.join(f)).unwrap().windows(text.len()).any(|w| w == text.as_bytes())
     })
 }
 

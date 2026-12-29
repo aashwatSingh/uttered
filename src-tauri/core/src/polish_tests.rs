@@ -264,12 +264,11 @@ fn requests_to_this_computer_use_no_proxy() {
     }
     let (url, seen) = server("200 OK", openai("Hello there."), 0);
     let (proxy, passed) = server("502 Bad Gateway", String::new(), 0);
-    let name = std::thread::current().name().unwrap().to_string();
     let mut again = std::process::Command::new(std::env::current_exe().unwrap());
     for v in ["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "all_proxy", "https_proxy", "http_proxy", "no_proxy"] {
         again.env_remove(v);
     }
-    let done = again.args(["--exact", &name]).env(HERE, &url).env("HTTP_PROXY", &proxy).output().unwrap();
+    let done = again.args(["--exact", "polish::tests::requests_to_this_computer_use_no_proxy"]).env(HERE, &url).env("HTTP_PROXY", &proxy).output().unwrap();
     assert!(passed.try_recv().is_err(), "the proxy saw it");
     assert!(done.status.success() && seen.try_recv().is_ok());
 }
