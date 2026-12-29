@@ -30,6 +30,12 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const sentenceCase = (s: string) =>
   s.replace(/(^|[.!?]\s+|\n+(?:\d+\. )?)([a-z])/g, (_, before: string, letter: string) => before + letter.toUpperCase());
 
+const KEEPS_CAPITAL = /^(?:I|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|January|February|March|April|May|June|July|August|September|October|November|December)$/;
+/** Very casual: sentences start small, apart from "I", days, months and acronyms. */
+const lowerStarts = (s: string) =>
+  s.replace(/(^|[.!?]\s+|\n+)([A-Z][a-z']*)(?![A-Za-z])/g, (all, before: string, word: string) =>
+    KEEPS_CAPITAL.test(word.split("'")[0]) ? all : before + word[0].toLowerCase() + word.slice(1));
+
 export function mockClean(raw: string, o: MockCleanOptions): CleanupPreview {
   const edits: Edit[] = [];
   let text = raw.trim();
@@ -109,7 +115,7 @@ export function mockClean(raw: string, o: MockCleanOptions): CleanupPreview {
   if (!text) return { text, edits };
 
   if (o.category !== "code") {
-    if (o.tone !== "veryCasual") text = sentenceCase(text);
+    text = o.tone === "veryCasual" ? lowerStarts(text) : sentenceCase(text);
     const ended = /[.!?:]$/.test(text);
     if (o.tone === "formal" && !ended) text += ".";
     if (o.tone !== "formal" && text.endsWith(".")) text = text.slice(0, -1);

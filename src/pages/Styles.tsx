@@ -9,25 +9,25 @@ export const CATEGORIES: { value: ToneCategory; label: string; about: string; sa
     value: "personal",
     label: "Messages",
     about: "Chats with people you know, such as WhatsApp, Signal or Telegram.",
-    sample: "hey um are we still on for saturday i was thinking seven at the noodle place",
+    sample: "Hey, um, are we still on for Saturday? I was thinking seven at the noodle place.",
   },
   {
     value: "work",
     label: "Work",
     about: "Work chat and documents, such as Slack, Teams or Word.",
-    sample: "quick update the uh the build is green and i will merge it after lunch unless anyone objects",
+    sample: "Quick update. The, uh, the build is green and I will merge it after lunch, unless anyone objects.",
   },
   {
     value: "email",
     label: "Email",
     about: "Outlook, Thunderbird, Gmail and other mail.",
-    sample: "thanks for sending the draft um i read it last night and i only have two small changes",
+    sample: "Thanks for sending the draft. Um, I read it last night, and I only have two small changes.",
   },
   {
     value: "other",
     label: "Everywhere else",
     about: "Any app that is not on a list.",
-    sample: "the talk is at two actually three and the room is on the second floor",
+    sample: "The talk is at two, actually three, and the room is on the second floor.",
   },
 ];
 const TONES: { value: Tone; label: string }[] = [
