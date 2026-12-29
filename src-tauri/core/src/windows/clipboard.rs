@@ -2,8 +2,9 @@
 //!
 //! One thread with a hidden window does all of it. The window owns what Uttered
 //! puts there, and the thread answers the messages that other programs send to
-//! the owner, so nobody waits for us.
+//! the owner, so nobody waits for us. The rules are in [`crate::loan`].
 
+use crate::loan::{ticket, Board, Content, Loan, Ticket, TEXT as CF_UNICODETEXT};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 use windows::core::{w, PCWSTR};
@@ -20,7 +21,6 @@ const CF_METAFILEPICT: u32 = 3;
 const CF_OEMTEXT: u32 = 7;
 const CF_DIB: u32 = 8;
 const CF_PALETTE: u32 = 9;
-const CF_UNICODETEXT: u32 = 13;
 const CF_ENHMETAFILE: u32 = 14;
 const CF_DIBV5: u32 = 17;
 
@@ -31,18 +31,20 @@ const KEEP_TIME: Duration = Duration::from_millis(1_500);
 const OPEN_TIME: Duration = Duration::from_millis(600);
 const WAKE: u32 = WM_APP + 1;
 
-type Content = Vec<(u32, Vec<u8>)>;
+/// How long to wait before trying again to give the old content back, and how often.
+const RETRY: Duration = Duration::from_millis(500);
+const RETRIES: u32 = 40;
 
 enum Command {
-    Lend { text: String, reply: Sender<bool> },
+    Lend { text: String, ticket: Ticket<bool> },
     /// Empty it, to see what a copy puts there.
-    Clear { reply: Sender<bool> },
+    Clear { ticket: Ticket<bool> },
     ReturnIn(Duration),
-    Return { reply: Sender<()> },
+    Return { ticket: Ticket<()> },
     /// Same, after a copy that we asked the app to make.
-    ReturnCopied { reply: Sender<()> },
-    Own { text: String, reply: Sender<bool> },
-    Read { reply: Sender<Option<Copied>> },
+    ReturnCopied { ticket: Ticket<()> },
+    Own { text: String, ticket: Ticket<bool> },
+    Read { ticket: Ticket<Option<Copied>> },
 }
 
 /// What a program put on the clipboard.
@@ -75,32 +77,33 @@ impl Clipboard {
         let _ = unsafe { PostThreadMessageW(self.thread, WAKE, WPARAM(0), LPARAM(0)) };
     }
 
-    fn ask<T>(&self, limit: u64, make: impl FnOnce(Sender<T>) -> Command) -> Option<T> {
-        let (reply, answer) = mpsc::channel();
-        self.send(make(reply));
-        answer.recv_timeout(Duration::from_millis(limit)).ok()
+    /// `None` means that it was not done, or has been undone.
+    fn ask<T>(&self, limit: u64, make: impl FnOnce(Ticket<T>) -> Command) -> Option<T> {
+        let (ticket, answer) = ticket(Duration::from_millis(limit));
+        self.send(make(ticket));
+        answer.wait()
     }
 
     pub fn lend(&self, text: &str) -> bool {
-        self.ask(3_000, |reply| Command::Lend { text: text.into(), reply }).unwrap_or(false)
+        self.ask(3_000, |ticket| Command::Lend { text: text.into(), ticket }).unwrap_or(false)
     }
     pub fn clear(&self) -> bool {
-        self.ask(3_000, |reply| Command::Clear { reply }).unwrap_or(false)
+        self.ask(3_000, |ticket| Command::Clear { ticket }).unwrap_or(false)
     }
     pub fn return_in(&self, delay: Duration) {
         self.send(Command::ReturnIn(delay));
     }
     pub fn return_now(&self) {
-        self.ask(1_500, |reply| Command::Return { reply });
+        self.ask(1_500, |ticket| Command::Return { ticket });
     }
     pub fn return_copied(&self) {
-        self.ask(1_500, |reply| Command::ReturnCopied { reply });
+        self.ask(1_500, |ticket| Command::ReturnCopied { ticket });
     }
     pub fn own(&self, text: &str) -> bool {
-        self.ask(1_500, |reply| Command::Own { text: text.into(), reply }).unwrap_or(false)
+        self.ask(1_500, |ticket| Command::Own { text: text.into(), ticket }).unwrap_or(false)
     }
     pub fn read(&self) -> Option<Copied> {
-        self.ask(1_500, |reply| Command::Read { reply }).flatten()
+        self.ask(1_500, |ticket| Command::Read { ticket }).flatten()
     }
     /// Changes whenever anyone writes to the clipboard.
     pub fn number() -> u32 {
@@ -109,13 +112,14 @@ impl Clipboard {
 }
 
 struct Worker {
+    loan: Loan<Windows>,
+    tries: u32,
+}
+
+/// The real clipboard. Our window owns what we put there.
+struct Windows {
     window: HWND,
     marks: [u32; 3],
-    /// What was there before, while something is lent (I6: the person's own
-    /// content, never an earlier dictation).
-    before: Option<Content>,
-    /// The clipboard's number after our last write.
-    ours: u32,
 }
 
 unsafe fn work(rx: Receiver<Command>, ready: Sender<u32>) {
@@ -135,16 +139,12 @@ unsafe fn work(rx: Receiver<Command>, ready: Sender<u32>) {
         log::error!("clipboard: no window");
         return;
     };
-    let mut worker = Worker {
-        window,
-        marks: [
-            RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")),
-            RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory")),
-            RegisterClipboardFormatW(w!("CanUploadToCloudClipboard")),
-        ],
-        before: None,
-        ours: 0,
-    };
+    let marks = [
+        RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")),
+        RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory")),
+        RegisterClipboardFormatW(w!("CanUploadToCloudClipboard")),
+    ];
+    let mut worker = Worker { loan: Loan::new(Windows { window, marks }), tries: 0 };
     let mut msg = MSG::default();
     let _ = PeekMessageW(&mut msg, None, WM_USER, WM_USER, PM_NOREMOVE);
     let _ = ready.send(GetCurrentThreadId());
@@ -172,114 +172,135 @@ unsafe extern "system" fn window_proc(
     DefWindowProcW(window, msg, wparam, lparam)
 }
 
-/// Closes the clipboard when it goes out of scope.
-struct Open;
-
-impl Drop for Open {
-    fn drop(&mut self) {
-        let _ = unsafe { CloseClipboard() };
-    }
-}
-
 impl Worker {
-    unsafe fn open(&self) -> Option<Open> {
-        let end = Instant::now() + OPEN_TIME;
-        loop {
-            if OpenClipboard(Some(self.window)).is_ok() {
-                return Some(Open);
-            }
-            if Instant::now() >= end {
-                log::warn!("clipboard: another program keeps it open");
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(15));
-        }
-    }
-
-    unsafe fn command(&mut self, c: Command) {
+    fn command(&mut self, c: Command) {
         match c {
-            Command::Lend { text, reply } => {
-                let _ = reply.send(self.lend(Some(&text)));
-            }
-            Command::Clear { reply } => {
-                let _ = reply.send(self.lend(None));
-            }
+            Command::Lend { text, ticket } => self.lend(Some(&wide(&text)), ticket),
+            Command::Clear { ticket } => self.lend(None, ticket),
             Command::ReturnIn(delay) => {
-                SetTimer(Some(self.window), 1, delay.as_millis() as u32, None);
+                self.tries = 0;
+                self.timer(Some(delay));
             }
-            Command::Return { reply } => {
+            Command::Return { ticket } => {
                 self.give_back();
-                let _ = reply.send(());
+                ticket.answer(());
             }
-            Command::ReturnCopied { reply } => {
-                self.ours = GetClipboardSequenceNumber();
+            Command::ReturnCopied { ticket } => {
+                self.loan.asked_for();
                 self.give_back();
-                let _ = reply.send(());
+                ticket.answer(());
             }
-            Command::Own { text, reply } => {
-                let _ = KillTimer(Some(self.window), 1);
-                self.before = None;
-                let _ = reply.send(self.write(&[(CF_UNICODETEXT, wide(&text))], false));
+            Command::Own { text, ticket } => {
+                if ticket.is_late() {
+                    return;
+                }
+                let ok = self.loan.own(&wide(&text));
+                if ok {
+                    self.timer(None);
+                }
+                ticket.answer(ok);
             }
-            Command::Read { reply } => {
-                let _ = reply.send(self.open().map(|_open| self.copied()));
+            Command::Read { ticket } => {
+                let board = &self.loan.board;
+                let copied = board.open().then(|| unsafe { board.copied() });
+                if copied.is_some() {
+                    board.close();
+                }
+                ticket.answer(copied);
             }
         }
     }
 
-    unsafe fn lend(&mut self, text: Option<&str>) -> bool {
-        let _ = KillTimer(Some(self.window), 1);
-        // If someone copied since the last dictation, that is what to give back.
-        if self.before.is_some() && GetClipboardSequenceNumber() != self.ours {
-            self.before = None;
-        }
-        if self.before.is_none() {
-            let Some(_open) = self.open() else { return false };
-            self.before = Some(self.save());
-        }
-        let content: Content = text.map(|t| (CF_UNICODETEXT, wide(t))).into_iter().collect();
-        let ok = self.write(&content, true);
-        if !ok {
-            self.before = None;
-        }
-        ok
-    }
-
-    /// Puts the old content back, unless something else was copied meanwhile (I5).
-    unsafe fn give_back(&mut self) {
-        let _ = KillTimer(Some(self.window), 1);
-        let Some(before) = self.before.take() else { return };
-        if GetClipboardSequenceNumber() != self.ours {
+    fn lend(&mut self, text: Option<&[u8]>, ticket: Ticket<bool>) {
+        if ticket.is_late() {
             return;
         }
-        // Marked too: it is in the clipboard history already.
-        if !self.write(&before, true) {
+        self.timer(None);
+        self.tries = 0;
+        let ok = self.loan.lend(text);
+        // The program that had the clipboard may have been slow to hand over
+        // its content, and the paste given up. Then nobody else will do this.
+        if !ticket.answer(ok) || !ok {
+            self.give_back();
+        }
+    }
+
+    fn give_back(&mut self) {
+        self.timer(None);
+        if self.loan.give_back() {
+            self.tries = 0;
+        } else if self.tries < RETRIES {
+            self.tries += 1;
+            self.timer(Some(RETRY));
+        } else {
             log::warn!("clipboard: the old content could not be put back");
         }
     }
 
-    unsafe fn write(&mut self, content: &[(u32, Vec<u8>)], marked: bool) -> bool {
-        let Some(open) = self.open() else { return false };
-        if EmptyClipboard().is_err() {
-            return false;
-        }
-        let mut ok = true;
-        for (format, bytes) in content {
-            ok &= put(*format, bytes);
-        }
-        if marked && !content.is_empty() {
-            for mark in self.marks.iter().filter(|m| **m != 0) {
-                put(*mark, &0u32.to_ne_bytes());
+    /// Calls `give_back` after a while. One timer; a new one replaces it.
+    fn timer(&self, delay: Option<Duration>) {
+        let window = Some(self.loan.board.window);
+        unsafe {
+            match delay {
+                Some(d) => drop(SetTimer(window, 1, d.as_millis() as u32, None)),
+                None => drop(KillTimer(window, 1)),
             }
         }
-        drop(open);
-        self.ours = GetClipboardSequenceNumber();
-        ok
+    }
+}
+
+impl Board for Windows {
+    fn open(&self) -> bool {
+        let end = Instant::now() + OPEN_TIME;
+        while unsafe { OpenClipboard(Some(self.window)) }.is_err() {
+            if Instant::now() >= end {
+                log::warn!("clipboard: another program keeps it open");
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        true
     }
 
+    fn close(&self) {
+        let _ = unsafe { CloseClipboard() };
+    }
+
+    fn is_ours(&self) -> bool {
+        unsafe { GetClipboardOwner() }.is_ok_and(|w| w == self.window)
+    }
+
+    fn number(&self) -> u32 {
+        Clipboard::number()
+    }
+
+    fn write(&self, content: &[(u32, Vec<u8>)], marked: bool) -> bool {
+        unsafe {
+            if EmptyClipboard().is_err() {
+                return false;
+            }
+            let mut ok = true;
+            for (format, bytes) in content {
+                ok &= put(*format, bytes);
+            }
+            if marked && !content.is_empty() {
+                for mark in self.marks.iter().filter(|m| **m != 0) {
+                    put(*mark, &0u32.to_ne_bytes());
+                }
+            }
+            ok
+        }
+    }
+
+    fn save(&self) -> Content {
+        unsafe { self.all_plain_data() }
+    }
+}
+
+impl Windows {
     /// Copies what can be copied: text, HTML, RTF, pictures, lists of files and
     /// any other plain data. The clipboard must be open.
-    unsafe fn save(&self) -> Content {
+    unsafe fn all_plain_data(&self) -> Content {
         let started = Instant::now();
         let mut formats = Vec::new();
         let mut format = 0;

@@ -7,6 +7,8 @@ pub mod keychain;
 pub mod keys;
 #[cfg(target_os = "linux")]
 pub mod linux;
+#[cfg(any(target_os = "windows", test))]
+mod loan;
 pub mod logfile;
 mod media;
 mod mic;
