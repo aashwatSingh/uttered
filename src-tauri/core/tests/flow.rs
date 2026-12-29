@@ -874,6 +874,24 @@ fn dictation_works_without_a_database() {
     assert!(matches!(end, SessionState::Inserted { .. }), "{:?}", s.labels());
 }
 
+/// Review 12.
+#[test]
+fn an_entry_deleted_during_retry_stays_deleted() {
+    let s = stage();
+    s.dictate("the first version");
+    let id = s.history()[0].id.clone();
+    *s.says.lock() = "the second version".into();
+    s.slow.store(800, SeqCst);
+    let (core, theirs) = (s.core.clone(), id.clone());
+    let retry = std::thread::spawn(move || core.retry_history(&theirs));
+    std::thread::sleep(Duration::from_millis(300));
+    s.core.store().unwrap().delete_history(&[id]).unwrap();
+    let e = retry.join().unwrap().unwrap_err();
+    assert_eq!(e.code, "notFound");
+    assert!(s.history().is_empty(), "{:?}", s.history());
+    assert!(s.sounds().is_empty());
+}
+
 #[test]
 fn a_recording_left_by_a_crash_can_be_retried() {
     let s = stage_with(|dir| {

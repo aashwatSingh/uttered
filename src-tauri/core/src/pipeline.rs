@@ -1001,6 +1001,10 @@ impl Core {
         entry.status = Status::Ok;
         entry.error = None;
         entry.model_id = settings.model_id.clone();
+        // The person may have deleted it while the model was working.
+        if store.history_entry(id)?.is_none() {
+            return Err(gone());
+        }
         let keep = settings.history.keep_audio;
         store.put_history(&mut entry, keep.then_some(audio.as_path()))?;
         if !keep {
