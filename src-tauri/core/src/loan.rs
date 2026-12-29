@@ -155,8 +155,13 @@ impl<T> Ticket<T> {
 
     /// False if the asker has given up, and what was done has to be undone.
     pub fn answer(self, value: T) -> bool {
-        let _ = self.reply.send(value);
-        self.state.compare_exchange(WAITING, DONE, SeqCst, SeqCst).is_ok()
+        // Mark first, then send. The other way round, a quick asker could see
+        // the answer before the mark and take it for one that came too late.
+        let wanted = self.state.compare_exchange(WAITING, DONE, SeqCst, SeqCst).is_ok();
+        if wanted {
+            let _ = self.reply.send(value);
+        }
+        wanted
     }
 }
 
@@ -164,12 +169,8 @@ impl<T> Answer<T> {
     pub fn wait(self) -> Option<T> {
         let left = self.until.saturating_duration_since(Instant::now());
         match self.answer.recv_timeout(left) {
-            Ok(v) => match self.state.compare_exchange(WAITING, ABANDONED, SeqCst, SeqCst) {
-                // The thread has sent it and is about to say so. Both agree:
-                // it counts as given up.
-                Ok(_) => None,
-                Err(_) => Some(v),
-            },
+            // Only an answer that is marked as given is ever sent.
+            Ok(v) => Some(v),
             Err(_) => match self.state.compare_exchange(WAITING, ABANDONED, SeqCst, SeqCst) {
                 Ok(_) => None,
                 Err(_) => self.answer.recv().ok(),
@@ -359,5 +360,29 @@ mod tests {
             let got = a.wait().is_some();
             assert_eq!(worker.join().unwrap(), got);
         }
+    }
+
+    /// The answer often arrives within microseconds. It must count every time,
+    /// whichever thread runs first (second review, N1).
+    #[test]
+    fn a_quick_answer_is_never_lost() {
+        let (tx, rx) = mpsc::channel::<Ticket<u32>>();
+        let thread = std::thread::spawn(move || {
+            for (i, t) in rx.into_iter().enumerate() {
+                for _ in 0..(i % 7) * 40 {
+                    std::hint::spin_loop();
+                }
+                assert!(t.answer(i as u32), "nobody gave up on {i}");
+            }
+        });
+        let mut lost = 0;
+        for i in 0..20_000u32 {
+            let (ticket, answer) = ticket(Duration::from_secs(5));
+            tx.send(ticket).unwrap();
+            lost += u32::from(answer.wait() != Some(i));
+        }
+        drop(tx);
+        thread.join().unwrap();
+        assert_eq!(lost, 0);
     }
 }
