@@ -391,10 +391,6 @@ fn after_time(v: View, i: usize) -> bool {
     ) || weekday(v.w(i))
 }
 
-fn time_word(w: &str) -> bool {
-    matches!(w, "at" | "by" | "around" | "until" | "till" | "from" | "before" | "after" | "since" | "about" | "past" | "it's" | "is" | "to" | "between" | "and" | "was" | "noon" | "or") || weekday(w) || matches!(w, "tomorrow" | "today" | "tonight")
-}
-
 fn hour(v: View, i: usize) -> Option<u64> {
     let w = v.w(i);
     unit(w).or_else(|| teen(w)).or_else(|| (w.len() <= 2).then(|| digits(w)).flatten()).filter(|h| (1..=12).contains(h))
@@ -433,8 +429,8 @@ fn time(v: View, i: usize) -> Option<(usize, String)> {
             }
             let raw_digits = digits(v.w(i)).is_some();
             let end = i + n;
-            let from_to = prev == "to" && (i >= 2 && matches!(v.back(i, 3), "from") || i >= 3 && v.0[i - 2].low.ends_with(|c: char| c.is_ascii_digit()));
-            let context = matches!(prev, "at" | "by" | "around" | "until" | "till" | "before" | "after" | "since" | "past" | "from" | "tomorrow" | "tonight" | "today") || weekday(prev) || (matches!(prev, "it's" | "for") && v.ends(end)) || from_to;
+            let from_to = matches!(prev, "to" | "and") && (3..=5).any(|k| matches!(v.back(i, k), "from" | "between"));
+            let context = matches!(prev, "at" | "by" | "around" | "until" | "till" | "before" | "after" | "since" | "past" | "from" | "between" | "tomorrow" | "tonight" | "today") || weekday(prev) || (matches!(prev, "it's" | "for") && v.ends(end)) || from_to;
             if !raw_digits && context && (v.ends(end) || after_time(v, end + 1)) {
                 return Some((1 + n, text));
             }
@@ -514,9 +510,8 @@ fn measure(w: &str) -> bool {
     matches!(
         w,
         "km" | "kg" | "cm" | "mm" | "ml" | "mg" | "gb" | "mb" | "kb" | "tb" | "mph" | "kph" | "fps" | "dpi" | "px" | "ghz" | "mhz" | "khz" | "hz" | "db" | "kw" | "kwh" | "psi" | "rpm" | "kilometers"
-            | "kilometres" | "kilometer" | "kilometre" | "kilos" | "kilograms" | "kilogram" | "grams" | "gram" | "milligrams" | "centimeters" | "centimetres" | "millimeters" | "millimetres" | "meters"
-            | "metres" | "miles" | "inches" | "inch" | "ounces" | "pounds" | "liters" | "litres" | "milliliters" | "millilitres" | "gallons" | "degrees" | "gigabytes" | "megabytes" | "terabytes"
-            | "kilobytes" | "gigs" | "megs" | "megahertz" | "gigahertz" | "hertz" | "volts" | "watts" | "amps" | "pixels" | "milliseconds"
+            | "kilometres" | "kilograms" | "milligrams" | "centimeters" | "centimetres" | "millimeters" | "millimetres" | "milliliters" | "millilitres" | "degrees" | "gigabytes" | "megabytes" | "terabytes"
+            | "kilobytes" | "megahertz" | "gigahertz" | "hertz" | "volts" | "watts" | "amps" | "pixels" | "milliseconds"
     )
 }
 
@@ -875,7 +870,7 @@ fn digit_run(v: View, i: usize, phone: bool) -> Option<Hit> {
         let mut used = 1;
         let w = t.low.as_str();
         let part = if let Some(u) = unit(w) {
-            if v.flows(n) && v.w(n + 1) == "hundred" && open == 0 && (all.is_empty() || all == "1") {
+            if v.flows(n) && v.w(n + 1) == "hundred" && (all.is_empty() || all == "1") {
                 used = 2;
                 format!("{u}00")
             } else {

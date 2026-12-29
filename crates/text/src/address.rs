@@ -117,6 +117,13 @@ fn path(v: View, mut k: usize, text: &mut String) -> usize {
         text.push('/');
         text.push_str(&p);
         k += 2;
+        // "v two"
+        if p == "v" && v.flows(k) {
+            if let Some(u) = unit(v.w(k + 1)) {
+                text.push_str(&u.to_string());
+                k += 1;
+            }
+        }
         while v.run(k, 3) {
             let Some(j) = joiner(v.w(k + 1)).filter(|c| *c != '+') else { break };
             let Some(p) = piece(&v.0[k + 2]) else { break };
@@ -223,6 +230,8 @@ pub fn apply(doc: &mut Doc) {
         let w = toks[i].low.as_str();
         let found: Option<(usize, usize, String)> = match w {
             "dot" => spoken_host(v, i, done),
+            // "at sign john"
+            "at" if v.run(i, 3) && v.w(i + 1) == "sign" && !stop(v.w(i + 2)) && v.w(i + 3) != "dot" => piece(&toks[i + 2]).map(|_| (i, i + 2, format!("@{}", toks[i + 2].text))),
             // "john.smith at gmail.com", where the recogniser wrote the dots itself.
             "at" | "@" if i > done && v.run(i - 1, 3) => {
                 let h = &toks[i + 1];
@@ -233,8 +242,6 @@ pub fn apply(doc: &mut Doc) {
                     None
                 }
             }
-            // "at sign john"
-            "at" if v.run(i, 3) && v.w(i + 1) == "sign" && !stop(v.w(i + 2)) && v.w(i + 3) != "dot" => piece(&toks[i + 2]).map(|_| (i, i + 2, format!("@{}", toks[i + 2].text))),
             "hashtag" if v.run(i, 2) && !det(v.back(i, 1)) && !stop(v.w(i + 1)) && !matches!(v.back(i, 1), "use" | "using" | "with" | "of") => piece(&toks[i + 1]).map(|_| (i, i + 1, format!("#{}", toks[i + 1].text))),
             _ => None,
         };

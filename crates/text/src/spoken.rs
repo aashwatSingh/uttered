@@ -102,10 +102,14 @@ fn is_noun(v: View, i: usize, n: usize, cmd: Cmd, active: bool) -> bool {
             i == 0
                 || i + n >= v.0.len()
                 || names_it(prev)
-                || matches!(prev, "to" | "must" | "gotta" | "will" | "i" | "we" | "they" | "he" | "she" | "you" | "mad" | "meter" | "metre" | "yard" | "quick" | "should" | "can" | "could" | "then" | "let's" | "mrs" | "pebble" | "quick" | "final")
+                || matches!(prev, "to" | "must" | "gotta" | "will" | "i" | "we" | "they" | "he" | "she" | "you" | "mad" | "meter" | "metre" | "yard" | "quick" | "should" | "can" | "could" | "then" | "let's" | "mrs" | "pebble" | "final")
                 || matches!(next, "of" | "cam" | "cams" | "off" | "to" | "away" | "out" | "across" | "through" | "board" | "lights" | "home" | "into")
         }
-        Cmd::Hyphen => i == 0 || i + n >= v.0.len() || names_it(prev) || compound_after(next),
+        Cmd::Hyphen => {
+            // "state hyphen of hyphen the hyphen art"
+            let chain = v.back(i, 2) == "hyphen" || v.w(i + 2) == "hyphen";
+            i == 0 || i + n >= v.0.len() || !chain && (names_it(prev) || compound_after(next))
+        }
         Cmd::Break(g) => {
             let noun = det(prev) || matches!(prev, "brand" | "whole" | "entire" | "exciting" | "add" | "insert" | "start" | "begin" | "press" | "launch" | "launching" | "launched" | "of" | "with" | "for" | "per" | "announce" | "announced" | "create" | "is" | "are");
             noun && !fenced || (g == Gap::Line && matches!(next, "of" | "item" | "items" | "manager" | "character" | "characters" | "cinema")) || (g == Gap::Para && matches!(next, "about" | "of" | "for" | "in" | "should"))
@@ -125,8 +129,9 @@ fn is_noun(v: View, i: usize, n: usize, cmd: Cmd, active: bool) -> bool {
 
 fn period_is_noun(v: View, i: usize, next: &str, active: bool) -> bool {
     let prev = v.back(i, 1);
-    if det(prev) && prev != "that" && prev != "this" && prev != "her" && prev != "his" || matches!(prev, "that" | "this") && !v.ends(i) {
-        return true;
+    if det(prev) {
+        // "I like that period" ends a sentence; "during that period" does not.
+        return !matches!(prev, "that" | "this") || !v.ends(i) || prep(v.back(i, 2));
     }
     // Kinds of period.
     let kind = matches!(
@@ -141,7 +146,7 @@ fn period_is_noun(v: View, i: usize, next: &str, active: bool) -> bool {
     ) || prev.ends_with("-day") || prev.ends_with("-week") || prev.ends_with("-month") || prev.ends_with("-year") || prev.ends_with("-hour");
     if kind {
         // "see you next week period" is the mark; "a two week period" and "the first period" are not.
-        let bare_time = matches!(prev, "week" | "month" | "year" | "day" | "hour" | "minute" | "time" | "first" | "second" | "third" | "last" | "next" | "lunch" | "class" | "test" | "review" | "return" | "free" | "late" | "contract" | "payment" | "one" | "same" | "holiday" | "long" | "same");
+        let bare_time = matches!(prev, "week" | "month" | "year" | "day" | "hour" | "minute" | "time" | "first" | "second" | "third" | "last" | "next" | "lunch" | "class" | "test" | "review" | "return" | "free" | "late" | "contract" | "payment" | "one" | "same" | "holiday" | "long");
         let led = (2..=4).any(|k| i >= k && (det(v.w(i - k)) && !matches!(v.w(i - k), "this" | "that" | "no") || crate::numbers::is_number_word(v.w(i - k)) || v.w(i - k).bytes().all(|b| b.is_ascii_digit()) && !v.w(i - k).is_empty()));
         return !bare_time || (led && !(active && v.ends(i)));
     }
@@ -433,8 +438,7 @@ pub fn apply(doc: &mut Doc, code: bool) {
             i += 1;
             continue;
         } else if t.low == "percent" && v.flows(i) && v.w(i + 1) == "sign" && v.back(i, 1).ends_with(|c: char| c.is_ascii_digit()) {
-            glue = Some("%".to_string());
-            // Handled as a suffix: no following word is joined.
+            // A suffix: no following word is joined.
             if let Some(p) = out.last_mut() {
                 p.end = toks[i + 1].end;
                 p.text.push('%');
@@ -443,7 +447,6 @@ pub fn apply(doc: &mut Doc, code: bool) {
                 p.flags |= LOCK;
                 p.kind = Some(Punctuation);
             }
-            glue = None;
             i += 2;
             continue;
         }
@@ -502,7 +505,7 @@ fn pair_up(v: View, plan: &mut [Option<(Cmd, usize)>]) {
     let mut bare: Option<usize> = None;
     let mut found: Vec<usize> = Vec::new();
     for i in 0..plan.len() {
-        if v.w(i) == "quote" && plan[i].is_none() && (i == 0 || !matches!(v.w(i - 1), "open" | "close" | "end")) && v.w(i + 1) != "unquote" && !names_it(v.back(i, 1)) {
+        if v.w(i) == "quote" && plan[i].is_none() && (i == 0 || !matches!(v.w(i - 1), "open" | "close" | "end")) && v.w(i + 1) != "unquote" {
             bare = Some(i);
         }
         match plan[i] {

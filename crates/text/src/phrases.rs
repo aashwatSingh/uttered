@@ -352,7 +352,9 @@ impl<'d> Dictionary<'d> {
                         if !same && (known || long < 6) {
                             continue;
                         }
-                        let limit = if same {
+                        let limit = if known {
+                            1
+                        } else if same {
                             (long / 3).max(1)
                         } else if loose == c.loose {
                             (long / 4).max(1)

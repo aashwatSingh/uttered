@@ -44,6 +44,10 @@ pub fn apply(doc: &mut Doc, look: &Look) {
                 continue;
             }
             if let Some(s) = always_capital(View(&doc.toks), i, look) {
+                // "npm" and "iPhone" keep their small first letter everywhere.
+                if s.starts_with(char::is_lowercase) {
+                    doc.toks[i].flags |= NOCAP;
+                }
                 doc.toks[i].text = s;
             }
         }
@@ -111,8 +115,10 @@ fn always_capital(v: View, i: usize, look: &Look) -> Option<String> {
     if let Some(m) = month(base) {
         let sure = !matches!(base, "may" | "march" | "august" | "jan" | "mar" | "dec" | "sept");
         let next = v.w(i + 1);
-        let dated = matches!(v.back(i, 1), "in" | "of" | "since" | "by" | "until" | "last" | "next" | "this" | "early" | "late" | "mid" | "on" | "before" | "after" | "through") && (v.ends(i) || !aux(next)) && !(base == "march" && matches!(v.back(i, 1), "on" | "the")) || next.starts_with(|c: char| c.is_ascii_digit());
-        if sure && base.len() > 3 || dated && base.len() > 3 {
+        let verb = subject(v.back(i, 1)) && v.back(i, 1) != "this" || aux(v.back(i, 1)) || v.back(i, 1) == "to";
+        let dated = !verb && (matches!(v.back(i, 1), "in" | "of" | "since" | "by" | "until" | "last" | "next" | "this" | "early" | "late" | "mid" | "on" | "before" | "after" | "through") && (v.ends(i) || !aux(next)) && !(base == "march" && matches!(v.back(i, 1), "on" | "the")) || next.starts_with(|c: char| c.is_ascii_digit()));
+        let day_of = v.back(i, 1) == "of" && v.back(i, 2).starts_with(|c: char| c.is_ascii_digit());
+        if sure && base.len() > 3 || day_of || dated && base.len() > 3 {
             return Some(format!("{m}{}", &w[base.len()..]));
         }
     }
@@ -148,7 +154,8 @@ fn asks(v: View) -> bool {
     let (a, b, c) = (v.w(0), v.w(1), v.w(2));
     let person = |w: &str| matches!(w, "you" | "we" | "i" | "he" | "she" | "they" | "anyone" | "someone" | "everyone" | "there");
     let inverted = |a: &str, b: &str| aux(a) && (person(b) || (matches!(b, "it" | "this" | "that" | "the" | "your" | "my" | "our" | "these" | "those") && !matches!(a, "do" | "have" | "may" | "had")));
-    if inverted(a, b) {
+    let named = v.0.get(1).is_some_and(|t| t.first_upper()) && matches!(a, "is" | "are" | "was" | "did" | "does" | "can" | "will" | "has" | "could" | "would" | "should");
+    if inverted(a, b) || named {
         return true;
     }
     match a {
@@ -164,7 +171,7 @@ fn finish(doc: &mut Doc, look: &Look) {
     if doc.toks.is_empty() || doc.tail.is_break() || in_list(doc) {
         return;
     }
-    let words = doc.toks.iter().filter(|t| !t.has(SYM)).count();
+    let words: usize = doc.toks.iter().filter(|t| !t.has(SYM)).map(|t| doc.raw[t.start..t.end].split_whitespace().count().max(1)).sum();
     let sentences = doc.toks.iter().filter(|t| t.ends_sentence()).count() + usize::from(!doc.toks[doc.toks.len() - 1].ends_sentence());
     let titled = words <= 3 && doc.toks.iter().all(|t| t.first_upper()) && words > 1 && doc.toks.iter().skip(1).all(|t| !common(&t.low) || proper(&t.low).is_some());
     let question = look.lang == Lang::En && !look.marked && words <= 15 && sentences == 1 && asks(View(&doc.toks));
@@ -198,7 +205,7 @@ fn finish(doc: &mut Doc, look: &Look) {
     if spoken || !matches!(t.post.as_str(), "." | "。") {
         return;
     }
-    let short = words == 1 || titled;
+    let short = (words == 1 || titled) && t.post == ".";
     let drop = match look.tone {
         Tone::Formal => short && sentences == 1,
         Tone::Casual => sentences <= 2,

@@ -77,19 +77,27 @@ pub fn key(w: &str) -> String {
         }
         i += step;
     }
+    // "Ann" and "Anna" differ only in the last sound.
+    let open = c.last().is_some_and(|x| matches!(x, 'a' | 'i' | 'o' | 'u' | 'y')) || matches!((at(c.len().wrapping_sub(2)), at(c.len().wrapping_sub(1))), ('a', 'h') | ('i', 'e') | ('e', 'e') | ('o', 'e'));
+    if open && c.len() > 2 {
+        out.push('A');
+    }
     out
 }
 
 /// Merge sounds that recognisers mix up: b/p, d/t, g/k, v/f.
 pub fn loosen(key: &str) -> String {
-    key.chars()
-        .map(|c| match c {
+    let c: Vec<char> = key.chars().collect();
+    (0..c.len())
+        // Many speakers drop the r in "super".
+        .filter(|&i| !(c[i] == 'R' && i > 0 && c.get(i + 1).is_some_and(|n| !matches!(n, 'A' | 'W' | 'L'))))
+        .map(|i| match c[i] {
             'B' => 'P',
             'D' => 'T',
             'G' => 'K',
             'V' => 'F',
             'C' | 'J' => 'X',
-            _ => c,
+            x => x,
         })
         .collect()
 }

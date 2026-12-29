@@ -101,7 +101,7 @@ pub fn hesitations(doc: &mut Doc, lang: Lang) -> bool {
                 if t.all_caps() && !shouting {
                     return false;
                 }
-                if matches!(prev, "word" | "say" | "saying" | "says" | "words") && t.post.is_empty() {
+                if prev == "word" || matches!(prev, "say" | "saying" | "says" | "words") && t.post.is_empty() {
                     return false;
                 }
                 if t.low == "err" && (matches!(prev, "to" | "would" | "will" | "must") || v.w(k + 1) == "on") {
@@ -393,7 +393,7 @@ fn stumble(v: View, i: usize) -> usize {
             continue;
         }
         let inner = (0..n - 1).all(|k| v.flows(i + k)) && soft(i + n - 1) && (0..n).all(|k| v.flows(i + n + k));
-        if inner && dangling(v.w(i + n - 1), v.w(i + 2 * n)) && v.w(i + n) != v.w(i + 1) {
+        if inner && dangling(v.w(i + n - 1), v.w(i + 2 * n)) && v.w(i + n) != v.w(i + 1) && v.w(i + 2 * n) != t.low {
             return n;
         }
     }

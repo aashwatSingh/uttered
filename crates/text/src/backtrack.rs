@@ -374,7 +374,7 @@ fn replace(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, n: usize, force
     if force == Force::Weak && !(last.breaks()) && v.w(i) != "no" {
         return None;
     }
-    if matches!(before.low.as_str(), "there's" | "is" | "was" | "are" | "were" | "with" | "had" | "have" | "has" | "to" | "and" | "or" | "the" | "a" | "but" | "it's" | "i'm" | "am" | "so" | "very" | "really" | "can" | "will" | "would" | "that" | "what" | "if" | "when" | "of" | "not" | "say" | "said" | "didn't" | "don't" | "couldn't" | "won't" | "can't" | "of") && !before.breaks() {
+    if matches!(before.low.as_str(), "there's" | "is" | "was" | "are" | "were" | "with" | "had" | "have" | "has" | "to" | "and" | "or" | "the" | "a" | "but" | "it's" | "i'm" | "am" | "so" | "very" | "really" | "can" | "will" | "would" | "that" | "what" | "if" | "when" | "of" | "not" | "say" | "said" | "didn't" | "don't" | "couldn't" | "won't" | "can't") && !before.breaks() {
         return None;
     }
     let closed = before.ends_sentence();
@@ -428,13 +428,13 @@ fn typed_checked(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, after: us
 
 /// Same-kind replacement. Returns the next input token to read.
 #[allow(clippy::too_many_arguments)]
-fn typed(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, after: usize, force: Force, cased: bool, s: usize) -> Option<usize> {
+fn typed(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, mut after: usize, force: Force, cased: bool, s: usize) -> Option<usize> {
     if after >= v.0.len() || out.len() <= s {
         return None;
     }
     // "..., actually at 3"
-    let lead = usize::from(matches!(v.w(after), "at" | "on" | "in" | "by" | "for" | "to" | "from" | "around" | "until" | "with" | "the") && v.flows(after));
-    let mut y = span(v, after + lead, cased)?;
+    let mut lead = usize::from(matches!(v.w(after), "at" | "on" | "in" | "by" | "for" | "to" | "from" | "around" | "until" | "with" | "the") && v.flows(after));
+    let y = span(v, after + lead, cased)?;
     let end = y.from + y.len - 1;
     // "make that 3 inches wide" has no number before it; "make that" wants a count.
     if v.w(i) == "make" && !matches!(y.kind, Kind::Number) {
@@ -496,7 +496,31 @@ fn typed(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, after: usize, for
             }
         }
     }
+    // "5 people, actually 6 people"
+    let mut whole = false;
+    if old.is_none() && y.kind == Kind::Number && noun_like(o.w(top)) && v.flows(end) && v.w(end + 1) == o.w(top) && top > s {
+        old = span_ending(o, top - 1, s, cased).filter(|x| x.kind == Kind::Number);
+        whole = old.is_some();
+    }
+    // "March 3rd, actually the 4th"
+    if old.is_none() && y.kind == Kind::Ordinal {
+        if let Some(m) = span_ending(o, top, s, cased).filter(|m| m.kind == Kind::Month && m.len > 1) {
+            old = Some(Span { kind: Kind::Ordinal, from: m.from + 1, core: m.len - 1, len: m.len - 1 });
+            if v.w(after) == "the" {
+                doc.cut(&v.0[after], Backtrack);
+                after += 1;
+                lead = 0;
+            }
+        }
+    }
     let x = old?;
+    // "Tuesday at 2, actually Wednesday at 3": the new words cover everything the old ones did.
+    if y.kind == Kind::Day && x.from + x.len - 1 < top && v.flows(end) {
+        let k = end + 1 + usize::from(prep(v.w(end + 1)));
+        if let (Some(a), Some(b)) = (span(v, k, cased), span_ending(o, top, s, cased)) {
+            whole |= a.kind == b.kind;
+        }
+    }
     let same = (0..x.core.max(y.core)).all(|k| (k < x.core && k < y.core) && o.w(x.from + k) == v.w(y.from + k)) && x.len == y.len;
     let before_x = if x.from > s { o.w(x.from - 1) } else { "" };
     // "When I say Monday I mean Monday", "by soon I mean"
@@ -526,9 +550,9 @@ fn typed(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, after: usize, for
             }
         }
     }
-    let has_unit = x.len > x.core && bare;
+    let has_unit = x.len > x.core && bare && !whole;
     let mut from = x.from;
-    let in_place = !adjacent || has_unit;
+    let in_place = !whole && (!adjacent || has_unit);
 
     if !in_place {
         // Drop the old value and carry on with the new one.
@@ -566,7 +590,6 @@ fn typed(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, after: usize, for
     let mut values: Vec<Tok> = v.0[y.from..y.from + y.core].to_vec();
     if !has_unit && y.len > y.core {
         values = v.0[y.from..y.from + y.len].to_vec();
-        y.core = y.len;
     }
     let take = if has_unit { x.core } else { x.len };
     let a = out[x.from].clone();

@@ -1,0 +1,284 @@
+# Each line must come out exactly as it went in. `\n` is a line break.
+# --- fillers that are real words
+I like it.
+I like the blue one, and she likes the red one.
+It looks like rain.
+It feels like a trap.
+What was it like?
+He runs like the wind.
+You know the answer.
+Do you know where the keys are?
+If you know, you know.
+As you know, the office is closed.
+Did you know that he left?
+Let me know what you think.
+I want you to know I care.
+You know what I mean.
+You know who called me yesterday?
+I mean it.
+What do you mean?
+What I mean is that we need more time.
+I didn't mean to hurt you.
+By that I mean the second draft.
+That's kind of you.
+What kind of car is it?
+It's a sort of blue.
+There are two sorts of people.
+He was like, no way.
+She was, like, no way.
+We need something, like, a hammer.
+There were, like, three people there.
+To err is human.
+Better to err on the side of caution.
+She works in the ER.
+He was taken to the ER last night.
+Oh, that's great.
+Ah, I see.
+Well, that settles it.
+So what?
+Uh-oh, that's not good.
+Uh-huh, I agree.
+The bolt is 5 mm wide.
+How do you spell the word um?
+Actually, I agree with you.
+It is actually quite good.
+I actually liked it.
+Did it actually work?
+Basically everything is done.
+# --- doubled words
+She had had enough of that that day.
+I know that that is true.
+He said that that was fine.
+It was very very cold.
+It's a really, really good film.
+No, no, I insist.
+Bye bye.
+What it is is a mess.
+The way he was was not his fault.
+I told you you should go.
+I gave her her coat.
+Please log in in the morning.
+We can move on on Monday.
+I do do the dishes.
+Knock knock.
+So so.
+That's a no no.
+It rained for days and days.
+Again and again and again.
+We tried over and over and over.
+It gets better and better and better.
+I know, I know.
+Never, never again.
+There, there.
+The can can is a dance.
+He will will his house to them.
+# --- "actually", "sorry", "no", "wait" in ordinary use
+It's actually 3 o'clock.
+There are actually 3 of them.
+I'm sorry about Monday.
+Sorry, Friday doesn't work.
+Sorry, I can't make it.
+I can't come with John, sorry, Sarah.
+No, wait for me.
+There is no wait time.
+There was no wait at the clinic.
+Wait 3 minutes and try again.
+Start at 2, wait 3 minutes, then stop.
+Oh wait, I forgot my keys.
+I can't wait.
+No, I don't think so.
+Monday is no good.
+I like Monday, actually Tuesday is better.
+I like Monday. Actually, Tuesday is better too.
+I'm free Monday, actually Tuesday too.
+We have 2 or 3 left.
+We meet on Monday, not Tuesday.
+When I say Monday I mean Monday.
+I'd rather go Tuesday.
+We could go Monday or rather late on Sunday.
+Make that happen.
+I want to make that clear.
+Hold on to the rail.
+Actually, no, I can't come.
+It was John, actually.
+Is it Monday or Tuesday?
+We sold 5 on Monday and 6 on Tuesday.
+I'll ask John, actually Sarah knows him.
+I invited 10, actually 3 people came.
+The meeting is at 2. Actually, 3 people can't make it.
+# --- "scratch that", "delete that" in ordinary use
+We need to scratch that itch.
+Can you scratch that off the list?
+Don't scratch that surface.
+Please delete that file.
+Can you delete that?
+I want to delete that.
+If you see it, delete that row.
+We should strike that balance.
+You need to strike that deal.
+He told me to scratch that.
+# --- spoken punctuation words as nouns
+The Jurassic period was long.
+The trial period ended.
+The trial period ends on Friday.
+Over that period we grew.
+It was a difficult period.
+It was a long period of time.
+During the lockdown period we stayed home.
+The Victorian period interests me.
+She's on her period.
+He loves period dramas.
+We have a two-week notice period.
+The first period starts at 9.
+They scored in the second period.
+Please remove the comma.
+You forgot a comma.
+Put a comma there.
+The Oxford comma matters.
+Save it as a comma separated file.
+There's a question mark over the deal.
+There is a big question mark.
+Add an exclamation mark.
+He has colon cancer.
+The colon is part of the gut.
+Add a dash of salt.
+It was a mad dash to the station.
+I have to dash.
+We made a dash for the door.
+The dash cam recorded it.
+We launched a new line of shoes.
+It's a brand new line.
+Start a new paragraph.
+Write a new paragraph about sales.
+Can I quote you on that?
+We need a quote by Friday.
+They sent us three quotes.
+Bite the bullet.
+We took the bullet train.
+There's no silver bullet.
+Use bullet points.
+The car came to a full stop.
+Connect the dots.
+The dot is blue.
+I love the heart emoji.
+Use a hashtag for this.
+They plan to slash prices.
+The hyphen is wrong.
+The gap between the open brackets is wrong.
+# --- lists that are not lists
+I have one dog and two cats.
+One or two of them are fine.
+The first time was fun, the second time was not.
+First things first.
+He came first and she came second.
+Wait a second.
+My first job was in Leeds and my second was in York.
+One day we will meet.
+One of them left, two stayed.
+I'll take one apple, two bananas and three oranges.
+She finished first, second and third.
+# --- numbers that stay words
+One of them called.
+No one knows.
+I have two kids.
+We waited three days.
+It takes five minutes.
+A million thanks.
+Thanks a million.
+A hundred people came.
+There were hundreds of them.
+At one point five people were there.
+At this point two of us left.
+It's a two-way street.
+He's my number one fan.
+We're back to square one.
+The one on the left is mine.
+Two heads are better than one.
+I may second that motion.
+I may first need to ask.
+We march two miles.
+On the one hand it works.
+I was on cloud nine.
+It's the eleventh hour.
+She came third.
+Two thirds of us agreed.
+I feel like a million dollars.
+Six of one, half a dozen of the other.
+# --- already written well
+Email me at john.smith@example.com.
+Go to https://example.com/pricing for more.
+The file is in /usr/local/bin.
+Call 555-123-4567.
+It costs $20.50.
+It's 3:30 pm.
+We grew 12% in Q3.
+Use Python 3.12.
+Dr. Smith will see you now.
+Meet me at 5 p.m. on Friday.
+He lives in the U.S. now.
+We need eggs, milk, etc.
+"Hello," she said.
+He said, "I'll be there."
+It works (most of the time).
+I'm on it!
+Really?
+Is that right?
+I don't know... maybe.
+What?! No way!
+She said yes; he said no.
+The ratio is 3:1.
+Rock 'n' roll is here to stay.
+It's the dogs' dinner.
+We use C++ and C#.
+Run it at 100 km/h.
+# --- negations and names
+I do not want to go.
+I can't not go.
+It isn't that I don't care.
+Will is here.
+Mark said no.
+May is a busy month.
+Grace and Rose are sisters.
+We flew from New York to San Francisco.
+Tell Max I said hi.
+I met Will and Bill.
+# --- commands that are not at the end, or not commands
+Press enter to continue, it said.
+Press the button.
+Did you press enter?
+Enter the code.
+# --- other languages
+Um drei Uhr treffen wir uns.
+Er ist um die Ecke.
+Er kommt um fünf.
+Ich habe ein Auto und er hat zwei.
+Um momento, por favor.
+Eu tenho um carro e um cachorro.
+Preciso de um favor.
+Il y a six personnes et dix chaises.
+Je ne sais pas où il est.
+On est arrivés à dix heures.
+Nous nous sommes levés tôt.
+Vous vous trompez.
+Ella dijo que no, espera un momento.
+Son las once y media.
+Yo no como carne.
+Lo siento, no puedo ir.
+Come stai? Io sto bene.
+Een momentje, er is iemand aan de deur.
+Hij is er om vijf uur.
+Det er en god dag.
+Jag har en bil och hon har två.
+To jest dobry dzień.
+Dzień dobry, jak się masz?
+Привет, как дела?
+Это очень хорошо.
+Γεια σου, τι κάνεις;
+今日はいい天気ですね。
+我们明天见。
+안녕하세요, 잘 지내세요?
+مرحبا، كيف حالك؟
+שלום, מה שלומך?
+आप कैसे हैं?
+สวัสดีครับ
+Merhaba, nasılsın?

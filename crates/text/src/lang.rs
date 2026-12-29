@@ -71,7 +71,7 @@ fn votes(w: &str) -> u16 {
                 | "this" | "from" | "or" | "had" | "by" | "but" | "what" | "some" | "we" | "can" | "out" | "other" | "were" | "all" | "there" | "when" | "up" | "your" | "how" | "said"
                 | "an" | "each" | "she" | "which" | "do" | "their" | "if" | "will" | "about" | "many" | "then" | "them" | "would" | "like" | "so" | "these" | "her" | "him" | "has"
                 | "my" | "i'm" | "it's" | "don't" | "me" | "not" | "just" | "know" | "please" | "let's" | "want" | "need" | "yes" | "hello" | "thanks" | "actually" | "could" | "should"
-                | "a" | "no" | "he" | "am" | "hey" | "okay" | "ok" | "our" | "us" | "go" | "going" | "that's" | "can't" | "i'll" | "got" | "get" | "see" | "new" | "really" | "think"
+                | "a" | "no" | "he" | "am" | "hey" | "okay" | "ok" | "our" | "us" | "go" | "going" | "that's" | "can't" | "i'll" | "got" | "get" | "see" | "new" | "really" | "think" | "yeah" | "dot" | "com" | "slash" | "comma" | "period" | "well" | "right" | "good" | "time" | "more" | "been" | "because" | "make" | "uh" | "umm" | "uhh" | "erm" | "where" | "who" | "why" | "let" | "there's" | "didn't" | "doesn't" | "send" | "call" | "here" | "now" | "today" | "tomorrow" | "after" | "before" | "over" | "very" | "much" | "into" | "than" | "its" | "did" | "does" | "i've" | "i'd" | "we're" | "you're" | "they're"
         ),
         EN,
     );
@@ -183,22 +183,32 @@ pub fn detect(tag: &str, toks: &[Tok]) -> Lang {
     if let Some(l) = from_tag(tag) {
         return l;
     }
+    // "um, uh" and nothing else.
+    if !toks.is_empty() && toks.iter().take(50).all(|t| is_hesitation(Lang::En, &t.low)) {
+        return Lang::En;
+    }
     let mut en = 0i32;
     let mut foreign = 0i32;
     let mut tally = [0i32; 10];
     let (mut kana, mut han, mut hangul, mut cyrillic, mut other) = (0, 0, 0, 0, 0);
     let mut chars = 0usize;
+    let mut seen = std::collections::HashSet::new();
     for t in toks.iter().take(500) {
+        if !seen.insert(t.low.as_str()) {
+            continue;
+        }
+        // One letter proves little: "w" is a Polish word and also half of "www".
+        let weight = if t.low.len() == 1 && t.low != "i" { 1 } else { 3 };
         // Hesitations are what we are trying to decide about, so they do not get a vote for English.
         let v = votes(&t.low);
         if v & EN != 0 {
-            en += 3;
+            en += weight;
         } else if v == 0 && t.low.is_ascii() && crate::lexicon::common(&t.low) {
             en += 1;
         }
         for (k, (bit, _)) in LATIN.iter().enumerate() {
             if v & bit != 0 {
-                tally[k] += 3;
+                tally[k] += weight;
             }
         }
         if v & EN == 0 && !t.low.is_ascii() && t.low.chars().any(|c| matches!(c, '\u{c0}'..='\u{24f}')) && !crate::lexicon::common(&t.low) {
