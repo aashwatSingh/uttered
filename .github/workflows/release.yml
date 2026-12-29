@@ -50,7 +50,7 @@ jobs:
   # macOS builds come later.
 
   # The tagged commit must have passed both workflows that run on main. They may still be
-  # running when the tag arrives, so wait for them.
+  # queued or running when the tag arrives, so anything not completed is waited for.
   gate:
     name: CI and end to end passed on this commit
     if: startsWith(github.ref, 'refs/tags/v')
@@ -70,7 +70,7 @@ jobs:
                 break
               fi
               if [ "$(jq '[.workflow_runs[] | select(.status != "completed")] | length' <<<"$runs")" -eq 0 ]; then
-                echo "::error title=release refused::$workflow has no successful run for $GITHUB_SHA"
+                echo "::error title=release refused::$workflow has no successful run for $GITHUB_SHA. If it was cancelled or not started, run it on this commit and push the tag again."
                 exit 1
               fi
               sleep 60
