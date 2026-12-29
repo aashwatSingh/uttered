@@ -104,7 +104,8 @@ export function Bar() {
     (action: Promise<unknown>) => {
       action.catch((error) => {
         presenter.receive({ kind: "notice", code: "internal", message: errorMessage(error) });
-        setTimeout(() => presenter.receive({ kind: "idle" }), 5000);
+        // Something may have started meanwhile. Show what is really going on, never a guess.
+        setTimeout(() => void api.getSession().then((s) => presenter.receive(s), () => undefined), 5000);
       });
     },
     [presenter],
