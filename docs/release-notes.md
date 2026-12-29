@@ -1,8 +1,14 @@
-Hold a key, talk, let go: clean text appears where your cursor is, in any app. This is the first release, for Windows 10 and 11 (64-bit).
+Hold a key, talk, let go: clean text appears where your cursor is, in any app. For Windows 10 and 11 (64-bit).
 
 **Download `Uttered-Setup.exe` below and open it.** You choose the folder. It needs no administrator and no account.
 
 The installer is not signed, so Windows may say "Windows protected your PC". Click **More info**, then **Run anyway**. To check the file first, compare it with `Uttered-Setup.exe.sha256`. [How to install](https://github.com/aashwatSingh/uttered/blob/main/docs/INSTALL.md)
+
+## Fixed in 0.1.1
+
+- The shortcut did not work while Uttered's own window was in front. Setup said "Nothing yet. Another program may be using those keys", new shortcuts could not be recorded, and you could not dictate into Uttered's own notes. All three work now.
+
+Already on 0.1.0? Open the new installer and choose **Install over it**. Your settings, history and speech model stay.
 
 ## What it does
 
