@@ -245,9 +245,9 @@ impl Desktop for X11Desktop {
         self.look().inspect_err(|e| log::warn!("desktop: {e}")).ok().flatten()
     }
 
-    fn field(&self) -> Field {
+    fn field(&self, _patience: Duration) -> Option<Field> {
         // Whether the app takes the text is noticed when it asks for it.
-        Field::default()
+        Some(Field::default())
     }
 
     fn paste(&self, text: &str, options: PasteOptions) -> Result<(), PasteError> {

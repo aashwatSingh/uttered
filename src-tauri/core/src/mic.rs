@@ -1,6 +1,6 @@
 //! The thread that owns the microphone. Opening one can take seconds, so
 //! nothing else may wait for it.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
@@ -13,8 +13,32 @@ use uttered_engine::{
 pub enum MicNews {
     Event(RecorderEvent),
     Failed(EngineError),
+    /// The file that the sound is being written to.
+    File(PathBuf),
     /// Closed, with the file.
     Clip(Recording),
+}
+
+/// A note next to a recording: it may be of a password, so after a crash it is
+/// deleted and not recovered. The recording has two names, one while it is
+/// made and one when it is closed; the note is the same for both.
+pub fn private_note(recording: &Path) -> PathBuf {
+    let name = recording.file_name().unwrap_or_default().to_string_lossy();
+    let base = name.trim_end_matches(".part").trim_end_matches(".wav");
+    recording.with_file_name(format!("{base}.private"))
+}
+
+/// Deletes the recording and then its note, which stays if the first fails.
+pub fn erase(recording: &Path) {
+    let gone = match std::fs::remove_file(recording) {
+        Ok(()) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    };
+    if gone {
+        let _ = std::fs::remove_file(private_note(recording));
+    } else {
+        log::warn!("a recording could not be deleted yet");
+    }
 }
 
 pub type MicSink = Arc<dyn Fn(u64, MicNews) + Send + Sync>;
@@ -133,13 +157,28 @@ impl Worker {
     fn start(&mut self, id: u64, tap: Option<AudioTap>) {
         self.current.store(id, SeqCst);
         match self.recorder().start(tap) {
-            Ok(()) => self.running = Some(id),
+            Ok(()) => {
+                self.running = Some(id);
+                if let Some(file) = self.current_file().filter(|_| id != 0) {
+                    (self.sink)(id, MicNews::File(file));
+                }
+            }
             Err(e) => {
                 log::warn!("mic: did not start: {:?}", e.kind());
                 self.recorder = None;
                 (self.sink)(id, MicNews::Failed(e));
             }
         }
+    }
+
+    /// Only the recording that runs now has this kind of name.
+    fn current_file(&self) -> Option<PathBuf> {
+        std::fs::read_dir(&self.folder)
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.to_string_lossy().ends_with(".wav.part"))
+            .max()
     }
 
     fn end(&mut self, id: u64, keep: bool) {
@@ -151,7 +190,11 @@ impl Worker {
         let result = if keep { r.stop() } else { r.cancel() };
         match result {
             Ok(clip) if keep => (self.sink)(id, MicNews::Clip(clip)),
-            Ok(clip) => clip.delete(),
+            Ok(clip) => {
+                let path = clip.path.clone();
+                clip.delete();
+                erase(&path);
+            }
             Err(e) if keep => (self.sink)(id, MicNews::Failed(e)),
             Err(_) => {}
         }

@@ -3,8 +3,8 @@
 
 use crate::app::Core;
 use crate::apps::{self, Known};
-use crate::desktop::{FieldKind, FrontApp, PasteError, PasteOptions};
-use crate::mic::MicNews;
+use crate::desktop::{Field, FieldKind, FrontApp, PasteError, PasteOptions};
+use crate::mic::{self, MicNews};
 use crate::model::*;
 use crate::polish;
 use crate::session::machine::Delivery;
@@ -25,9 +25,20 @@ const MODEL_WAIT: Duration = Duration::from_secs(50);
 /// Recordings shorter than this are not worth a history entry (H1).
 const WORTH_AN_ENTRY: u64 = 500;
 
+/// How long to wait for an app to say what has the keyboard: first a little,
+/// then, if that was not enough, longer.
+const PATIENCE: [Duration; 2] = [Duration::from_millis(220), Duration::from_millis(1_200)];
+
 /// What is known about one session.
 #[derive(Default)]
 struct Record {
+    /// Some answer said that the words go into a password field (I9). Nothing
+    /// takes this back.
+    secret: bool,
+    /// The app has been asked at least once.
+    asked: bool,
+    /// The sound file, while it is in the recordings folder.
+    file: Option<PathBuf>,
     entry_id: String,
     mode: Option<Mode>,
     created_at: i64,
@@ -41,6 +52,22 @@ struct Record {
     /// The history entry owns the audio file.
     audio_kept: bool,
     released: Option<Instant>,
+}
+
+impl Record {
+    /// Keeps the note next to the sound file in step with what is known. It is
+    /// private until an app has said otherwise.
+    fn write_note(&self) {
+        let Some(file) = &self.file else { return };
+        let note = mic::private_note(file);
+        if self.secret || !self.asked {
+            if let Err(e) = std::fs::write(&note, b"") {
+                log::warn!("could not mark a recording as private: {e}");
+            }
+        } else {
+            let _ = std::fs::remove_file(note);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -180,7 +207,64 @@ impl Core {
         spawn("front app", move || {
             let front = core.desktop.front();
             core.records.with(id, |r| r.front = front);
+            core.look(id);
         });
+    }
+
+    /// Asks what has the keyboard, and remembers for this session if it is a
+    /// password field.
+    fn look(&self, id: u64) -> Field {
+        let field = self.ask_field();
+        let live = self.records.with(id, |r| {
+            r.secret |= field.kind == FieldKind::Password;
+            r.asked = true;
+            r.write_note();
+            // No need to find out what the password is.
+            r.live.take_if(|_| r.secret)
+        });
+        drop(live);
+        field
+    }
+
+    fn ask_field(&self) -> Field {
+        // On the lock screen the answer would be about its own password field.
+        if self.desktop.front().is_none_or(|f| f.shell) {
+            return Field::default();
+        }
+        PATIENCE.iter().find_map(|p| self.desktop.field(*p)).unwrap_or_default()
+    }
+
+    /// Whether the words are meant for a password field, waiting for the first
+    /// answer if there is none yet.
+    fn is_secret(&self, id: u64) -> bool {
+        let end = Instant::now() + Duration::from_secs(4);
+        loop {
+            match self.records.with(id, |r| (r.asked, r.secret)) {
+                None => return false,
+                Some((_, true)) => return true,
+                Some((true, false)) => return false,
+                Some(_) if Instant::now() > end => return false,
+                Some(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+    }
+
+    /// Removes everything about a session that has been kept so far.
+    fn erase(&self, id: u64) {
+        let Some((entry, clip, file)) = self.records.with(id, |r| {
+            r.audio_kept = false;
+            r.after.clear();
+            r.result = None;
+            (r.entry_id.clone(), r.clip.take(), r.file.take())
+        }) else {
+            return;
+        };
+        if let Some(store) = self.store() {
+            let _ = store.delete_history(&[entry]);
+        }
+        for path in clip.map(|c| c.path).into_iter().chain(file) {
+            mic::erase(&path);
+        }
     }
 
     fn hints(&self, settings: &Settings) -> Hints {
@@ -199,7 +283,10 @@ impl Core {
                 self.ui.level(&level);
                 let n = self.levels.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if id != 0 && n % 12 == 0 {
-                    let text = self.records.with(id, |r| r.live.as_ref().map(Live::partial)).flatten();
+                    let text = self
+                        .records
+                        .with(id, |r| r.live.as_ref().filter(|_| r.asked && !r.secret).map(Live::partial))
+                        .flatten();
                     if let Some(text) = text.filter(|t| !t.is_empty()) {
                         self.ui.partial(&text);
                     }
@@ -228,6 +315,12 @@ impl Core {
                 RecorderEvent::LimitReached => session.send(Event::Finish),
                 RecorderEvent::NearLimit { .. } | RecorderEvent::Level(_) => {}
             },
+            MicNews::File(path) => {
+                self.records.with(id, |r| {
+                    r.file = Some(path);
+                    r.write_note();
+                });
+            }
             MicNews::Failed(e) => {
                 self.records.0.lock().remove(&id);
                 session.send(Event::MicFailed { id, notice: notice_for(&e, None) });
@@ -242,10 +335,15 @@ impl Core {
                 };
                 let known = self.records.with(id, |r| r.clip = Some(Clip::from(&clip))).is_some();
                 if !known {
-                    return clip.delete();
+                    return mic::erase(&clip.path);
                 }
                 if shelved {
-                    self.save_cancelled(id);
+                    // Asks the app first, which the microphone must not wait for.
+                    let core = self.clone();
+                    return spawn("cancelled", move || {
+                        core.save_cancelled(id);
+                        core.session().send(Event::Clip { id, ms });
+                    });
                 }
                 session.send(Event::Clip { id, ms });
             }
@@ -265,6 +363,10 @@ impl Core {
         };
         let Some(clip) = clip else { return fail(internal()) };
         let settings = self.settings();
+
+        if self.is_secret(id) || (mode == Mode::Command && self.look(id).kind == FieldKind::Password) {
+            return self.session().send(Event::Ready { tag });
+        }
 
         // The selection is read now, while the app is still in front.
         let selection = (mode == Mode::Command).then(|| self.when_keys_are_free(|| self.read_selection()));
@@ -306,6 +408,9 @@ impl Core {
         } else {
             self.compose(tag, &raw, front.as_ref(), &settings)
         };
+        if self.is_secret(id) {
+            return self.session().send(Event::Ready { tag });
+        }
         if composed.text.is_empty() && !composed.press_enter {
             self.records.with(id, |r| r.result = Some(composed));
             let notice = Notice::new(NoticeCode::NothingHeard, "There were no words to write. Try again.");
@@ -369,7 +474,8 @@ impl Core {
             && !snippet
             && !known.terminal
             && count_words(&out.text) >= 4;
-        if !wanted {
+        // The person may have moved to a password field while talking.
+        if !wanted || self.look(tag.id).kind == FieldKind::Password {
             return out;
         }
         self.session().send(Event::Polishing { tag });
@@ -467,6 +573,10 @@ impl Core {
             return;
         };
         let outcome = match how {
+            _ if self.is_secret(id) => {
+                self.erase(id);
+                if how == Delivery::Keep { Outcome::Kept } else { password_field() }
+            }
             Delivery::Keep => {
                 self.save(id, Status::Ok, None, None);
                 self.count(&composed, ms);
@@ -493,15 +603,10 @@ impl Core {
         let front = self.desktop.front();
         let known = self.known(front.as_ref(), &settings);
         let name = front.as_ref().filter(|f| !f.shell).map(|_| known.name.clone());
-        let field = self.desktop.field();
+        let field = self.look(id);
         if field.kind == FieldKind::Password {
-            // I9: nothing about this session is stored or shown.
-            self.drop_audio(id);
-            return Ok(Outcome::Copied(Copy {
-                text: String::new(),
-                entry_id: String::new(),
-                reason: CopiedReason::PasswordField,
-            }));
+            self.erase(id);
+            return Ok(password_field());
         }
         let problem = if let Some((app, _)) = &c.replaces {
             // M6: the text to replace has to be where it was.
@@ -583,7 +688,7 @@ impl Core {
         let result = self.when_keys_are_free(|| {
             let front = self.desktop.front();
             let known = self.known(front.as_ref(), &settings);
-            let reason = match (&front, self.desktop.field().kind) {
+            let reason = match (&front, self.ask_field().kind) {
                 (_, FieldKind::Password) => Some(CopiedReason::PasswordField),
                 (Some(f), _) if f.elevated => Some(CopiedReason::ElevatedWindow),
                 (Some(f), _) if f.shell => Some(CopiedReason::NoTextField),
@@ -635,7 +740,7 @@ impl Core {
     /// string if nothing is kept.
     fn save(&self, id: u64, status: Status, app: Option<String>, error: Option<&str>) -> String {
         let settings = self.settings();
-        if settings.history.keep == Keep::Never {
+        if settings.history.keep == Keep::Never || self.is_secret(id) {
             return String::new();
         }
         let Some((mut entry, path)) = self.records.with(id, |r| {
@@ -687,6 +792,9 @@ impl Core {
     /// Moves a recording to the folder for history, where recovery after a
     /// crash does not look.
     fn keep_audio(&self, id: u64, entry: &str, from: PathBuf) -> PathBuf {
+        // From here on it belongs to an entry, and the note has done its work.
+        let _ = std::fs::remove_file(mic::private_note(&from));
+        self.records.with(id, |r| r.file = None);
         let to = self.paths.audio.join(format!("{entry}.wav"));
         if from == to || std::fs::rename(&from, &to).is_err() {
             return from;
@@ -700,6 +808,9 @@ impl Core {
     }
 
     fn save_cancelled(&self, id: u64) {
+        if self.look(id).kind == FieldKind::Password || self.is_secret(id) {
+            return;
+        }
         if !self.save(id, Status::Cancelled, None, None).is_empty() {
             self.ui.history_changed();
         }
@@ -717,26 +828,29 @@ impl Core {
         }
     }
 
-    fn drop_audio(&self, id: u64) {
-        let clip = self.records.with(id, |r| {
-            r.audio_kept = false;
-            r.after.clear();
-            r.clip.take()
-        });
-        if let Some(clip) = clip.flatten() {
-            remove(&clip.path);
-        }
-    }
-
     fn forget(&self, id: u64) {
         let Some(r) = self.records.0.lock().remove(&id) else { return };
         if let Some(clip) = r.clip.filter(|_| !r.audio_kept) {
-            remove(&clip.path);
+            mic::erase(&clip.path);
+        }
+    }
+
+    /// Deletes what a crash left behind of passwords, before anyone hears it.
+    fn erase_private(&self) {
+        let Ok(files) = std::fs::read_dir(&self.paths.recordings) else { return };
+        for note in files.flatten().map(|e| e.path()) {
+            if note.extension().is_some_and(|e| e == "private") {
+                for end in ["wav.part", "wav"] {
+                    let _ = std::fs::remove_file(note.with_extension(end));
+                }
+                mic::erase(&note.with_extension("wav"));
+            }
         }
     }
 
     /// Puts recordings that a crash left behind into history (S20).
     pub(crate) fn recover(&self) {
+        self.erase_private();
         let Some(store) = self.store() else { return };
         let found = match uttered_engine::recover_recordings(&self.paths.recordings) {
             Ok(f) => f,
@@ -744,7 +858,8 @@ impl Core {
         };
         let settings = self.settings();
         let mut n = 0;
-        for r in found {
+        // Of a password, and Windows would not delete it a moment ago.
+        for r in found.into_iter().filter(|r| !mic::private_note(&r.path).exists()) {
             let ms = r.duration.as_millis() as u64;
             if settings.history.keep == Keep::Never || ms < WORTH_AN_ENTRY {
                 remove(&r.path);
@@ -822,6 +937,11 @@ impl Core {
             tone::play(s, settings.sound_volume as f32);
         }
     }
+}
+
+/// I9: says why nothing was inserted, and nothing else.
+fn password_field() -> Outcome {
+    Outcome::Copied(Copy { text: String::new(), entry_id: String::new(), reason: CopiedReason::PasswordField })
 }
 
 /// The shortcut keys went down again before the text could go in.

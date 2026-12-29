@@ -3,6 +3,7 @@
 //! system; tests use their own.
 
 use crate::model::CopiedReason;
+use std::time::Duration;
 
 /// The app in front.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -105,8 +106,9 @@ pub trait Desktop: Send + Sync {
     /// Called once, before anything else.
     fn watch_keys(&self, _in_use: KeysInUse) {}
     fn front(&self) -> Option<FrontApp>;
-    /// Answers within about 200 ms, or with `Field::default()`.
-    fn field(&self) -> Field;
+    /// `None` if the app gave no answer in that time. Asking again, with more
+    /// patience, often works: browsers prepare their answers on the first question.
+    fn field(&self, patience: Duration) -> Option<Field>;
     /// Puts `text` where the cursor is with one paste.
     fn paste(&self, text: &str, options: PasteOptions) -> Result<(), PasteError>;
     fn press_enter(&self) -> Result<(), PasteError>;
@@ -135,8 +137,8 @@ impl Desktop for Nowhere {
     fn front(&self) -> Option<FrontApp> {
         None
     }
-    fn field(&self) -> Field {
-        Field::default()
+    fn field(&self, _patience: Duration) -> Option<Field> {
+        Some(Field::default())
     }
     fn paste(&self, _text: &str, _options: PasteOptions) -> Result<(), PasteError> {
         self.press_enter()

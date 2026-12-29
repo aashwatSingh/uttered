@@ -11,13 +11,17 @@ use windows::core::Interface;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::UI::Accessibility::*;
 
-const LIMIT: Duration = Duration::from_millis(220);
+/// For the selection, which can be long.
+const LIMIT: Duration = Duration::from_millis(660);
+/// When UI Automation itself gives up on an app.
+const APP_LIMIT: u32 = 1_500;
 /// Characters read on each side of the cursor.
 const BEFORE: i32 = 80;
 const AFTER: i32 = 40;
 
 enum Question {
-    Field(Sender<Field>),
+    /// `None`: the app answered with an error.
+    Field(Sender<Option<Field>>),
     /// `None`: the app does not tell.
     Selection(Sender<Option<String>>),
 }
@@ -47,12 +51,12 @@ impl Uia {
         }
     }
 
-    pub fn field(&self) -> Field {
-        self.ask(Question::Field, LIMIT).unwrap_or_default()
+    pub fn field(&self, patience: Duration) -> Option<Field> {
+        self.ask(Question::Field, patience).flatten()
     }
 
     pub fn selection(&self) -> Option<String> {
-        self.ask(Question::Selection, LIMIT * 3).flatten()
+        self.ask(Question::Selection, LIMIT).flatten()
     }
 }
 
@@ -65,14 +69,13 @@ fn start() -> Sender<Question> {
             Err(e) => return log::warn!("uia: {e}"),
         };
         if let Ok(two) = uia.cast::<IUIAutomation2>() {
-            let ms = LIMIT.as_millis() as u32;
-            let _ = two.SetConnectionTimeout(ms);
-            let _ = two.SetTransactionTimeout(ms);
+            let _ = two.SetConnectionTimeout(APP_LIMIT);
+            let _ = two.SetTransactionTimeout(APP_LIMIT);
         }
         for q in rx {
             match q {
                 Question::Field(reply) => {
-                    let _ = reply.send(field(&uia).unwrap_or_default());
+                    let _ = reply.send(field(&uia).ok());
                 }
                 Question::Selection(reply) => {
                     let _ = reply.send(selection(&uia).ok().flatten());
@@ -182,7 +185,7 @@ mod tests {
     fn asking_never_takes_long() {
         let uia = Uia::default();
         let t = std::time::Instant::now();
-        let _ = uia.field();
+        let _ = uia.field(Duration::from_millis(200));
         assert!(t.elapsed() < Duration::from_millis(600), "{:?}", t.elapsed());
     }
 }

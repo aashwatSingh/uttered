@@ -4,7 +4,7 @@
 
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use uttered_core::app::{Core, Options, Paths, Ui};
@@ -31,6 +31,9 @@ struct Room {
     enters: Mutex<u32>,
     refuse: Mutex<Option<CopiedReason>>,
     selected: Mutex<String>,
+    /// Questions about the field that the app will not answer in time.
+    silent: AtomicU32,
+    asked: Mutex<Vec<Duration>>,
     /// The shortcut keys are down, as the system sees it.
     keys_down: AtomicBool,
     in_use: OnceLock<KeysInUse>,
@@ -65,8 +68,14 @@ impl Desktop for Room {
     fn front(&self) -> Option<FrontApp> {
         Some(self.front.lock().clone())
     }
-    fn field(&self) -> Field {
-        self.field.lock().clone()
+    fn field(&self, patience: Duration) -> Option<Field> {
+        self.asked.lock().push(patience);
+        if self.silent.load(SeqCst) > 0 {
+            self.silent.fetch_sub(1, SeqCst);
+            std::thread::sleep(patience);
+            return None;
+        }
+        Some(self.field.lock().clone())
     }
     fn paste(&self, text: &str, options: PasteOptions) -> Result<(), PasteError> {
         let gate = self.gate.lock().take();
@@ -246,6 +255,144 @@ fn a_password_field_leaves_no_trace() {
     s.send(Event::Press(Slot::PasteLast));
     std::thread::sleep(Duration::from_millis(200));
     assert!(s.room.pasted.lock().is_empty(), "nor can it be pasted later");
+}
+
+const SECRET: &str = "correct horse battery staple number nine";
+
+impl Stage {
+    /// Nothing of a password may be anywhere: not in history, on the
+    /// clipboard, on the screen, in the database files or in a sound file.
+    fn check_no_trace(&self, path: &str) {
+        self.send(Event::Dismiss);
+        until(&format!("quiet after {path}"), || self.core.session().state() == SessionState::Idle);
+        assert!(self.sounds().is_empty(), "{path}: {:?}", self.sounds());
+        assert!(self.history().is_empty(), "{path}: {:?}", self.history());
+        assert!(self.room.pasted.lock().is_empty() && self.room.copied.lock().is_empty(), "{path}");
+        for s in self.seen.states.lock().iter() {
+            let shown = serde_json::to_string(s).unwrap().to_lowercase();
+            assert!(!shown.contains("horse"), "{path}: {shown}");
+        }
+        for file in ["uttered.db", "uttered.db-wal"] {
+            let bytes = std::fs::read(self.dir.path().join(file)).unwrap_or_default();
+            assert!(!bytes.windows(5).any(|w| w.eq_ignore_ascii_case(b"horse")), "{path}: {file}");
+        }
+        self.send(Event::Press(Slot::PasteLast));
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(self.room.pasted.lock().is_empty(), "{path}: it can be pasted later");
+    }
+
+    fn talk(&self, slot: Slot, text: &str) {
+        self.seen.states.lock().clear();
+        *self.says.lock() = text.into();
+        self.send(Event::Press(slot));
+        self.wait("listening", |s| matches!(s, SessionState::Listening { .. }));
+        std::thread::sleep(Duration::from_millis(900));
+    }
+}
+
+/// I9 holds on every way a session can end.
+#[test]
+fn a_password_is_never_kept_whatever_happens() {
+    let paths: [(&str, fn(&Stage)); 5] = [
+        ("inserting", |s| s.send(Event::Release(Slot::Hold))),
+        ("Escape", |s| s.send(Event::Press(Slot::Cancel))),
+        ("a lost microphone", |s| s.send(Event::MicLost { id: 1 })),
+        ("a locked screen", |s| s.send(Event::Away)),
+        ("a failure", |s| {
+            *s.says.lock() = String::new();
+            s.send(Event::Release(Slot::Hold));
+        }),
+    ];
+    for (name, end) in paths {
+        let s = stage();
+        s.room.field.lock().kind = FieldKind::Password;
+        s.talk(Slot::Hold, SECRET);
+        end(&s);
+        until("it ended", || !s.core.session().state().label().contains("listening"));
+        std::thread::sleep(Duration::from_millis(600));
+        s.check_no_trace(name);
+    }
+}
+
+#[test]
+fn a_password_is_never_sent_to_the_ai() {
+    let (url, seen) = provider("Correct horse battery staple number nine.", 0);
+    for (slot, moves_there) in [(Slot::Hold, false), (Slot::Hold, true), (Slot::Command, false)] {
+        let s = stage();
+        s.use_provider(&url);
+        s.core.update_settings(&serde_json::json!({ "polish": { "enabled": true } })).unwrap();
+        if !moves_there {
+            s.room.field.lock().kind = FieldKind::Password;
+        }
+        s.talk(slot, SECRET);
+        // The person clicks into the password box while talking.
+        s.room.field.lock().kind = FieldKind::Password;
+        s.send(Event::Release(slot));
+        s.wait("told", |x| matches!(x, SessionState::Copied { reason: CopiedReason::PasswordField, .. }));
+        s.check_no_trace("polish");
+        assert!(seen.lock().is_empty(), "{slot:?}: the provider got {:?}", seen.lock());
+    }
+}
+
+/// Once a session is known to be about a password, it stays that way.
+#[test]
+fn a_password_stays_one_when_the_focus_moves_on() {
+    let s = stage();
+    s.room.field.lock().kind = FieldKind::Password;
+    s.talk(Slot::Hold, SECRET);
+    s.room.field.lock().kind = FieldKind::Editable;
+    s.send(Event::Release(Slot::Hold));
+    s.wait("told", |x| matches!(x, SessionState::Copied { reason: CopiedReason::PasswordField, .. }));
+    s.check_no_trace("moving on");
+}
+
+/// Finding 7: a browser needs time for its first answer.
+#[test]
+fn a_slow_answer_is_waited_for() {
+    let s = stage();
+    s.room.field.lock().kind = FieldKind::Password;
+    s.room.silent.store(1, SeqCst);
+    s.talk(Slot::Hold, SECRET);
+    s.send(Event::Press(Slot::Cancel));
+    s.wait("cancelled", |x| matches!(x, SessionState::Cancelled { .. }));
+    std::thread::sleep(Duration::from_millis(600));
+    s.check_no_trace("a slow answer");
+    let asked = s.room.asked.lock();
+    assert!(asked[1] > asked[0] * 3, "more patience the second time: {asked:?}");
+}
+
+#[test]
+fn a_password_is_not_recovered_after_a_crash() {
+    let s = stage();
+    let recordings = s.dir.path().join("recordings");
+    let names = || -> Vec<String> {
+        std::fs::read_dir(&recordings).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect()
+    };
+    // While it is being said, a note next to the sound says what to do with it.
+    s.room.field.lock().kind = FieldKind::Password;
+    s.talk(Slot::Hold, SECRET);
+    let now = names();
+    let sound = now.iter().find(|n| n.contains(".wav")).unwrap().clone();
+    let note = now.iter().find(|n| n.ends_with(".private")).unwrap_or_else(|| panic!("no note: {now:?}")).clone();
+    let copy = |n: &str| (n.to_string(), std::fs::read(recordings.join(n)).unwrap());
+    let left_behind = [copy(&sound), copy(&note)];
+    s.send(Event::Release(Slot::Hold));
+    s.wait("told", |x| matches!(x, SessionState::Copied { reason: CopiedReason::PasswordField, .. }));
+    s.check_no_trace("the note");
+    assert!(names().is_empty(), "the note goes too: {:?}", names());
+    // An ordinary session leaves no note once the field is known.
+    s.room.field.lock().kind = FieldKind::Editable;
+    s.talk(Slot::Hold, "nothing special");
+    assert!(!names().iter().any(|n| n.ends_with(".private")), "{:?}", names());
+
+    let after_the_crash = stage_with(|dir| {
+        std::fs::create_dir_all(dir.join("recordings")).unwrap();
+        for (name, bytes) in &left_behind {
+            std::fs::write(dir.join("recordings").join(name), bytes).unwrap();
+        }
+    });
+    after_the_crash.check_no_trace("a crash");
+    assert_eq!(std::fs::read_dir(after_the_crash.dir.path().join("recordings")).unwrap().count(), 0);
 }
 
 #[test]

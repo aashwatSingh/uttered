@@ -182,8 +182,8 @@ impl Desktop for WindowsDesktop {
         }
     }
 
-    fn field(&self) -> Field {
-        self.uia.field()
+    fn field(&self, patience: Duration) -> Option<Field> {
+        self.uia.field(patience)
     }
 
     fn paste(&self, text: &str, o: PasteOptions) -> Result<(), PasteError> {
