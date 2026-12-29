@@ -1,0 +1,34 @@
+name: First start, many times
+on:
+  push:
+    branches: ["stress/**"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  start:
+    name: ${{ matrix.version }} ${{ matrix.n }}
+    runs-on: windows-2025
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["0.1.1", "0.1.2"]
+        n: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get and install
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ("${{ matrix.version }}" -eq "0.1.1") { gh release download v0.1.1 -p Uttered-Setup.exe -D dl }
+          else { gh run download 52629625317 -n windows-installer -D dl }
+          $setup = Get-ChildItem dl -Recurse -Filter Uttered-Setup.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "/S" -Wait
+          (Get-Item "$env:LOCALAPPDATA\Uttered\uttered.exe").VersionInfo.FileVersion
+      - name: Start it again and again
+        shell: pwsh
+        run: ./scripts/stress/first-start.ps1 -Exe "$env:LOCALAPPDATA\Uttered\uttered.exe" -Label "${{ matrix.version }}"
