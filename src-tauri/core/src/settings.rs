@@ -1,6 +1,6 @@
 //! Settings in one JSON file. A bad value costs that one value, not the file.
 use crate::files;
-use crate::model::{AppError, Result, Settings};
+use crate::model::{AppError, Keep, Result, Settings};
 use crate::{keychain, keys, polish};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -11,15 +11,25 @@ pub struct SettingsFile {
     path: PathBuf,
     current: Settings,
     drop_key: DropKey,
+    loaded: Loaded,
+    /// The file in place could not be read. It must be kept before writing.
+    unkept: bool,
+    /// How long history may be kept was lost, and not chosen again yet.
+    unknown: bool,
 }
 
 /// What happened while reading the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Loaded {
     Fine,
-    /// The file could not be read. It was moved aside and defaults are used.
+    /// The file made no sense. It was moved aside and defaults are used.
     Damaged,
+    /// The file is there but cannot be read now. It stays, and defaults are used.
+    Unreadable,
 }
+
+/// Written next to the settings while `unknown` is true.
+const PAUSED: &str = "historyPaused";
 
 impl SettingsFile {
     pub fn open(path: impl Into<PathBuf>) -> (Self, Loaded) {
@@ -28,8 +38,38 @@ impl SettingsFile {
 
     fn open_with(path: impl Into<PathBuf>, drop_key: DropKey) -> (Self, Loaded) {
         let path = path.into();
-        let (current, loaded) = load(&path);
-        (Self { path, current, drop_key }, loaded)
+        let mut waits = [50, 150, 300, 500].into_iter();
+        let found = loop {
+            let found = load(&path);
+            match waits.next().filter(|_| found.loaded == Loaded::Unreadable) {
+                Some(ms) => std::thread::sleep(std::time::Duration::from_millis(ms)),
+                None => break found,
+            }
+        };
+        let Found { settings, loaded, unkept, unknown } = found;
+        (Self { path, current: settings, drop_key, loaded: loaded.clone(), unkept, unknown }, loaded)
+    }
+
+    /// After damage nobody knows how long history may be kept. Then nothing new
+    /// is kept until the person has chosen again. Returns what to tell them.
+    ///
+    /// What is in history already was kept with their consent, so the caller
+    /// must not tidy or clear anything while [`Self::history_paused`] is true.
+    pub fn pause_history(&mut self) -> Option<String> {
+        if !self.unknown {
+            return None;
+        }
+        self.current.history.keep = Keep::Never;
+        let why = match self.loaded {
+            Loaded::Fine => "",
+            Loaded::Damaged => "The settings file was damaged, so Uttered went back to the defaults. The old file was kept. ",
+            Loaded::Unreadable => "Uttered could not read its settings file, so it uses the defaults for now. ",
+        };
+        Some(format!("{why}Nothing new is saved to History until you choose in settings how long to keep it."))
+    }
+
+    pub fn history_paused(&self) -> bool {
+        self.unknown
     }
 
     pub fn get(&self) -> &Settings {
@@ -40,6 +80,7 @@ impl SettingsFile {
     /// If AI polish would go to somebody else, it is turned off and the key is
     /// removed first, so the new host never gets the old one's key (V7).
     pub fn patch(&mut self, patch: &Value) -> Result<Settings> {
+        self.look_again();
         let mut next = self.current.clone();
         overlay(&mut next, patch).map_err(|path| {
             AppError::new("badSetting", format!("The setting \"{path}\" cannot have that value."))
@@ -66,23 +107,52 @@ impl SettingsFile {
             // Even if saving fails: the key is gone.
             self.current.polish.has_key = false;
         }
-        self.store(next)
+        let unknown = self.unknown && patch.pointer("/history/keep").is_none();
+        self.store(next, unknown)
     }
 
     pub fn set_has_key(&mut self, has_key: bool) -> Result<Settings> {
+        self.look_again();
         let mut next = self.current.clone();
         next.polish.has_key = has_key;
-        self.store(next)
+        self.store(next, self.unknown)
     }
 
-    fn store(&mut self, next: Settings) -> Result<Settings> {
-        if next != self.current {
-            let json = serde_json::to_vec_pretty(&next).expect("settings are plain data");
+    /// The file may only have been blocked for a while. Then it counts after all.
+    fn look_again(&mut self) {
+        if !self.unkept {
+            return;
+        }
+        let found = load(&self.path);
+        if found.loaded == Loaded::Fine && self.path.exists() {
+            log::info!("settings: the file can be read again");
+            let has_key = self.current.polish.has_key;
+            (self.current, self.unknown, self.unkept) = (found.settings, found.unknown, false);
+            self.current.polish.has_key = has_key;
+        }
+    }
+
+    fn store(&mut self, next: Settings, unknown: bool) -> Result<Settings> {
+        if next != self.current || unknown != self.unknown {
+            if self.unkept {
+                match files::set_aside(&self.path) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        log::error!("settings: cannot keep the old file: {e}");
+                        return Err(AppError::new("disk", "The settings file cannot be used right now, so nothing was saved. Restart Uttered, then try again."));
+                    }
+                    _ => self.unkept = false,
+                }
+            }
+            let mut json = serde_json::to_value(&next).expect("settings are plain data");
+            if unknown {
+                json[PAUSED] = true.into();
+            }
+            let json = serde_json::to_vec_pretty(&json).expect("settings are plain data");
             files::write_atomic(&self.path, &json).map_err(|e| {
                 log::error!("settings: {e}");
                 AppError::new("disk", "The settings could not be saved. Check that the disk is not full.")
             })?;
-            self.current = next;
+            (self.current, self.unknown) = (next, unknown);
         }
         Ok(self.current.clone())
     }
@@ -98,33 +168,53 @@ fn check_shortcuts(s: &Settings) -> Result<()> {
     Ok(())
 }
 
-fn load(path: &Path) -> (Settings, Loaded) {
-    let mut settings = Settings::default();
+struct Found {
+    settings: Settings,
+    loaded: Loaded,
+    unkept: bool,
+    unknown: bool,
+}
+
+fn load(path: &Path) -> Found {
+    let nothing = |loaded, unkept, unknown| Found { settings: Settings::default(), loaded, unkept, unknown };
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (settings, Loaded::Fine),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // Either new, or nothing was written since the last one was damaged.
+            return nothing(Loaded::Fine, false, was_set_aside(path));
+        }
         Err(e) => {
             log::error!("settings: cannot read: {e}");
-            return (settings, Loaded::Damaged);
+            return nothing(Loaded::Unreadable, true, true);
         }
     };
-    let value = match serde_json::from_slice::<Value>(&bytes) {
+    let mut value = match serde_json::from_slice::<Value>(&bytes) {
         Ok(v) if v.is_object() => v,
         _ => {
             log::error!("settings: the file is damaged");
-            let _ = files::set_aside(path);
-            return (settings, Loaded::Damaged);
+            return nothing(Loaded::Damaged, files::set_aside(path).is_err(), true);
         }
     };
+    let paused = value.as_object_mut().and_then(|v| v.remove(PAUSED));
+    let mut unknown = paused.is_some_and(|p| p != false);
+    let mut settings = Settings::default();
     for (key, bad) in leaves(&value) {
         let before = settings.clone();
         if overlay(&mut settings, &wrap(&key, bad)).is_err() {
             log::warn!("settings: ignored a bad value for {}", key.join("."));
             settings = before;
+            // The defaults keep everything, which may not be what was chosen.
+            unknown |= matches!(key.join(".").as_str(), "history" | "history.keep" | "history.keepAudio");
         }
     }
     tidy(&mut settings);
-    (settings, Loaded::Fine)
+    Found { settings, loaded: Loaded::Fine, unkept: false, unknown }
+}
+
+fn was_set_aside(path: &Path) -> bool {
+    let Some(name) = path.file_name().map(|n| format!("{}.damaged-", n.to_string_lossy())) else { return false };
+    let files = path.parent().and_then(|folder| std::fs::read_dir(folder).ok());
+    files.is_some_and(|all| all.flatten().any(|f| f.file_name().to_string_lossy().starts_with(&name)))
 }
 
 /// Every value in the file with its path. Lists count as one value.
@@ -182,7 +272,7 @@ fn tidy(s: &mut Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Shortcuts, Theme};
+    use crate::model::{Keep, Shortcuts, Theme};
     use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     use std::sync::Arc;
@@ -220,7 +310,6 @@ mod tests {
         assert_eq!(s.polish.timeout_ms, 1_000);
         assert_eq!(s.shortcuts.hold, "F8");
         assert_eq!(s.shortcuts.command, Shortcuts::default().command);
-        assert_eq!(s.history, Settings::default().history);
         assert_eq!(s.microphone_id.as_deref(), Some("usb"));
     }
 
@@ -332,5 +421,121 @@ mod tests {
         // An address from an older version is refused when it is used. Other settings still work.
         let (_d, mut s, _) = with_polish(json!({"enabled":true,"provider":"custom","baseUrl":"http://10.0.0.1","model":"m"}));
         s.patch(&json!({"theme":"dark"})).unwrap();
+    }
+
+    const THEIRS: &str = r#"{"theme":"dark","sounds":false,"history":{"keep":"24h","keepAudio":false}}"#;
+
+    /// A folder in its place cannot be read as a file, whoever tries.
+    fn blocked() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::create_dir(&path).unwrap();
+        (dir, path)
+    }
+
+    fn unblock(path: &Path) {
+        std::fs::remove_dir(path).unwrap();
+        std::fs::write(path, THEIRS).unwrap();
+    }
+
+    fn set_aside(dir: &Path) -> Vec<PathBuf> {
+        let all = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+        all.filter(|p| p.to_string_lossy().contains(".damaged-")).collect()
+    }
+
+    #[test]
+    fn a_file_that_is_blocked_for_a_moment_is_read_after_all() {
+        let (dir, path) = blocked();
+        let later = path.clone();
+        let other = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            unblock(&later);
+        });
+        let (s, l) = SettingsFile::open(&path);
+        other.join().unwrap();
+        assert_eq!((l, s.get().theme, s.get().history.keep), (Loaded::Fine, Theme::Dark, Keep::Hours24));
+        assert!(set_aside(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_file_that_can_be_read_again_is_not_overwritten_with_defaults() {
+        let (dir, path) = blocked();
+        let (mut s, l) = SettingsFile::open(&path);
+        assert_ne!(l, Loaded::Fine);
+        unblock(&path);
+        s.patch(&json!({"soundVolume":0.25})).unwrap();
+        let (now, _) = SettingsFile::open(&path);
+        assert_eq!(now.get(), s.get());
+        assert_eq!((now.get().theme, now.get().sounds, now.get().sound_volume), (Theme::Dark, false, 0.25));
+        assert_eq!(now.get().history.keep, Keep::Hours24);
+        assert!(set_aside(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_file_that_stays_unreadable_is_kept_before_anything_is_written() {
+        let (dir, path) = blocked();
+        std::fs::write(path.join("theirs"), "x").unwrap();
+        let (mut s, _) = SettingsFile::open(&path);
+        assert!(path.is_dir(), "reading changes nothing");
+        s.patch(&json!({"theme":"dark"})).unwrap();
+        assert_eq!(SettingsFile::open(&path).0.get().theme, Theme::Dark);
+        let kept = set_aside(dir.path());
+        assert!(kept.len() == 1 && kept[0].join("theirs").exists(), "{kept:?}");
+    }
+
+    fn keep(s: &SettingsFile) -> (Keep, bool) {
+        (s.get().history.keep, s.history_paused())
+    }
+
+    #[test]
+    fn after_damage_nothing_is_kept_until_the_person_has_chosen() {
+        let (_d, path) = file(r#"{"history":{"keep":"never"},"theme":"da"#);
+        // Also when nothing was changed before the next start.
+        for _ in 0..2 {
+            let (mut s, _) = SettingsFile::open(&path);
+            assert!(s.pause_history().unwrap().contains("until you choose"));
+            assert_eq!(keep(&s), (Keep::Never, true));
+        }
+        // Another setting is no answer to this question.
+        let (mut s, _) = SettingsFile::open(&path);
+        s.pause_history();
+        s.patch(&json!({"theme":"dark","history":{"keepAudio":false}})).unwrap();
+        let (mut s, l) = SettingsFile::open(&path);
+        assert!(l == Loaded::Fine && s.pause_history().is_some());
+        assert_eq!(keep(&s), (Keep::Never, true));
+
+        s.patch(&json!({"history":{"keep":"forever"}})).unwrap();
+        assert_eq!(keep(&s), (Keep::Forever, false));
+        let (mut s, _) = SettingsFile::open(&path);
+        assert_eq!((s.pause_history(), keep(&s)), (None, (Keep::Forever, false)));
+    }
+
+    #[test]
+    fn choosing_never_is_a_choice_too() {
+        let (_d, path) = file("");
+        let (mut s, _) = SettingsFile::open(&path);
+        s.pause_history();
+        s.patch(&json!({"history":{"keep":"never"}})).unwrap();
+        assert_eq!(keep(&s), (Keep::Never, false));
+        assert_eq!(keep(&SettingsFile::open(&path).0), (Keep::Never, false));
+    }
+
+    #[test]
+    fn only_a_lost_choice_pauses_history() {
+        for (text, lost) in [
+            ("{}", false),
+            (r#"{"theme":"purple"}"#, false),
+            (THEIRS, false),
+            (r#"{"history":{"keep":"24h","fromTheFuture":1}}"#, false),
+            (r#"{"history":7}"#, true),
+            (r#"{"history":{"keep":"a while"}}"#, true),
+            (r#"{"history":{"keep":"24h","keepAudio":"no"}}"#, true),
+            ("\0\0\0\0", true),
+        ] {
+            let (_d, path) = file(text);
+            assert_eq!(SettingsFile::open(&path).0.pause_history().is_some(), lost, "{text:?}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(SettingsFile::open(dir.path().join("settings.json")).0.pause_history(), None, "the first start ever");
     }
 }
