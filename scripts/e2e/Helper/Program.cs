@@ -26,6 +26,8 @@ internal static class Program
     private static readonly List<object> seen = new List<object>();
     private static Thread watcher;
 
+    private static Form backdrop;
+
     [STAThread]
     private static void Main()
     {
@@ -119,9 +121,120 @@ internal static class Program
             case "watchStart": StartWatch(); return true;
             case "watchStop": watching = false; watcher?.Join(); lock (seen) return seen.ToArray();
             case "screenshot": Screenshot(Str(r, "path")); return true;
+            case "windows": return Windows(r.GetProperty("pid").GetInt32());
+            case "focusClass": return FocusClass(Str(r, "className"));
+            case "close": PostMessage((IntPtr)r.GetProperty("hwnd").GetInt64(), 0x0010, IntPtr.Zero, IntPtr.Zero); return true;
+            case "backdrop": { var on = r.GetProperty("on").GetBoolean(); return Ui(() => Backdrop(on)); }
+            case "paint": return Paint(Int(r, "x"), Int(r, "y"), Int(r, "w"), Int(r, "h"), Str(r, "path"));
+            case "click": Click(Int(r, "x"), Int(r, "y")); return true;
+            case "setImage": return Ui(() => { using var image = TestImage(); Clipboard.SetImage(image); return true; });
+            case "checkImage": return Ui(CheckImage);
             case "speak": return Speak(Str(r, "path"), Str(r, "text"));
             default: throw new InvalidOperationException("unknown command " + cmd);
         }
+    }
+
+    private static int Int(JsonElement r, string name) => (int)Math.Round(r.GetProperty(name).GetDouble());
+
+    // Every top-level window of one process, with what a person would see of it.
+    private static object Windows(int pid)
+    {
+        var list = new List<object>();
+        EnumWindows((h, p) =>
+        {
+            if (GetPid(h) != pid) return true;
+            var title = new StringBuilder(256);
+            GetWindowText(h, title, 256);
+            GetWindowRect(h, out var r);
+            DwmGetWindowAttribute(h, 14, out var cloaked, 4);
+            var work = Screen.FromHandle(h).WorkingArea;
+            var screen = Screen.FromHandle(h).Bounds;
+            list.Add(new Dictionary<string, object>
+            {
+                ["hwnd"] = h.ToInt64(),
+                ["title"] = title.ToString(),
+                ["visible"] = IsWindowVisible(h) && cloaked == 0 && !IsIconic(h),
+                ["focused"] = GetForegroundWindow() == h,
+                ["x"] = r.Left, ["y"] = r.Top, ["w"] = r.Right - r.Left, ["h"] = r.Bottom - r.Top,
+                ["workBottom"] = work.Bottom, ["screenWidth"] = screen.Width, ["screenHeight"] = screen.Height,
+                ["noActivate"] = (GetWindowLong(h, -20) & 0x08000000) != 0,
+            });
+            return true;
+        }, IntPtr.Zero);
+        return list;
+    }
+
+    private static object FocusClass(string className)
+    {
+        for (int i = 0; i < 150; i++)
+        {
+            var found = IntPtr.Zero;
+            EnumWindows((h, p) => { if (IsWindowVisible(h) && ClassName(h) == className) found = h; return true; }, IntPtr.Zero);
+            if (found != IntPtr.Zero)
+            {
+                Force(found);
+                Thread.Sleep(200);
+                if (GetForegroundWindow() == found) return found.ToInt64();
+            }
+            Thread.Sleep(200);
+        }
+        throw new InvalidOperationException("no focusable window of class " + className);
+    }
+
+    // A white sheet behind everything, so that a dark pill cannot be mistaken for a dark desktop.
+    private static bool Backdrop(bool on)
+    {
+        if (!on) { backdrop?.Close(); backdrop = null; return true; }
+        backdrop = new Form { Text = "Uttered test backdrop", FormBorderStyle = FormBorderStyle.None, BackColor = Color.White, ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Bounds = Screen.PrimaryScreen.WorkingArea };
+        backdrop.Show();
+        form.BringToFront();
+        return true;
+    }
+
+    // Counts the pixels of a rectangle that have the colour of the bar's pill.
+    private static object Paint(int x, int y, int w, int h, string path)
+    {
+        using var image = new Bitmap(Math.Max(1, w), Math.Max(1, h));
+        using (var g = Graphics.FromImage(image)) g.CopyFromScreen(x, y, 0, 0, image.Size);
+        image.Save(path, ImageFormat.Png);
+        int dark = 0;
+        for (int i = 0; i < image.Width; i++)
+            for (int j = 0; j < image.Height; j++)
+            {
+                var c = image.GetPixel(i, j);
+                if (Math.Abs(c.R - 23) <= 8 && Math.Abs(c.G - 20) <= 8 && Math.Abs(c.B - 29) <= 8) dark++;
+            }
+        return dark;
+    }
+
+    private static void Click(int x, int y)
+    {
+        SetCursorPos(x, y);
+        Thread.Sleep(250);
+        foreach (var flags in new uint[] { 0x0002, 0x0004 })
+        {
+            var input = new[] { new INPUT { type = 0, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = flags } } } };
+            SendInput(1, input, Marshal.SizeOf<INPUT>());
+            Thread.Sleep(60);
+        }
+        Thread.Sleep(100);
+        SetCursorPos(Screen.PrimaryScreen.Bounds.Width - 20, 20);
+    }
+
+    private static Bitmap TestImage()
+    {
+        var image = new Bitmap(37, 23);
+        using var g = Graphics.FromImage(image);
+        g.Clear(Color.FromArgb(255, 12, 200, 90));
+        return image;
+    }
+
+    private static bool CheckImage()
+    {
+        if (!Clipboard.ContainsImage()) return false;
+        using var image = new Bitmap(Clipboard.GetImage());
+        var c = image.GetPixel(5, 5);
+        return image.Width == 37 && image.Height == 23 && c.R == 12 && c.G == 200 && c.B == 90;
     }
 
     // Writes 16 kHz mono speech made by the Windows voice, so the expected words are known.
@@ -285,6 +398,13 @@ internal static class Program
     [StructLayout(LayoutKind.Explicit)] private struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
     [StructLayout(LayoutKind.Sequential)] private struct INPUT { public uint type; public InputUnion u; }
 
+    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out RECT rect);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr window, int index);
+    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
     private delegate bool EnumProc(IntPtr window, IntPtr param);
     [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, INPUT[] inputs, int size);
     [DllImport("user32.dll")] private static extern uint MapVirtualKey(uint code, uint type);

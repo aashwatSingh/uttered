@@ -11,7 +11,7 @@
 // debugging port.
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { appendFileSync, copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const args = Object.fromEntries(
@@ -55,13 +55,18 @@ function win(cmd, extra = {}) {
 // --- results ----------------------------------------------------------------
 const results = [];
 const timings = [];
+let appLog = "";
+const LOST_KEY = /a key-up was missed/;
 function check(condition, message) {
   if (!condition) throw new Error(message);
 }
-async function test(name, body) {
+async function test(name, body, { lostKeysExpected = false } = {}) {
   const started = Date.now();
+  const logged = appLog.length;
   try {
     const detail = await body();
+    await sleep(100);
+    check(lostKeysExpected || !LOST_KEY.test(appLog.slice(logged)), 'the app log says "a key-up was missed"');
     results.push({ name, status: "pass", detail: detail || "", ms: Date.now() - started });
   } catch (error) {
     results.push({ name, status: "fail", detail: String(error.message || error), ms: Date.now() - started });
@@ -160,35 +165,89 @@ async function appTests() {
   const use = (which) => copyFileSync(wav[which], wav.live);
   use("a");
 
-  const app = spawn(resolve(args.app), [], {
-    env: {
-      ...process.env,
-      UTTERED_FAKE_AUDIO: wav.live,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
-      RUST_BACKTRACE: "1",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let appLog = "";
-  app.stdout.on("data", (d) => (appLog += d));
-  app.stderr.on("data", (d) => (appLog += d));
-
+  const env = {
+    ...process.env,
+    UTTERED_FAKE_AUDIO: wav.live,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
+    RUST_BACKTRACE: "1",
+  };
+  let app;
   let browser;
   let main;
+  let bar;
   const pages = () => browser.contexts().flatMap((c) => c.pages());
   const invoke = (command, payload) =>
     main.evaluate(([c, p]) => window.__TAURI_INTERNALS__.invoke(c, p), [command, payload]);
 
+  async function launch() {
+    app = spawn(resolve(args.app), [], { env, stdio: ["ignore", "pipe", "pipe"] });
+    app.stdout.on("data", (d) => (appLog += d));
+    app.stderr.on("data", (d) => (appLog += d));
+    browser = await waitFor(
+      "the debugging port",
+      () => chromium.connectOverCDP(`http://127.0.0.1:${PORT}`).catch(() => null),
+      Boolean,
+      60_000,
+    );
+    main = await waitFor("the main window", async () => pages().find((p) => !p.url().includes("bar")), Boolean);
+    bar = await waitFor("the bar page", async () => pages().find((p) => p.url().includes("bar")), Boolean);
+    await waitFor("app_info", () => invoke("app_info").catch(() => null), Boolean);
+  }
+  async function quit() {
+    await browser?.close().catch(() => {});
+    if (app && app.exitCode === null) {
+      const gone = new Promise((done) => app.once("exit", done));
+      app.kill();
+      await gone;
+    }
+    await sleep(2000);
+  }
+  const appWindows = () => win("windows", { pid: app.pid });
+  const barWindow = async () => (await appWindows()).find((w) => w.title === "Uttered bar");
+
+  // What a person would see of the bar right now.
+  async function barShows(state) {
+    const w = await barWindow();
+    check(w, `${state}: the app has no bar window`);
+    check(w.visible, `${state}: the bar window is not visible`);
+    check(w.x >= 0 && w.y >= 0 && w.x + w.w <= w.screenWidth, `${state}: the bar is off screen ${JSON.stringify(w)}`);
+    check(w.y + w.h <= w.workBottom, `${state}: the bar reaches under the taskbar ${JSON.stringify(w)}`);
+    check(!w.focused, `${state}: the bar has the focus`);
+    check(w.noActivate, `${state}: the bar can be activated`);
+    const dark = await win("paint", { x: w.x, y: w.y, w: w.w, h: w.h, path: join(out, `bar-${state}.png`) });
+    check(dark >= 2000, `${state}: the bar is not painted, ${dark} pill pixels in ${w.w}x${w.h}`);
+    return `${state} ${w.w}x${w.h}, ${dark} pill pixels`;
+  }
+  async function barRests() {
+    const w = await waitFor(
+      "the bar to rest",
+      barWindow,
+      (b) => !b || !b.visible || b.h <= 60 * (b.screenHeight > 1500 ? 2 : 1),
+      15_000,
+    );
+    return w?.visible ? `resting ${w.w}x${w.h}` : "gone";
+  }
+  async function clickBar(selector) {
+    const target = bar.locator(selector).first();
+    await target.waitFor({ state: "visible", timeout: 5000 });
+    await sleep(600); // the pill is still growing
+    const box = await target.boundingBox();
+    const ratio = await bar.evaluate(() => window.devicePixelRatio);
+    const w = await barWindow();
+    check(box && w, `cannot find ${selector} on screen`);
+    await win("click", { x: w.x + (box.x + box.width / 2) * ratio, y: w.y + (box.y + box.height / 2) * ratio });
+  }
+  const chord = async (keys, ms = 60) => {
+    await win("down", { keys });
+    await sleep(ms);
+    await win("up", { keys: [...keys].reverse() });
+  };
+  const session = () => invoke("get_session");
+
   try {
     await test("app: starts and answers commands", async () => {
-      browser = await waitFor(
-        "the debugging port",
-        () => chromium.connectOverCDP(`http://127.0.0.1:${PORT}`).catch(() => null),
-        Boolean,
-        60_000,
-      );
-      main = await waitFor("the main window", async () => pages().find((p) => !p.url().includes("bar")), Boolean);
-      const info = await waitFor("app_info", () => invoke("app_info").catch(() => null), Boolean);
+      await launch();
+      const info = await invoke("app_info");
       return `${info.version} on ${info.platform}, data in ${info.dataDir}`;
     });
     if (!main) return;
@@ -343,42 +402,207 @@ async function appTests() {
       onceOnly(PHRASE_A, await settled("plain"));
     });
 
-    await test("two dictations in a row arrive in order", async () => {
+    await test("a second dictation started before the first text arrives", async () => {
+      const first = "Yesterday we walked along the river and counted seven boats near the old stone bridge. After lunch the weather changed and we went home early.";
+      const second = "Tomorrow morning I will send you the final report, together with the budget for next year and a short list of open questions.";
+      const file = { first: join(out, "long-first.wav"), second: join(out, "long-second.wav") };
+      const length = { first: await win("speak", { path: file.first, text: first }), second: await win("speak", { path: file.second, text: second }) };
       await prepare("multiline");
-      await hold("a");
-      await sleep(100);
-      await hold("b");
-      const text = await waitFor(
-        "both phrases",
-        () => win("get", { target: "multiline" }),
-        (t) => /noon|friday/i.test(t) && /folder/i.test(t),
-        60_000,
-      );
-      await sleep(2000);
-      onceOnly(`${PHRASE_A} ${PHRASE_B}`, await win("get", { target: "multiline" }));
-      check(text.search(/noon|friday/i) < text.search(/folder/i), `wrong order: ${text}`);
+      const logged = appLog.length;
+      copyFileSync(file.first, wav.live);
+      await win("down", { keys: HOLD });
+      await sleep(length.first * 1000 + 300);
+      await win("up", { keys: [...HOLD].reverse() });
+      await sleep(220); // past the recording tail, before the text
+      copyFileSync(file.second, wav.live);
+      const pressed = Date.now();
+      await win("down", { keys: HOLD });
+      await sleep(length.second * 1000 + 300);
+      await win("up", { keys: [...HOLD].reverse() });
+      const arrived = (await win("changes", { target: "multiline" }))[0];
+      check(!arrived || arrived > pressed, `the first text arrived ${pressed - arrived} ms before the second press, so nothing overlapped`);
+      const all = words(`${first} ${second}`);
+      const missing = (text) => {
+        const got = words(text);
+        let at = 0;
+        return all.filter((word) => {
+          const found = got.indexOf(word, at);
+          if (found >= 0) at = found + 1;
+          return found < 0;
+        });
+      };
+      let text = "";
+      await waitFor("every word of both", async () => (text = await win("get", { target: "multiline" })), (t) => missing(t).length === 0, 40_000).catch(() => {});
+      check(missing(text).length === 0, `missing or out of order: ${missing(text).join(" ")}. Got "${text}"`);
+      onceOnly(`${first} ${second}`, text);
+      const heard = [...appLog.slice(logged).matchAll(/transcribed (\d+) ms of sound/g)].map((m) => Number(m[1]));
+      check(heard.length === 2, `expected two transcriptions, the log shows ${heard.length}`);
+      check(heard[1] >= length.second * 1000 - 100, `the second recording was cut short: ${heard[1]} of ${Math.round(length.second * 1000)} ms`);
+      return `recorded ${heard.join(" and ")} ms`;
     });
 
-    await test("screenshots of every page", async () => {
-      await main.bringToFront();
-      const nav = main.locator("nav a, nav button");
-      const count = await nav.count();
-      await main.screenshot({ path: join(out, "page-00.png") });
-      const names = [];
-      for (let i = 0; i < count; i++) {
-        const item = nav.nth(i);
-        const name = ((await item.innerText().catch(() => "")) || `item ${i}`).trim().split("\n")[0];
-        await item.click({ timeout: 5000 });
-        await sleep(500);
-        const file = `page-${String(i + 1).padStart(2, "0")}-${name.toLowerCase().replace(/\W+/g, "-")}.png`;
-        await main.screenshot({ path: join(out, file) });
-        names.push(name);
+    // --- the bar --------------------------------------------------------------
+    await win("backdrop", { on: true }).catch(() => {});
+
+    await test("bar is seen while listening and transcribing, and rests after", async () => {
+      await prepare("plain");
+      copyFileSync(join(out, "long-first.wav"), wav.live);
+      await win("down", { keys: HOLD });
+      await sleep(1500);
+      const listening = await barShows("listening");
+      await sleep(7000);
+      await win("up", { keys: [...HOLD].reverse() });
+      const transcribing = await barShows("transcribing");
+      await settled("plain");
+      await sleep(2000);
+      return `${listening}; ${transcribing}; ${await barRests()}`;
+    });
+
+    await test("hands-free: bar seen, Stop on the bar finishes, focus stays", async () => {
+      await prepare("plain");
+      use("a");
+      await chord([...HOLD, "Space"]);
+      await waitFor("hands-free", session, (x) => x.kind === "listening" && x.mode === "handsFree", 5000);
+      await sleep(seconds.a * 1000 + 500);
+      const shown = await barShows("handsfree");
+      await win("watchStart");
+      await clickBar('[aria-label="Finish and write it"]');
+      const seen = await win("watchStop");
+      onceOnly(PHRASE_A, await settled("plain"));
+      const taken = seen.filter((w) => /uttered|msedgewebview2/i.test(w.process));
+      check(taken.length === 0, `the bar took focus: ${JSON.stringify(taken)}`);
+      return `${shown}; ${await barRests()}`;
+    });
+
+    await test("hands-free stops with its shortcut", async () => {
+      await prepare("plain");
+      use("a");
+      await chord([...HOLD, "Space"]);
+      await sleep(seconds.a * 1000 + 800);
+      await chord([...HOLD, "Space"]);
+      onceOnly(PHRASE_A, await settled("plain"));
+    });
+    await win("backdrop", { on: false }).catch(() => {});
+
+    await test("paste last", async () => {
+      await prepare("plain");
+      await win("setClipboard", { text: "clipboard sentinel" });
+      await chord(["Alt", "Shift", "V"]);
+      onceOnly(PHRASE_A, await settled("plain"));
+      check((await win("getClipboard")) === "clipboard sentinel", "paste last did not restore the clipboard");
+    });
+
+    await test("Undo after Escape brings the words back", async () => {
+      await prepare("plain");
+      use("a");
+      await win("down", { keys: HOLD });
+      await sleep(seconds.a * 1000 + 300);
+      await chord(["Escape"]);
+      await win("up", { keys: [...HOLD].reverse() });
+      const state = await waitFor("cancelled", session, (x) => x.kind === "cancelled", 3000);
+      check(state.canUndo, "cancelled without Undo");
+      check((await win("get", { target: "plain" })) === "", "text was inserted after Escape");
+      await clickBar('button.act:has-text("Undo")');
+      onceOnly(PHRASE_A, await settled("plain"));
+    });
+
+    await test("clipboard holding an image survives", async () => {
+      await prepare("plain");
+      await win("setImage");
+      await hold("a");
+      onceOnly(PHRASE_A, await settled("plain"));
+      await sleep(1500);
+      check(await win("checkImage"), "the picture on the clipboard is gone or changed");
+    });
+
+    await test("Windows Terminal gets the words and no line break", async () => {
+      const received = join(out, "terminal.txt");
+      const reader = join(out, "terminal-reader.cjs");
+      writeFileSync(received, "");
+      // Records every byte typed or pasted into the terminal, so a stray Enter shows.
+      writeFileSync(
+        reader,
+        `const fs = require("fs");
+process.stdin.setRawMode(true);
+process.stdin.on("data", (d) => (d.includes(3) ? process.exit() : fs.appendFileSync(process.argv[2], d)));
+console.log("waiting for text");`,
+      );
+      await idle().catch(() => {});
+      spawn("wt.exe", ["-w", "new", process.execPath, reader, received], { stdio: "ignore" }).on("error", () => {});
+      await win("focusClass", { className: "CASCADIA_HOSTING_WINDOW_CLASS" });
+      await sleep(2000);
+      await hold("a");
+      await sleep(4000);
+      const raw = readFileSync(received, "utf8").replace(/\x1b\[20[01]~/g, "");
+      await chord(["Ctrl", "C"]);
+      onceOnly(PHRASE_A, raw);
+      check(!/[\r\n]/.test(raw), `a line break reached the terminal: ${JSON.stringify(raw)}`);
+    });
+
+    await test("a second launch only opens the window", async () => {
+      const own = async () => (await appWindows()).find((w) => w.title === "Uttered");
+      const window = await own();
+      check(window, "no main window");
+      await win("close", { hwnd: window.hwnd });
+      await waitFor("the window to hide", own, (w) => w && !w.visible, 10_000);
+      const before = (await invoke("list_history", { query: "", before: null, limit: 500 })).entries.length;
+      const second = spawn(resolve(args.app), [], { env, stdio: "ignore" });
+      const code = await Promise.race([new Promise((done) => second.once("exit", done)), sleep(15_000).then(() => "running")]);
+      if (code === "running") second.kill();
+      check(code !== "running", "the second copy kept running");
+      await waitFor("the window to show", own, (w) => w?.visible, 10_000);
+      check((await session()).kind === "idle", "the second launch started a session");
+      const after = (await invoke("list_history", { query: "", before: null, limit: 500 })).entries.length;
+      check(after === before, "history changed");
+    });
+
+    await test(
+      "killed mid-dictation, the recording is in history after a restart",
+      async () => {
+        await idle().catch(() => {});
+        await invoke("update_settings", { patch: { history: { keep: "forever", keepAudio: true } } });
+        await win("focus", { target: "plain" });
+        use("a");
+        await win("down", { keys: HOLD });
+        await sleep(seconds.a * 1000 + 1000);
+        const killedAt = Date.now();
+        await quit();
+        await win("up", { keys: [...HOLD].reverse() });
+        await launch();
+        const list = await waitFor(
+          "the recovered entry",
+          () => invoke("list_history", { query: "", before: null, limit: 5 }),
+          (l) => l.entries.some((e) => e.status === "failed" && e.createdAt > killedAt - 30_000),
+          30_000,
+        );
+        const entry = list.entries.find((e) => e.status === "failed" && e.createdAt > killedAt - 30_000);
+        check(entry.hasAudio, "the entry has no audio");
+        const retried = await invoke("retry_history", { id: entry.id });
+        onceOnly(PHRASE_A, retried.text);
+        return `${entry.durationMs} ms kept`;
+      },
+      { lostKeysExpected: true },
+    );
+
+    await test("screenshots of every page, light and dark", async () => {
+      // Loaded again so that the page starts from the settings as they are now.
+      await main.reload();
+      const names = ["home", "insights", "dictionary", "snippets", "styles", "notes", "settings"];
+      for (const theme of ["light", "dark"]) {
+        await invoke("update_settings", { patch: { theme } });
+        await main.waitForFunction((t) => document.documentElement.dataset.theme === t, theme, { timeout: 5000 });
+        for (const name of names) {
+          await main.evaluate((n) => (location.hash = `#/${n}`), name);
+          await main.locator(`nav a[aria-current="page"][href="#/${name}"]`).waitFor({ state: "attached", timeout: 5000 });
+          await sleep(700);
+          await main.screenshot({ path: join(out, `page-${theme}-${name}.png`) });
+        }
       }
-      return names.join(", ") || "no navigation found, first screen only";
+      await invoke("update_settings", { patch: { theme: "system" } });
+      return `${names.length} pages in two themes`;
     });
   } finally {
-    await browser?.close().catch(() => {});
-    app.kill();
+    await quit().catch(() => {});
     writeFileSync(join(out, "app.log"), appLog);
   }
 }
