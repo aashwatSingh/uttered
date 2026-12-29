@@ -4,7 +4,8 @@ import { errorMessage } from "./api";
 
 // Nothing in the backend can bring a deleted thing back, so a delete waits a few seconds
 // before it is sent. The item is hidden at once. Undo simply drops the waiting delete.
-// If the window goes away first, the delete is sent straight away: gone must mean gone.
+// If the person leaves the window first (another app, hidden, closed), the delete is sent
+// straight away: gone must mean gone, even if Uttered is then quit from the tray.
 
 const WAIT = 6000;
 let hidden: ReadonlySet<string> = new Set();
@@ -69,7 +70,8 @@ export function useHidden(kind: string): (id: string) => boolean {
 }
 
 if (typeof window !== "undefined") {
-  window.addEventListener("pagehide", () => void flushDeletes());
+  // A job leaves the list before it is sent, so two of these in a row send it once.
+  for (const leaving of ["blur", "pagehide", "beforeunload"]) window.addEventListener(leaving, () => void flushDeletes());
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) void flushDeletes();
   });
