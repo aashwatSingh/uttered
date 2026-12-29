@@ -8,6 +8,11 @@
 //! Raw input is registered as a witness: it reports that a key was pressed even
 //! when the hook has been removed. Keys that raw input saw and the hook did not
 //! mean the hook is gone, and it is installed again.
+//!
+//! Windows does not call a low-level hook while a window of the same process is
+//! in front and that process gets raw input. So the witness steps aside while
+//! Uttered's own window is in front, or its shortcuts would be dead exactly
+//! where people set them up.
 
 use super::matcher::{Input, Matcher, Out};
 use super::{Bindings, Group, Held, Key, KeyNews, KeySink, ModKey};
@@ -26,7 +31,7 @@ use windows::Win32::System::RemoteDesktop::{
 };
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{
-    GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+    GetCurrentProcessId, GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
 };
 use windows::Win32::UI::Accessibility::{
     SetWinEventHook, HWINEVENTHOOK, SKF_STICKYKEYSON, STICKYKEYS,
@@ -36,7 +41,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_KEYUP, VIRTUAL_KEY,
 };
 use windows::Win32::UI::Input::{
-    RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_INPUTSINK,
+    RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_INPUTSINK, RIDEV_REMOVE,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -79,6 +84,10 @@ struct Hook {
     last_seen: u32,
     last_install: u32,
     presence: Presence,
+    /// The window that gets the raw input.
+    witness: Option<HWND>,
+    /// Whether raw input is registered right now.
+    watching: bool,
 }
 
 thread_local! {
@@ -241,6 +250,8 @@ unsafe fn hook_thread(shared: Arc<Shared>, news: Sender<News>, ready: Sender<()>
             last_seen: 0,
             last_install: 0,
             presence: Presence::default(),
+            witness: None,
+            watching: false,
         })
     });
     if !install() {
@@ -248,6 +259,7 @@ unsafe fn hook_thread(shared: Arc<Shared>, news: Sender<News>, ready: Sender<()>
         return;
     }
     let window = watcher_window();
+    with_hook(|h| h.witness = window);
     let _ = SetWinEventHook(
         EVENT_SYSTEM_FOREGROUND,
         EVENT_SYSTEM_FOREGROUND,
@@ -266,6 +278,8 @@ unsafe fn hook_thread(shared: Arc<Shared>, news: Sender<News>, ready: Sender<()>
         0,
         WINEVENT_OUTOFCONTEXT,
     );
+    // After the event hook, so that no change of window falls in between.
+    watch_unless_ours();
     let _ = ready.send(());
 
     while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -462,18 +476,36 @@ unsafe fn watcher_window() -> Option<HWND> {
     .inspect_err(|e| log::warn!("keys: no window for system messages: {e}"))
     .ok()?;
     let _ = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
-    let keyboards = RAWINPUTDEVICE {
-        usUsagePage: 1,
-        usUsage: 6,
-        dwFlags: RIDEV_INPUTSINK,
-        hwndTarget: window,
-    };
-    if let Err(e) =
-        RegisterRawInputDevices(&[keyboards], std::mem::size_of::<RAWINPUTDEVICE>() as u32)
-    {
-        log::warn!("keys: cannot watch over the hook: {e}");
-    }
     Some(window)
+}
+
+/// Whether the window in front belongs to this process.
+fn ours_in_front() -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
+    pid == unsafe { GetCurrentProcessId() }
+}
+
+/// Raw input on while another program is in front, off while Uttered is.
+fn watch_unless_ours() {
+    let watch = !ours_in_front();
+    with_hook(|h| {
+        let Some(window) = h.witness.filter(|_| h.watching != watch) else { return };
+        let keyboards = RAWINPUTDEVICE {
+            usUsagePage: 1,
+            usUsage: 6,
+            dwFlags: if watch { RIDEV_INPUTSINK } else { RIDEV_REMOVE },
+            // Removing wants no window.
+            hwndTarget: if watch { window } else { HWND::default() },
+        };
+        let size = std::mem::size_of::<RAWINPUTDEVICE>() as u32;
+        match unsafe { RegisterRawInputDevices(&[keyboards], size) } {
+            Ok(()) => h.watching = watch,
+            Err(e) => log::warn!("keys: cannot switch raw input: {e}"),
+        }
+        // Counting starts again with the next key.
+        h.lead = 0;
+    });
 }
 
 unsafe extern "system" fn watcher(
@@ -543,6 +575,7 @@ fn changed(change: Change) {
 /// This desktop is in use again. Windows may have dropped the hook.
 fn back() {
     unsafe { install() };
+    watch_unless_ours();
     with_hook(Hook::forget_keys);
 }
 
@@ -557,6 +590,7 @@ unsafe extern "system" fn front_changed(
     _thread: u32,
     _time: u32,
 ) {
+    watch_unless_ours();
     if crate::windows::hides_keys(window) {
         with_hook(Hook::forget_keys);
     }
@@ -717,5 +751,62 @@ pub(crate) mod tests {
         press(WIN, false);
         press(CTRL, false);
         assert_eq!(news(&rx), [Event::Press(Slot::Hold), Event::Release(Slot::Hold)]);
+    }
+
+    /// The setup page and the shortcut fields: nothing else tests the keys
+    /// while the window in front is our own.
+    #[test]
+    fn shortcuts_work_in_our_own_window() {
+        let _turn = TURN.lock();
+        let (_k, rx) = keyboard();
+        let chord = || {
+            press(CTRL, true);
+            press(WIN, true);
+            press(WIN, false);
+            press(CTRL, false);
+        };
+        let pump = || unsafe {
+            let mut msg = MSG::default();
+            for _ in 0..30 {
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&msg);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        let window = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("EDIT"),
+                w!("Uttered key test"),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                100,
+                100,
+                400,
+                200,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        // Windows lets a process take the front right after a key press.
+        press(0x7C, true);
+        press(0x7C, false);
+        let _ = unsafe { SetForegroundWindow(window) };
+        pump();
+        assert!(ours_in_front(), "the test window did not come to the front");
+        news(&rx);
+        // More often than it takes to notice a lost hook.
+        for _ in 0..3 {
+            chord();
+            pump();
+            assert_eq!(news(&rx), [Event::Press(Slot::Hold), Event::Release(Slot::Hold)]);
+        }
+        unsafe { DestroyWindow(window) }.unwrap();
+        pump();
+        chord();
+        assert_eq!(news(&rx), [Event::Press(Slot::Hold), Event::Release(Slot::Hold)], "and after it closed");
     }
 }
