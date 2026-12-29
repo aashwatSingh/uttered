@@ -70,8 +70,10 @@ try {
   Start-Sleep -Seconds 5
   # The uninstaller copies itself elsewhere and returns at once, so wait for the folder.
   Run (Join-Path $dir "uninstall.exe") "/S" 120 | Out-Null
-  for ($i = 0; $i -lt 60 -and (Test-Path $exe); $i++) { Start-Sleep -Seconds 1 }
+  # Files go first, then shortcuts and registry entries, so wait for the whole program.
   Start-Sleep -Seconds 3
+  for ($i = 0; $i -lt 90 -and (Get-Process Un_*, Au_* -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 1 }
+  Start-Sleep -Seconds 2
   Check (-not (Test-Path $dir)) "install folder removed"
   if (Test-Path $dir) { Get-ChildItem $dir -Recurse | ForEach-Object { Write-Host "left: $($_.FullName)" } }
   Check ($null -eq (UninstallEntry HKCU)) "entry removed from Installed apps"
@@ -96,12 +98,22 @@ try {
     throw "the uninstaller shows no '$name'"
   }
   Start-Process (Join-Path $dir "uninstall.exe") | Out-Null
-  $window = Find $auto::RootElement "Uttered Uninstall" "Children"
+  # The uninstaller runs as a copy of itself (Un_A.exe or Au_.exe), so look for its window.
+  $window = $null
+  for ($i = 0; $i -lt 60 -and -not $window; $i++) {
+    Start-Sleep -Milliseconds 500
+    $copy = Get-Process Un_*, Au_* -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+    if ($copy) { $window = $auto::FromHandle($copy.MainWindowHandle); Write-Host "uninstaller window: '$($copy.MainWindowTitle)' of $($copy.ProcessName)" }
+  }
+  if (-not $window) {
+    $seen = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -or $_.ProcessName -match "^(un|au_)" } | ForEach-Object { "$($_.ProcessName) '$($_.MainWindowTitle)'" }
+    throw "the uninstaller opened no window. Windows and uninstall processes: $($seen -join '; ')"
+  }
   $box = Find $window "Delete the application data"
   $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
   (Find $window "Uninstall").GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   for ($i = 0; $i -lt 60 -and (Test-Path $exe); $i++) { Start-Sleep -Seconds 1 }
-  Start-Sleep -Seconds 5
+  Start-Sleep -Seconds 8
   $close = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($auto::NameProperty, "Close")))
   if ($close) { try { $close.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { } }
   Check (-not (Test-Path $dir)) "ticked: install folder removed"

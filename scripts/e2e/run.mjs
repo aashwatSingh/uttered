@@ -9,9 +9,11 @@
 //   - Injected key events (SendInput) are treated like real ones.
 // Everything else goes through the normal Tauri commands, called over the WebView2
 // debugging port.
-import { spawn } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { execFile, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { freemem } from "node:os";
 import { join, resolve } from "node:path";
 
 const args = Object.fromEntries(
@@ -24,33 +26,53 @@ const out = resolve(args.out || "e2e-results");
 mkdirSync(out, { recursive: true });
 const HOLD = ["Ctrl", "Meta"];
 const PORT = 9229;
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const sleep = async (ms) => {
+  await new Promise((done) => setTimeout(done, ms));
+  alive();
+};
+
+// A check that runs out of time is abandoned: whatever it still tries to do must fail,
+// or it would go on pressing keys underneath the next check.
+const running = new AsyncLocalStorage();
+function alive() {
+  if (running.getStore()?.dead) throw new Error("abandoned after its time limit");
+}
 
 // --- helper process ---------------------------------------------------------
-const helper = spawn(resolve(args.helper), [], { stdio: ["pipe", "pipe", "inherit"] });
-const waiting = new Map();
+let helper;
+let waiting = new Map();
 let nextId = 0;
-createInterface({ input: helper.stdout }).on("line", (line) => {
-  const reply = JSON.parse(line);
-  const pending = waiting.get(reply.id);
-  if (!pending) return;
-  waiting.delete(reply.id);
-  reply.ok ? pending.resolve(reply.value) : pending.reject(new Error(reply.error));
-});
-helper.on("exit", (code) => {
-  for (const p of waiting.values()) p.reject(new Error(`helper exited with ${code}`));
-});
-function win(cmd, extra = {}) {
+function startHelper() {
+  const child = spawn(resolve(args.helper), [], { stdio: ["pipe", "pipe", "inherit"] });
+  const mine = new Map();
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    const reply = JSON.parse(line);
+    const pending = mine.get(reply.id);
+    if (!pending) return;
+    mine.delete(reply.id);
+    reply.ok ? pending.resolve(reply.value) : pending.reject(new Error(reply.error));
+  });
+  child.on("exit", (code) => {
+    for (const p of mine.values()) p.reject(new Error(`helper exited with ${code}`));
+  });
+  child.stdin.on("error", () => {});
+  [helper, waiting] = [child, mine];
+}
+startHelper();
+function win(cmd, extra = {}, limit = 45_000) {
   const id = ++nextId;
   return new Promise((resolveReply, reject) => {
-    const timer = setTimeout(() => reject(new Error(`helper did not answer ${cmd}`)), 60_000);
-    waiting.set(id, {
+    alive();
+    const pending = waiting;
+    const timer = setTimeout(() => reject(new Error(`helper did not answer ${cmd}`)), limit);
+    pending.set(id, {
       resolve: (v) => (clearTimeout(timer), resolveReply(v)),
       reject: (e) => (clearTimeout(timer), reject(e)),
     });
     helper.stdin.write(`${JSON.stringify({ id, cmd, ...extra })}\n`);
   });
 }
+const releaseKeys = () => win("up", { keys: ["Space", "Meta", "Alt", "Ctrl", "Shift"] }, 5000).catch(() => {});
 
 // --- results ----------------------------------------------------------------
 const results = [];
@@ -60,20 +82,82 @@ const LOST_KEY = /a key-up was missed/;
 function check(condition, message) {
   if (!condition) throw new Error(message);
 }
-async function test(name, body, { lostKeysExpected = false } = {}) {
+const escape = (s) => s.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+const line = (r) => `${r.status === "pass" ? "pass" : "FAIL"}  ${r.name}  ${r.detail}  [${Math.round(r.ms / 1000)} s]`;
+function report() {
+  const failed = results.filter((r) => r.status === "fail");
+  const sorted = [...timings].sort((a, b) => a - b);
+  const timing = sorted.length ? `release to text, ms: median ${sorted[Math.floor(sorted.length / 2)]}, all ${timings.join(" ")}` : "no timings";
+  return [`${results.length - failed.length} passed, ${failed.length} failed. ${timing}`, ...results.map(line)].join("\n");
+}
+function save(now) {
+  writeFileSync(join(out, "results.txt"), `${report()}\n${now ? `running: ${now}\n` : ""}`);
+  writeFileSync(join(out, "results.json"), JSON.stringify({ results, timings }, null, 2));
+  writeFileSync(join(out, "app.log"), appLog.slice(-400_000));
+}
+
+// A runner that dies takes its logs with it, so in CI the text results are also pushed
+// to the ci-results-live branch as they happen.
+const liveToken = process.env.E2E_PUBLISH_TOKEN;
+async function publish(now) {
+  save(now);
+  if (!liveToken || !args.app) return;
+  const dir = join(out, "..", "live");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  for (const file of ["results.txt", "app.log"]) copyFileSync(join(out, file), join(dir, file));
+  const remote = `https://x-access-token:${liveToken}@github.com/${process.env.GITHUB_REPOSITORY}.git`;
+  const git = (...a) =>
+    new Promise((done) => execFile("git", ["-C", dir, "-c", "user.name=ci", "-c", "user.email=ci@users.noreply.github.com", ...a], { timeout: 20_000 }, done));
+  await git("init", "-q", "-b", "live");
+  await git("add", "-A");
+  await git("commit", "-qm", `run ${process.env.GITHUB_RUN_ID} ${process.env.GITHUB_SHA?.slice(0, 7)}: ${now ?? "done"}`);
+  await git("push", "-qf", remote, "live:ci-results-live");
+}
+
+let current = "";
+async function test(name, body, { lostKeysExpected = false, limit = 60 } = {}) {
   const started = Date.now();
   const logged = appLog.length;
+  current = name;
+  await publish(name);
+  const context = { dead: false };
+  let timer;
+  let result;
   try {
-    const detail = await body();
-    await sleep(100);
+    const detail = await Promise.race([
+      running.run(context, async () => {
+        const value = await body();
+        await sleep(100);
+        return value;
+      }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          context.dead = true;
+          reject(new Error(`no result after ${limit} s`));
+        }, limit * 1000);
+      }),
+    ]);
     check(lostKeysExpected || !LOST_KEY.test(appLog.slice(logged)), 'the app log says "a key-up was missed"');
-    results.push({ name, status: "pass", detail: detail || "", ms: Date.now() - started });
+    result = { name, status: "pass", detail: detail || "" };
   } catch (error) {
-    results.push({ name, status: "fail", detail: String(error.message || error), ms: Date.now() - started });
-    await win("screenshot", { path: join(out, `fail-${name.replace(/\W+/g, "-")}.png`) }).catch(() => {});
-    await win("up", { keys: ["Space", "Meta", "Alt", "Ctrl", "Shift"] }).catch(() => {});
+    result = { name, status: "fail", detail: String(error.message || error) };
   }
-  console.log(`${results.at(-1).status.toUpperCase()} ${name} ${results.at(-1).detail}`);
+  clearTimeout(timer);
+  result.ms = Date.now() - started;
+  results.push(result);
+  // The helper may be stuck inside a call to a window that no longer answers.
+  if (context.dead) {
+    helper.kill();
+    startHelper();
+  }
+  await releaseKeys();
+  if (result.status === "fail") {
+    await win("screenshot", { path: join(out, `fail-${name.replace(/\W+/g, "-")}.png`) }, 10_000).catch(() => {});
+  }
+  console.log(line(result));
+  console.log(`::${result.status === "pass" ? "notice" : "error"} title=e2e check::${escape(`${line(result)}, ${Math.round(freemem() / 1e6)} MB free`)}`);
+  await publish();
 }
 
 const words = (s) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(Boolean);
@@ -171,13 +255,17 @@ async function appTests() {
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
     RUST_BACKTRACE: "1",
   };
+  delete env.E2E_PUBLISH_TOKEN;
   let app;
   let browser;
   let main;
   let bar;
   const pages = () => browser.contexts().flatMap((c) => c.pages());
-  const invoke = (command, payload) =>
-    main.evaluate(([c, p]) => window.__TAURI_INTERNALS__.invoke(c, p), [command, payload]);
+  const invoke = async (command, payload) => {
+    alive();
+    return main.evaluate(([c, p]) => window.__TAURI_INTERNALS__.invoke(c, p), [command, payload]);
+  };
+  stopApp = () => app?.kill();
 
   async function launch() {
     app = spawn(resolve(args.app), [], { env, stdio: ["ignore", "pipe", "pipe"] });
@@ -198,7 +286,7 @@ async function appTests() {
     if (app && app.exitCode === null) {
       const gone = new Promise((done) => app.once("exit", done));
       app.kill();
-      await gone;
+      await Promise.race([gone, new Promise((done) => setTimeout(done, 10_000))]);
     }
     await sleep(2000);
   }
@@ -249,7 +337,7 @@ async function appTests() {
       await launch();
       const info = await invoke("app_info");
       return `${info.version} on ${info.platform}, data in ${info.dataDir}`;
-    });
+    }, { limit: 90 });
     if (!main) return;
 
     await test("app: speech model installed", async () => {
@@ -270,7 +358,7 @@ async function appTests() {
       await invoke("activate_model", { id: model.id });
       await invoke("update_settings", { patch: { onboarded: true, checkForUpdates: false } });
       return `${model.id}, ${Math.round((Date.now() - started) / 1000)} s`;
-    });
+    }, { limit: 300 });
 
     const idle = () => waitFor("idle", () => invoke("get_session"), (s) => ["idle", "notice", "copied", "cancelled"].includes(s.kind), 60_000);
 
@@ -439,7 +527,7 @@ async function appTests() {
       check(heard.length === 2, `expected two transcriptions, the log shows ${heard.length}`);
       check(heard[1] >= length.second * 1000 - 100, `the second recording was cut short: ${heard[1]} of ${Math.round(length.second * 1000)} ms`);
       return `recorded ${heard.join(" and ")} ms`;
-    });
+    }, { limit: 90 });
 
     // --- the bar --------------------------------------------------------------
     await win("backdrop", { on: true }).catch(() => {});
@@ -456,7 +544,7 @@ async function appTests() {
       await settled("plain");
       await sleep(2000);
       return `${listening}; ${transcribing}; ${await barRests()}`;
-    });
+    }, { limit: 90 });
 
     await test("hands-free: bar seen, Stop on the bar finishes, focus stays", async () => {
       await prepare("plain");
@@ -581,7 +669,7 @@ console.log("waiting for text");`,
         onceOnly(PHRASE_A, retried.text);
         return `${entry.durationMs} ms kept`;
       },
-      { lostKeysExpected: true },
+      { lostKeysExpected: true, limit: 90 },
     );
 
     await test("screenshots of every page, light and dark", async () => {
@@ -600,12 +688,24 @@ console.log("waiting for text");`,
       }
       await invoke("update_settings", { patch: { theme: "system" } });
       return `${names.length} pages in two themes`;
-    });
+    }, { limit: 90 });
   } finally {
-    await quit().catch(() => {});
-    writeFileSync(join(out, "app.log"), appLog);
+    await Promise.race([quit().catch(() => {}), new Promise((done) => setTimeout(done, 20_000))]);
   }
 }
+
+// Whatever happens, the driver ends and says what it was doing.
+const DRIVER_MINUTES = 12;
+let stopApp = () => {};
+const watchdog = setTimeout(async () => {
+  results.push({ name: "driver", status: "fail", detail: `still running after ${DRIVER_MINUTES} min, in "${current}"`, ms: 0 });
+  console.log(`::error title=end to end::${escape(report())}`);
+  setTimeout(() => process.exit(1), 30_000);
+  await releaseKeys();
+  stopApp();
+  await publish().catch(() => {});
+  process.exit(1);
+}, DRIVER_MINUTES * 60_000);
 
 try {
   if (args.app) await appTests();
@@ -613,18 +713,12 @@ try {
 } catch (error) {
   results.push({ name: "driver", status: "fail", detail: String(error.stack || error), ms: 0 });
 }
+clearTimeout(watchdog);
+await releaseKeys();
 helper.stdin.end();
 
 const failed = results.filter((r) => r.status === "fail");
-const sorted = [...timings].sort((a, b) => a - b);
-const timing = sorted.length ? `release to text, ms: median ${sorted[Math.floor(sorted.length / 2)]}, all ${timings.join(" ")}` : "no timings";
-const report = [
-  `${results.length - failed.length} passed, ${failed.length} failed. ${timing}`,
-  ...results.map((r) => `${r.status === "pass" ? "pass" : "FAIL"}  ${r.name}  ${r.detail}`),
-].join("\n");
-writeFileSync(join(out, "results.txt"), `${report}\n`);
-writeFileSync(join(out, "results.json"), JSON.stringify({ results, timings }, null, 2));
-const escape = (s) => s.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
-console.log(`::${failed.length ? "error" : "notice"} title=end to end::${escape(report)}`);
-if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\`\`\`\n${report}\n\`\`\`\n`);
+await publish();
+console.log(`::${failed.length ? "error" : "notice"} title=end to end::${escape(report())}`);
+if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\`\`\`\n${report()}\n\`\`\`\n`);
 process.exit(failed.length ? 1 : 0);
