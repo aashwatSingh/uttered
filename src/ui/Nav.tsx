@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { hrefFor, PAGE_NAMES, PAGES, type Page } from "../lib/route";
 import { MenuIcon } from "./Icons";
+import { ThemeSwitch } from "./ThemeSwitch";
 
 export function Mark({ size = 20 }: { size?: number }) {
   return <img className="mark" src="/mark.svg" width={size} height={size} alt="" />;
@@ -90,6 +91,7 @@ export function Nav({ page }: { page: Page }) {
             </li>
           ))}
         </ul>
+        <ThemeSwitch />
       </nav>
     </header>
   );

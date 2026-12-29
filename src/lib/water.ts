@@ -1,6 +1,7 @@
-// The water from Amended: pale caustic light, pink on the side where you speak and blue on the
-// side where it is written. It moves only while someone is looking at it, and never costs much:
-// a small canvas, 24 frames a second, and a still picture whenever motion would be a waste.
+// The water from Linecheck and Amended, in black and white: glinting lines of light on black, or
+// silver ones on white. It answers the pointer, a click and your voice. It moves only while someone
+// is looking at it, and never costs much: a small canvas, 24 frames a second, and a still picture
+// whenever motion would be a waste.
 
 const VERT = "attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }";
 const FRAG = `
@@ -10,7 +11,7 @@ uniform float u_time;
 uniform float u_scroll;
 uniform vec4 u_rip[4];
 uniform float u_text;
-uniform vec3 u_base;
+uniform vec3 u_ptr;
 uniform float u_dark;
 vec2 hash2(vec2 p) {
   p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
@@ -53,41 +54,53 @@ void main() {
       ring += env * (0.55 + 0.45 * w);
     }
   }
+  // The pointer bends the water like a lens and brings the shine with it.
+  vec2 reach = (frag - u_ptr.xy) / u_res.y;
+  float near = exp(-dot(reach, reach) * 11.0) * u_ptr.z;
+  disp -= reach * near * 0.16;
   vec2 q = frag / u_res.y * 4.2 - vec2(0.0, u_scroll) + disp * 4.2;
   vec2 p = warp(q, t, 0.3);
   float a = edge(p, t * 0.5);
   float b = edge(warp(p * 1.35 + vec2(2.3, 7.1), t * 1.2, 0.18), t * 0.65);
   float la = pow(smoothstep(0.17, 0.0, a), 1.6), lb = pow(smoothstep(0.13, 0.0, b), 1.6);
+  // Two layers of lines, brightest where they cross: the glints of a pool floor.
   float c = pow(la * 0.55 + lb * 0.35 + la * lb * 1.3, 1.35) * 1.15;
   vec2 s = frag / u_res;
   float light = smoothstep(1.25, 0.05, length((s - vec2(0.5, 1.08)) * vec2(0.9, 1.25)));
   float breathe = 0.85 + 0.15 * sin(t * 0.25);
-  vec3 tint = mix(vec3(0.992, 0.647, 0.765), vec3(0.537, 0.769, 0.957), smoothstep(0.38, 0.62, s.x));
   float glow = c / (1.0 + 0.9 * c);
-  float depth = glow * 0.5 * mix(0.45, 1.0, light) * breathe + 0.07 * light + clamp(ring, 0.0, 1.0) * 0.2;
-  depth *= mix(1.0, 0.62, u_dark);
-  vec3 col = mix(u_base, tint, clamp(depth, 0.0, 0.6));
+  float depth = glow * 0.5 * (mix(0.45, 1.0, light) + 0.55 * near) * breathe + clamp(ring, 0.0, 1.0) * 0.55;
+  // Words stay easy to read: the shine is quieter where the page has its text.
+  float calm = mix(0.3, 1.0, smoothstep(u_text, u_text + 0.1, abs(s.x - 0.5)));
+  float day = 1.0 - clamp(depth * 0.4 + 0.012 * light, 0.0, 0.5);
+  float night = 0.036 + depth * 0.42 * mix(0.6, 1.0, calm) + 0.02 * light + 0.022 * near;
   if (a < 0.09) {
+    // Each line is a thread of glass: a dark rim, and a bright core that catches a moving lamp.
     vec2 slope = vec2(edge(warp(q + vec2(0.02, 0.0), t, 0.3), t * 0.5), edge(warp(q + vec2(0.0, 0.02), t, 0.3), t * 0.5)) - a;
     float steep = length(slope) / 0.02;
     float d = a / max(steep, 0.6) / 0.036;
-    vec2 lamp = normalize(vec2(0.8 * cos(t * 0.21), 1.0));
+    vec2 lamp = normalize(mix(vec2(0.8 * cos(t * 0.21), 1.0), -reach + vec2(0.0, 0.001), clamp(near * 1.4, 0.0, 0.9)));
     float facing = dot(slope / max(length(slope), 1e-5), lamp);
     float gleam = pow(0.5 + 0.5 * sin(dot(p, vec2(1.7, 1.1)) - t * 0.9), 3.5) * mix(0.5, 1.0, light);
-    float calm = mix(0.3, 1.0, smoothstep(u_text, u_text + 0.1, abs(s.x - 0.5)));
-    float rim = smoothstep(0.1, 0.7, d) * smoothstep(1.15, 0.75, d) * (0.62 - 0.38 * facing);
+    gleam = clamp(gleam + near * 0.85 + ring * 0.6, 0.0, 1.0);
+    float rim = smoothstep(0.1, 0.7, d) * smoothstep(1.15, 0.75, d) * (0.62 - 0.38 * facing) * (0.12 + 0.68 * gleam) * calm;
     float off = (d - 0.28 * facing) * 2.6, core = exp(-off * off);
-    col = mix(col, mix(tint * tint, tint * 0.8, u_dark), rim * (0.12 + 0.68 * gleam) * calm * mix(1.0, 0.45, u_dark));
-    col = mix(col, mix(vec3(1.0), tint, u_dark), core * (0.25 + 0.75 * gleam) * mix(1.0, 0.5 * calm, u_dark));
+    day = mix(day, 0.16, rim * 0.8);
+    day = mix(day, 1.0, core * (0.25 + 0.75 * gleam));
+    night = mix(night, 0.5, rim * 0.6);
+    night = mix(night, 1.0, core * (0.16 + 0.84 * gleam) * mix(0.75, 1.0, calm) * mix(calm, 1.0, near * 0.6));
   }
-  col += (fract(sin(dot(frag, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.01;
-  gl_FragColor = vec4(col, 1.0);
+  float shade = mix(day, night, u_dark);
+  shade += (fract(sin(dot(frag, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.01;
+  gl_FragColor = vec4(vec3(shade), 1.0);
 }`;
 
-const SCALE = 0.6;
+const SCALE = 0.8;
 const FRAME_MS = 1000 / 24;
 const STILL_AT = 14;
 const RIPPLES = 4;
+/** Light to dark and back. The same time as `--fade` in tokens.css. */
+export const FADE_MS = 200;
 /** With nobody touching the mouse or keyboard for this long, the water settles. */
 const SETTLE_MS = 45_000;
 
@@ -129,7 +142,7 @@ export function startWater(canvas: HTMLCanvasElement): { stop(): void; stats: Wa
   const uScroll = at("u_scroll");
   const uRip = at("u_rip");
   const uText = at("u_text");
-  const uBase = at("u_base");
+  const uPtr = at("u_ptr");
   const uDark = at("u_dark");
 
   const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -151,6 +164,14 @@ export function startWater(canvas: HTMLCanvasElement): { stop(): void; stats: Wa
   let paused = 0;
   let pausedAt = 0;
 
+  const isDark = () => (document.documentElement.dataset.theme === "dark" ? 1 : 0);
+  let shade: number = isDark();
+  let fadeFrom = shade;
+  let fadeAt = -Infinity;
+  // Where the pointer is, and where the shine has got to on its way there.
+  const pointer = { x: 0, y: 0, on: 0 };
+  const shine = { x: 0, y: 0, on: 0 };
+
   const seconds = (now: number) => (now - began - paused) / 1000;
 
   const draw = (t: number) => {
@@ -162,13 +183,14 @@ export function startWater(canvas: HTMLCanvasElement): { stop(): void; stats: Wa
       canvas.height = h;
       gl.viewport(0, 0, w, h);
     }
-    const dark = document.documentElement.dataset.theme === "dark";
+    const step = Math.min(1, Math.max(0, (performance.now() - fadeAt) / FADE_MS));
+    shade = fadeFrom + (isDark() - fadeFrom) * step * step * (3 - 2 * step);
     gl.uniform2f(uRes, w, h);
     gl.uniform1f(uTime, t);
     gl.uniform1f(uText, Math.min(912, window.innerWidth) / window.innerWidth / 2);
     gl.uniform1f(uScroll, (window.scrollY / Math.max(window.innerHeight, 1)) * 1.2);
-    gl.uniform3f(uBase, dark ? 0.064 : 1, dark ? 0.056 : 1, dark ? 0.077 : 1);
-    gl.uniform1f(uDark, dark ? 1 : 0);
+    gl.uniform3f(uPtr, shine.x * k, (window.innerHeight - shine.y) * k, calm.matches ? 0 : shine.on);
+    gl.uniform1f(uDark, shade);
     gl.uniform4fv(uRip, rip);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     stats.frames++;
@@ -194,8 +216,23 @@ export function startWater(canvas: HTMLCanvasElement): { stop(): void; stats: Wa
     // Software rendering shows up as frames that keep arriving late. Give up on motion then.
     slow = last && gap > 110 ? slow + 1 : Math.max(0, slow - 0.25);
     if (slow > 12) tooSlow = true;
+    // The shine glides after the pointer, the same way at any frame rate.
+    const glide = 1 - Math.exp(-Math.min(gap, 100) / 130);
+    shine.x += (pointer.x - shine.x) * glide;
+    shine.y += (pointer.y - shine.y) * glide;
+    shine.on += (pointer.on - shine.on) * glide;
     last = now;
     draw(seconds(now));
+  };
+
+  // Changing theme fades at full speed, also while the water rests.
+  let fading = 0;
+  let repaint = 0;
+  const fade = () => {
+    fading = 0;
+    if (lost || document.hidden) return;
+    draw(raf ? seconds(performance.now()) : calm.matches ? STILL_AT : seconds(pausedAt || performance.now()));
+    if (performance.now() - fadeAt < FADE_MS) fading = requestAnimationFrame(fade);
   };
 
   function settle(why: string) {
@@ -232,7 +269,8 @@ export function startWater(canvas: HTMLCanvasElement): { stop(): void; stats: Wa
   };
   const touch = () => {
     touched = performance.now();
-    if (!raf) wake();
+    // While it has another reason to rest, the picture is already there. Painting it again would only cost.
+    if (!raf && !reasonToRest()) wake();
   };
   listen(document, "visibilitychange", wake);
   listen(window, "focus", () => {
@@ -249,9 +287,34 @@ export function startWater(canvas: HTMLCanvasElement): { stop(): void; stats: Wa
     if (!raf) wake();
   });
   listen(window, "scroll", touch);
-  listen(window, "pointermove", touch);
+  listen(window, "pointermove", (ev) => {
+    const { clientX, clientY, pointerType } = ev as PointerEvent;
+    if (pointerType !== "touch") {
+      // Coming in from outside, the shine starts where the pointer is.
+      if (!pointer.on && shine.on < 0.05) Object.assign(shine, { x: clientX, y: clientY });
+      Object.assign(pointer, { x: clientX, y: clientY, on: 1 });
+    }
+    touch();
+  });
+  listen(document.documentElement, "pointerleave", () => (pointer.on = 0));
   listen(window, "keydown", touch);
-  listen(window, "uttered:theme", () => requestAnimationFrame(() => !raf && settle(stats.why)));
+  listen(window, "uttered:shade", () => {
+    // Without a graphics card a frame can take longer than the whole fade. Slip the canvas out,
+    // paint the new picture once, and bring it back, so that the page itself fades smoothly.
+    if (tooSlow && !calm.matches && canvas.animate) {
+      const now = Number(getComputedStyle(canvas).opacity);
+      canvas.animate({ opacity: [now, 0, now] }, FADE_MS);
+      clearTimeout(repaint);
+      repaint = window.setTimeout(() => {
+        fadeAt = -Infinity;
+        if (!lost && !document.hidden) draw(seconds(pausedAt || performance.now()));
+      }, FADE_MS / 2);
+      return;
+    }
+    fadeFrom = shade;
+    fadeAt = performance.now();
+    if (!fading) fading = requestAnimationFrame(fade);
+  });
   // A press sends a ripple through the water; a button or row sends a stronger one.
   listen(window, "pointerdown", (ev) => {
     focused = true;
@@ -260,7 +323,7 @@ export function startWater(canvas: HTMLCanvasElement): { stop(): void; stats: Wa
     const { clientX, clientY, target } = ev as PointerEvent;
     drop(clientX, clientY, target instanceof Element && target.closest("button, a, label") ? 1 : 0.6);
   });
-  // Your voice lands on the pink side and the finished text on the blue side.
+  // Your voice lands on the left and the finished text on the right, like the two halves of an entry.
   listen(window, "uttered:ripple", (ev) => {
     const side = (ev as CustomEvent<"said" | "written">).detail;
     const x = window.innerWidth * (side === "said" ? 0.16 : 0.84);
@@ -295,6 +358,8 @@ export function startWater(canvas: HTMLCanvasElement): { stop(): void; stats: Wa
     stats,
     stop() {
       cancelAnimationFrame(raf);
+      cancelAnimationFrame(fading);
+      clearTimeout(repaint);
       cleanup.forEach((fn) => fn());
     },
   };

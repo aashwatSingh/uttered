@@ -149,5 +149,7 @@ pub fn load(model: &InstalledModel) -> Result<Box<dyn Recognizer>, EngineError>;
 
 ## Look
 
-Derived from the owner's own project, Amended (`/home/user/aashwatsingh/amended/index.html`). Newsreader for text, Plex Mono for labels and numbers, white paper, ink buttons, pill controls, hairline rules, and the slow water canvas.
-Pink always means *what you said*. Blue always means *what was written*. Nothing else uses either colour.
+Derived from the owner's own projects Amended and Linecheck. Newsreader for text, Plex Mono for labels and numbers, black, white and true greys, ink buttons, pill controls, hairline rules.
+Behind it, Linecheck's water in black and white: it follows the pointer, ripples on a click, and rests when nobody is looking or there is no graphics card.
+A light and dark switch in the top bar. Every colour and the water fade together in 0.2 seconds.
+Pink always means *what you said*. Blue always means *what was written*. Nothing else has a colour.

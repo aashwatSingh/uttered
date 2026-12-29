@@ -13,6 +13,7 @@ import { downloadText, useModelActions } from "../ui/Models";
 import { Mark } from "../ui/Nav";
 import { Edits, Pair } from "../ui/Said";
 import { ShortcutField } from "../ui/ShortcutField";
+import { ThemeSwitch } from "../ui/ThemeSwitch";
 import { saveStep, savedStep, stepsFor, type Step } from "./steps";
 
 interface StepProps {
@@ -78,11 +79,14 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
             ))}
           </ol>
         )}
-        {step !== "done" && (
-          <Button look="quiet" small onClick={() => void finish()}>
-            Skip setup
-          </Button>
-        )}
+        <span className="setup-tools">
+          {step !== "done" && (
+            <Button look="quiet" small onClick={() => void finish()}>
+              Skip setup
+            </Button>
+          )}
+          <ThemeSwitch />
+        </span>
       </header>
       <div key={step} className="setup-step" data-back={!forward || undefined}>
         {views[step]}

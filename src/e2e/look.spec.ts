@@ -169,3 +169,89 @@ test("text and controls survive Windows high contrast", async ({ page }) => {
   await expect.poll(paint).not.toBe(before);
   app.quiet();
 });
+
+test("the switch fades light to dark in 0.2 seconds, and the choice stays", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  const app = await open(page);
+  const toggle = page.getByRole("switch", { name: "Dark mode" });
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  // Hold the real animation still and step through it, so that a slow computer cannot skip the middle.
+  const fade = await page.evaluate(
+    () =>
+      new Promise<{ ms: number; easing: number[]; others: number[] }>((done) => {
+        const root = document.documentElement;
+        // The browser may write a colour as oklab (0 to 1), lab (0 to 100) or rgb (0 to 255).
+        const light = () => {
+          const [, kind = "", first = "1"] = /^(\w+)\(([\d.]+)/.exec(getComputedStyle(root).getPropertyValue("--bg")) ?? [];
+          return Number(first) / (kind.startsWith("ok") ? 1 : kind.startsWith("rgb") ? 255 : 100);
+        };
+        window.addEventListener(
+          "uttered:shade",
+          () => {
+            const all = root.getAnimations() as CSSTransition[];
+            const page = all.find((t) => t.transitionProperty === "--bg")!;
+            const length = (t: Animation) => Number(t.effect!.getTiming().duration);
+            page.pause();
+            const easing = [0, 50, 100, 150, 199].map((at) => {
+              page.currentTime = at;
+              return light();
+            });
+            page.finish();
+            easing.push(light());
+            done({ ms: length(page), easing, others: [...new Set(all.map(length))] });
+          },
+          { once: true },
+        );
+        document.querySelector<HTMLElement>(".theme-switch")!.click();
+      }),
+  );
+  expect(fade.ms).toBe(200);
+  expect(fade.others, "every colour takes the same time").toEqual([200]);
+  expect(fade.easing[0]).toBeGreaterThan(0.98);
+  expect(fade.easing[2], "grey half way").toBeGreaterThan(0.4);
+  expect(fade.easing[2]).toBeLessThan(0.75);
+  expect(fade.easing.at(-1)).toBeLessThan(0.15);
+  expect(fade.easing).toEqual([...fade.easing].sort((x, y) => y - x));
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await expect(page.locator("html")).not.toHaveAttribute("data-fading");
+  expect((await page.evaluate(() => window.__utteredMock!.getSettings())).theme).toBe("dark");
+  await toggle.press("Space");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  app.quiet();
+});
+
+test("the background is black, white and grey only, in both themes", async ({ page }) => {
+  await open(page, "/?water=move");
+  for (const theme of ["light", "dark"]) {
+    await page.waitForTimeout(400);
+    const { colour, dark, bright } = await page.evaluate(async () => {
+      await new Promise(requestAnimationFrame);
+      const water = document.querySelector<HTMLCanvasElement>("canvas.water")!;
+      const copy = document.createElement("canvas");
+      [copy.width, copy.height] = [800, 500];
+      const pen = copy.getContext("2d")!;
+      // The picture can only be read in the frame that drew it.
+      await new Promise<void>((done) => {
+        const draw = WebGLRenderingContext.prototype.drawArrays;
+        WebGLRenderingContext.prototype.drawArrays = function (...args) {
+          draw.apply(this, args);
+          pen.drawImage(water, 0, 0, 800, 500);
+          WebGLRenderingContext.prototype.drawArrays = draw;
+          done();
+        };
+        window.dispatchEvent(new Event("uttered:shade"));
+      });
+      const px = pen.getImageData(0, 0, 800, 500).data;
+      let [colour, dark, bright] = [0, 255, 0];
+      for (let i = 0; i < px.length; i += 4) {
+        colour = Math.max(colour, Math.max(px[i]!, px[i + 1]!, px[i + 2]!) - Math.min(px[i]!, px[i + 1]!, px[i + 2]!));
+        dark = Math.min(dark, px[i]!);
+        bright = Math.max(bright, px[i]!);
+      }
+      return { colour, dark, bright };
+    });
+    expect(colour, `${theme} has no colour`).toBeLessThanOrEqual(2);
+    expect(bright - dark, `${theme} shines`).toBeGreaterThan(50);
+    if (theme === "light") await page.getByRole("switch", { name: "Dark mode" }).click();
+  }
+});

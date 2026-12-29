@@ -134,8 +134,8 @@ test("snippets: add with line breaks, and say what is missing", async ({ page })
 test("styles: three live samples per place, saved when chosen", async ({ page }) => {
   await open(page, "/#/styles");
   const text = (tone: string) => page.locator(".tone", { hasText: tone }).first().locator(".tone-text");
-  await expect(text("Proper")).toHaveText(/^Hey .*\.$/);
-  await expect(text("Lowercase")).toHaveText(/^hey .*[^.]$/);
+  await expect(text("Proper")).toHaveText(/^Hey, .*\.$/);
+  await expect(text("Lowercase")).toHaveText(/^hey, .*[^.]$/);
   await page.locator(".pick label", { hasText: "Email" }).click();
   await expect(text("Proper")).toHaveText(/^Thanks for sending the draft/);
   await page.locator(".tone", { hasText: "Lowercase" }).click();
@@ -285,6 +285,8 @@ test("first run, start to finish, and it picks up where it stopped", async ({ pa
   await page.locator(".choice", { hasText: "Right Ctrl" }).click();
   await expect.poll(() => page.evaluate(async () => (await window.__utteredMock!.getSettings()).shortcuts.hold)).toBe("CtrlRight");
   await page.locator(".choice", { hasText: "suggested" }).click();
+  // The new keys count once the choice is saved.
+  await expect.poll(() => page.evaluate(async () => (await window.__utteredMock!.getSettings()).shortcuts.hold)).toBe("Ctrl+Meta");
   await page.keyboard.down("Control");
   await page.keyboard.down("Meta");
   await expect(page.getByRole("heading", { name: "That works" })).toBeVisible();
