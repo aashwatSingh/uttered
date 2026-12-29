@@ -1,4 +1,5 @@
 //! Uttered without its windows.
+pub mod app;
 pub mod apps;
 pub mod desktop;
 pub mod files;
@@ -7,7 +8,11 @@ pub mod keys;
 #[cfg(target_os = "linux")]
 pub mod linux;
 pub mod logfile;
+mod media;
+mod mic;
 pub mod model;
+pub mod models;
+mod pipeline;
 pub mod polish;
 pub mod session;
 pub mod settings;

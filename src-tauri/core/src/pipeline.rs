@@ -1,0 +1,831 @@
+//! Everything a session does to the outside: recording, transcribing, cleaning
+//! up, inserting and saving. The rules live in [`crate::session::machine`].
+
+use crate::app::Core;
+use crate::apps::{self, Known};
+use crate::desktop::{FieldKind, FrontApp, PasteOptions};
+use crate::mic::MicNews;
+use crate::model::*;
+use crate::polish;
+use crate::session::machine::Delivery;
+use crate::session::{Copy, Effect, Event, Outcome, Ports, Slot, Tag};
+use crate::store::{count_words, new_id};
+use crate::tone::{self, Tone as Sound};
+use parking_lot::Mutex;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use uttered_engine::{EngineError, ErrorKind, Hints, Live, RecorderEvent, Recording};
+use uttered_text::{CleanOptions, CleanResult};
+
+/// How long to wait for a model that is still loading after start-up.
+const MODEL_WAIT: Duration = Duration::from_secs(50);
+/// Recordings shorter than this are not worth a history entry (H1).
+const WORTH_AN_ENTRY: u64 = 500;
+
+/// What is known about one session.
+#[derive(Default)]
+struct Record {
+    entry_id: String,
+    mode: Option<Mode>,
+    created_at: i64,
+    /// The app in front when recording started. It decides the style (Y1).
+    front: Option<FrontApp>,
+    live: Option<Live>,
+    clip: Option<Clip>,
+    result: Option<Composed>,
+    /// Shown after the text is in.
+    after: Vec<Notice>,
+    /// The history entry owns the audio file.
+    audio_kept: bool,
+    released: Option<Instant>,
+}
+
+#[derive(Clone)]
+struct Clip {
+    path: PathBuf,
+    ms: u64,
+    silent: bool,
+    microphone: String,
+}
+
+/// Finished text, ready to go.
+#[derive(Clone, Default)]
+struct Composed {
+    raw: String,
+    text: String,
+    edits: Vec<Edit>,
+    press_enter: bool,
+    polished: bool,
+    /// The whole dictation was one snippet: insert it as it is (N2).
+    verbatim: bool,
+    /// For commands: the window and text the result replaces.
+    replaces: Option<(FrontApp, String)>,
+}
+
+#[derive(Default)]
+pub struct Records(Mutex<HashMap<u64, Record>>);
+
+impl Records {
+    fn with<T>(&self, id: u64, f: impl FnOnce(&mut Record) -> T) -> Option<T> {
+        self.0.lock().get_mut(&id).map(f)
+    }
+}
+
+/// Runs the effects of the session.
+pub struct Pipeline(pub Arc<Core>);
+
+fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
+    if let Err(e) = std::thread::Builder::new().name(name.into()).spawn(f) {
+        log::error!("could not start a thread: {e}");
+    }
+}
+
+impl Ports for Pipeline {
+    fn run(&mut self, effect: Effect) {
+        let core = self.0.clone();
+        match effect {
+            Effect::Open { id, mode } => core.open(id, mode),
+            Effect::Retarget { id, mode } => {
+                core.records.with(id, |r| r.mode = Some(mode));
+                if mode == Mode::Command {
+                    if let Some(notice) = core.command_problem() {
+                        core.mic.discard(id);
+                        core.records.0.lock().remove(&id);
+                        core.session().send(Event::MicFailed { id, notice });
+                    }
+                }
+            }
+            Effect::Stop { id } => {
+                core.records.with(id, |r| r.released = Some(Instant::now()));
+                core.mic.stop(id);
+            }
+            Effect::Shelve { id } => {
+                // Marked as cancelled in history once the file is closed.
+                core.shelved.lock().push(id);
+                core.mic.stop(id);
+            }
+            Effect::Discard { id } => {
+                core.mic.discard(id);
+                core.records.0.lock().remove(&id);
+            }
+            Effect::Process { tag, mode } => spawn("transcribe", move || core.process(tag, mode)),
+            Effect::Abandon { tag, failed } => spawn("abandon", move || core.abandon(tag, failed)),
+            Effect::Deliver { tag, how } => spawn("insert", move || core.deliver(tag, how)),
+            Effect::Forget { id } => spawn("forget", move || core.forget(id)),
+            Effect::CancelKey(on) => core.keyboard_session(on),
+            Effect::SoundStart => core.sound(Sound::Start),
+            Effect::SoundStop => core.sound(Sound::Stop),
+            Effect::Recording(on) => core.media(on),
+            Effect::PasteLast => spawn("paste last", move || core.paste_last()),
+            Effect::CheckHeld(slot) => {
+                if core.still_held(slot) == Some(false) {
+                    log::info!("session: a key-up was missed");
+                    if slot != Slot::Hold {
+                        core.session().send(Event::Release(slot));
+                    }
+                    core.session().send(Event::Release(Slot::Hold));
+                }
+            }
+            Effect::Show(state) => core.ui.session(&state),
+        }
+    }
+}
+
+impl Core {
+    // --- recording ------------------------------------------------------
+
+    fn open(self: &Arc<Self>, id: u64, mode: Mode) {
+        let refuse = |notice| self.session().send(Event::MicFailed { id, notice });
+        if mode == Mode::Command {
+            if let Some(notice) = self.command_problem() {
+                return refuse(notice);
+            }
+        }
+        let settings = self.settings();
+        if !self.models.has(&settings.model_id) {
+            return refuse(
+                Notice::new(NoticeCode::ModelMissing, "Uttered needs a speech model first. Download one, it takes a few minutes.")
+                    .action(NoticeAction::OpenModels),
+            );
+        }
+        self.models.load(&settings.model_id);
+        let live = self.models.now().map(|t| t.begin(self.hints(&settings)));
+        let tap = live.as_ref().map(Live::tap);
+        self.records.0.lock().insert(
+            id,
+            Record {
+                entry_id: new_id(),
+                mode: Some(mode),
+                created_at: crate::session::runner::unix_ms() as i64,
+                live,
+                ..Default::default()
+            },
+        );
+        self.mic.start(id, tap);
+        let core = self.clone();
+        spawn("front app", move || {
+            let front = core.desktop.front();
+            core.records.with(id, |r| r.front = front);
+        });
+    }
+
+    fn hints(&self, settings: &Settings) -> Hints {
+        let words = self.store().and_then(|s| s.dictionary().ok()).unwrap_or_default();
+        Hints {
+            words: words.into_iter().map(|w| w.word).take(200).collect(),
+            language: (settings.language != "auto").then(|| settings.language.clone()),
+        }
+    }
+
+    /// News from the microphone thread. Must return quickly.
+    pub(crate) fn mic_news(self: &Arc<Self>, id: u64, news: MicNews) {
+        let session = self.session();
+        match news {
+            MicNews::Event(RecorderEvent::Level(level)) => {
+                self.ui.level(&level);
+                let n = self.levels.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if id != 0 && n % 12 == 0 {
+                    let text = self.records.with(id, |r| r.live.as_ref().map(Live::partial)).flatten();
+                    if let Some(text) = text.filter(|t| !t.is_empty()) {
+                        self.ui.partial(&text);
+                    }
+                }
+            }
+            _ if id == 0 => {}
+            MicNews::Event(e) => match e {
+                RecorderEvent::Started => session.send(Event::MicOpen { id }),
+                RecorderEvent::Fallback { using } => {
+                    let notice = Notice::new(
+                        NoticeCode::MicFallback,
+                        format!("Your chosen microphone is not connected, so Uttered used {using}."),
+                    )
+                    .action(NoticeAction::OpenSettings);
+                    self.records.with(id, |r| r.after.push(notice));
+                }
+                RecorderEvent::MicSilent { name } => {
+                    session.send(Event::MicSilent { id, notice: mic_silent(&name) })
+                }
+                RecorderEvent::SoundBack => session.send(Event::MicSound { id }),
+                RecorderEvent::MicLost(_) => session.send(Event::MicLost { id }),
+                RecorderEvent::NotSaved(e) => log::error!("mic: the recording is not saved: {:?}", e.kind()),
+                RecorderEvent::LimitReached => session.send(Event::Finish),
+                RecorderEvent::NearLimit { .. } | RecorderEvent::Level(_) => {}
+            },
+            MicNews::Failed(e) => {
+                self.records.0.lock().remove(&id);
+                session.send(Event::MicFailed { id, notice: notice_for(&e, None) });
+            }
+            MicNews::Clip(clip) => {
+                let ms = clip.duration.as_millis() as u64;
+                let shelved = {
+                    let mut s = self.shelved.lock();
+                    let n = s.len();
+                    s.retain(|i| *i != id);
+                    s.len() < n
+                };
+                let known = self.records.with(id, |r| r.clip = Some(Clip::from(&clip))).is_some();
+                if !known {
+                    return clip.delete();
+                }
+                if shelved {
+                    self.save_cancelled(id);
+                }
+                session.send(Event::Clip { id, ms });
+            }
+        }
+    }
+
+    // --- from sound to text ---------------------------------------------
+
+    fn process(self: &Arc<Self>, tag: Tag, mode: Mode) {
+        let id = tag.id;
+        let started = Instant::now();
+        let fail = |notice: Notice| self.session().send(Event::Failed { tag, notice });
+        let Some((live, clip, front)) =
+            self.records.with(id, |r| (r.live.take(), r.clip.clone(), r.front.clone()))
+        else {
+            return;
+        };
+        let Some(clip) = clip else { return fail(internal()) };
+        let settings = self.settings();
+
+        // The selection is read now, while the app is still in front.
+        let selection = (mode == Mode::Command).then(|| self.read_selection());
+
+        let heard = match live {
+            Some(live) => live.finish(),
+            None => self
+                .models
+                .get(MODEL_WAIT)
+                .and_then(|t| t.transcribe_file(&clip.path, &self.hints(&settings))),
+        };
+        let raw = match heard {
+            Ok(t) => {
+                log::info!(
+                    "transcribed {} ms of sound in {} ms, waited {} ms",
+                    t.audio_ms, t.decode_ms, started.elapsed().as_millis()
+                );
+                t.text
+            }
+            Err(e) => {
+                log::info!("no text: {:?}", e.kind());
+                let notice = match e.kind() {
+                    ErrorKind::NothingHeard | ErrorKind::TooShort if clip.silent => mic_silent(&clip.microphone),
+                    _ => notice_for(&e, None),
+                };
+                return self.fail_job(tag, notice, e.kind() != ErrorKind::TooShort);
+            }
+        };
+
+        let composed = if mode == Mode::Command {
+            self.session().send(Event::Polishing { tag });
+            match self.run_command(&raw, selection.unwrap_or_default()) {
+                Ok(c) => c,
+                Err(notice) => {
+                    self.records.with(id, |r| r.result = Some(Composed { raw, ..Default::default() }));
+                    return self.fail_job(tag, notice, false);
+                }
+            }
+        } else {
+            self.compose(tag, &raw, front.as_ref(), &settings)
+        };
+        if composed.text.is_empty() && !composed.press_enter {
+            self.records.with(id, |r| r.result = Some(composed));
+            let notice = Notice::new(NoticeCode::NothingHeard, "There were no words to write. Try again.");
+            return self.fail_job(tag, notice, false);
+        }
+        self.records.with(id, |r| r.result = Some(composed));
+        self.session().send(Event::Ready { tag });
+    }
+
+    fn fail_job(&self, tag: Tag, mut notice: Notice, retry: bool) {
+        let id = self.save(tag.id, Status::Failed, None, Some(&notice.message));
+        if !id.is_empty() {
+            if retry && notice.action.is_none() {
+                notice.action = Some(NoticeAction::Retry);
+            }
+            notice.entry_id = Some(id);
+        }
+        self.session().send(Event::Failed { tag, notice });
+    }
+
+    pub(crate) fn clean_options(&self, settings: &Settings, category: Category, terminal: bool) -> CleanOptions {
+        let (dictionary, snippets) = match self.store() {
+            Some(s) => (s.dictionary().unwrap_or_default(), s.snippets().unwrap_or_default()),
+            None => Default::default(),
+        };
+        CleanOptions {
+            cleanup: convert(&settings.cleanup),
+            tone: convert(&tone_for(settings, category)),
+            category: convert(&category),
+            dictionary: dictionary
+                .into_iter()
+                .map(|d| uttered_text::DictionaryEntry { word: d.word, sounds_like: d.sounds_like })
+                .collect(),
+            snippets: snippets
+                .into_iter()
+                .map(|s| uttered_text::Snippet { trigger: s.trigger, expansion: s.expansion })
+                .collect(),
+            language: settings.language.clone(),
+            terminal,
+        }
+    }
+
+    fn compose(&self, tag: Tag, raw: &str, front: Option<&FrontApp>, settings: &Settings) -> Composed {
+        let known = self.known(front, settings);
+        let options = self.clean_options(settings, known.category, known.terminal);
+        let CleanResult { text, edits, press_enter } = uttered_text::clean(raw, &options);
+        let snippet = edits.iter().any(|e| e.kind == uttered_text::EditKind::Snippet);
+        let verbatim = snippet && options.snippets.iter().any(|s| s.expansion == text);
+        let mut out = Composed {
+            raw: raw.to_string(),
+            text,
+            edits: edits.iter().map(edit).collect(),
+            press_enter,
+            verbatim,
+            ..Default::default()
+        };
+        // N3: snippets are never sent anywhere. A few words need no polish.
+        let wanted = settings.polish.enabled
+            && settings.cleanup.level != CleanupLevel::None
+            && !snippet
+            && !known.terminal
+            && count_words(&out.text) >= 4;
+        if !wanted {
+            return out;
+        }
+        self.session().send(Event::Polishing { tag });
+        let words: Vec<String> = options
+            .dictionary
+            .iter()
+            .filter(|d| out.text.contains(d.word.as_str()))
+            .map(|d| d.word.clone())
+            .collect();
+        let ctx = polish::Context {
+            category: known.category,
+            tone: tone_for(settings, known.category),
+            level: settings.cleanup.level,
+            words: &words,
+        };
+        match polish::tidy(&self.provided(settings), &out.text, &ctx) {
+            Ok(better) => {
+                if better != out.text {
+                    out.edits.push(Edit { kind: EditKind::Polish, from: out.text, to: better.clone() });
+                    out.text = better;
+                }
+                out.polished = true;
+            }
+            Err(e) => {
+                let notice = Notice::new(NoticeCode::PolishFailed, format!("{} Your text was inserted without AI polish.", e.0))
+                    .action(NoticeAction::OpenPolish);
+                self.records.with(tag.id, |r| r.after.push(notice));
+            }
+        }
+        out
+    }
+
+    // --- commands -------------------------------------------------------
+
+    /// M3: said before recording, not after.
+    fn command_problem(&self) -> Option<Notice> {
+        (!polish::is_set_up(&self.provided(&self.settings()))).then(|| {
+            Notice::new(NoticeCode::PolishNotSetUp, "Commands need an AI provider. Set one up in settings first.")
+                .action(NoticeAction::OpenPolish)
+        })
+    }
+
+    fn read_selection(&self) -> Option<(FrontApp, String)> {
+        let front = self.desktop.front().filter(|f| !f.shell)?;
+        let known = self.known(Some(&front), &self.settings());
+        let text = self
+            .desktop
+            .selection(&front, known.terminal)
+            .inspect_err(|e| log::warn!("command: no selection: {}", e.detail))
+            .unwrap_or_default();
+        Some((front, text))
+    }
+
+    fn run_command(&self, instruction: &str, target: Option<(FrontApp, String)>) -> Result<Composed, Notice> {
+        let selection = target.as_ref().map_or("", |t| t.1.as_str());
+        if selection.chars().count() > polish::MAX_SELECTION {
+            return Err(Notice::new(
+                NoticeCode::NoSelection,
+                "That is more than 20,000 characters. Select a smaller part and try again.",
+            ));
+        }
+        if selection.trim().is_empty() && polish::needs_selection(instruction) {
+            return Err(Notice::new(NoticeCode::NoSelection, "Select some text first, then say what to do with it."));
+        }
+        let text = polish::command(&self.provided(&self.settings()), instruction, selection).map_err(|e| {
+            Notice::new(NoticeCode::PolishFailed, e.0).action(NoticeAction::OpenPolish)
+        })?;
+        Ok(Composed { raw: instruction.into(), text, polished: true, verbatim: true, replaces: target, ..Default::default() })
+    }
+
+    // --- from text to the screen ----------------------------------------
+
+    fn deliver(self: &Arc<Self>, tag: Tag, how: Delivery) {
+        let id = tag.id;
+        let Some((composed, ms, released)) = self.records.with(id, |r| {
+            (r.result.clone().unwrap_or_default(), r.clip.as_ref().map_or(0, |c| c.ms), r.released)
+        }) else {
+            return;
+        };
+        let outcome = match how {
+            Delivery::Keep => {
+                self.save(id, Status::Ok, None, None);
+                self.count(&composed, ms);
+                Outcome::Kept
+            }
+            Delivery::Show => self.show(id, &composed, ms, CopiedReason::MicLost, None),
+            Delivery::Insert => self.insert(id, &composed, ms),
+        };
+        if let (Outcome::Inserted { .. }, Some(released)) = (&outcome, released) {
+            log::info!("inserted {} ms after the keys were let go", released.elapsed().as_millis());
+        }
+        let after = self.records.with(id, |r| std::mem::take(&mut r.after)).unwrap_or_default();
+        self.session().send(Event::Delivered { tag, outcome, after });
+    }
+
+    fn insert(&self, id: u64, c: &Composed, ms: u64) -> Outcome {
+        let settings = self.settings();
+        let front = self.desktop.front();
+        let known = self.known(front.as_ref(), &settings);
+        let name = front.as_ref().filter(|f| !f.shell).map(|_| known.name.clone());
+        let field = self.desktop.field();
+        if field.kind == FieldKind::Password {
+            // I9: nothing about this session is stored or shown.
+            self.drop_audio(id);
+            return Outcome::Copied(Copy {
+                text: String::new(),
+                entry_id: String::new(),
+                reason: CopiedReason::PasswordField,
+            });
+        }
+        let problem = if let Some((app, _)) = &c.replaces {
+            // M6: the text to replace has to be where it was.
+            let (window, selected) = self.read_selection().map_or((0, String::new()), |(f, s)| (f.window, s));
+            if window != app.window {
+                Some(CopiedReason::FocusChanged)
+            } else if c.replaces.as_ref().is_some_and(|r| r.1 != selected) {
+                Some(CopiedReason::SelectionChanged)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let problem = problem.or(match &front {
+            Some(f) if f.elevated => Some(CopiedReason::ElevatedWindow),
+            Some(f) if f.shell => Some(CopiedReason::NoTextField),
+            _ if field.kind == FieldKind::NotEditable => Some(CopiedReason::NoTextField),
+            _ => None,
+        });
+        if let Some(reason) = problem {
+            return self.show(id, c, ms, reason, name);
+        }
+
+        let mut text = c.text.clone();
+        if !c.verbatim && !text.is_empty() {
+            let options = self.clean_options(&settings, known.category, known.terminal);
+            text = uttered_text::join(field.before.as_deref(), &text, field.after.as_deref(), &options);
+        }
+        if known.terminal {
+            text = one_line(&text);
+        }
+        // Saved first: whatever happens next, the words are safe.
+        let entry_id = self.save(id, Status::Ok, name.clone(), None);
+        let options = PasteOptions {
+            keys: known.keys,
+            restore: settings.restore_clipboard,
+            remote: known.remote,
+            enter: c.press_enter,
+        };
+        let done = if text.is_empty() {
+            self.desktop.press_enter()
+        } else {
+            self.desktop.paste(&text, options)
+        };
+        match done {
+            Ok(()) => {
+                self.count(c, ms);
+                Outcome::Inserted { words: count_words(&text), entry_id }
+            }
+            Err(e) => {
+                log::warn!("insert: {:?}: {}", e.reason, e.detail);
+                self.show(id, c, ms, e.reason, name)
+            }
+        }
+    }
+
+    /// The text could not go where it should: keep it on the clipboard and show it.
+    fn show(&self, id: u64, c: &Composed, ms: u64, reason: CopiedReason, app: Option<String>) -> Outcome {
+        let entry_id = self.save(id, Status::Ok, app, None);
+        self.count(c, ms);
+        if let Err(e) = self.desktop.copy(&c.text) {
+            log::warn!("copy: {}", e.detail);
+        }
+        Outcome::Copied(Copy { text: c.text.clone(), entry_id, reason })
+    }
+
+    pub(crate) fn paste_last(self: &Arc<Self>) {
+        let text = self.last_text.lock().clone().or_else(|| self.store()?.last_text().ok()?);
+        let Some(text) = text else {
+            return self.session().send(Event::Say(Notice::new(
+                NoticeCode::NothingHeard,
+                "There is nothing to paste yet. Dictate something first.",
+            )));
+        };
+        let settings = self.settings();
+        let front = self.desktop.front();
+        let known = self.known(front.as_ref(), &settings);
+        let reason = match (&front, self.desktop.field().kind) {
+            (_, FieldKind::Password) => Some(CopiedReason::PasswordField),
+            (Some(f), _) if f.elevated => Some(CopiedReason::ElevatedWindow),
+            (Some(f), _) if f.shell => Some(CopiedReason::NoTextField),
+            (_, FieldKind::NotEditable) => Some(CopiedReason::NoTextField),
+            _ => None,
+        };
+        let result = match reason {
+            Some(r) => Err(r),
+            None => {
+                let line = if known.terminal { one_line(&text) } else { text.clone() };
+                let options = PasteOptions {
+                    keys: known.keys,
+                    restore: settings.restore_clipboard,
+                    remote: known.remote,
+                    enter: false,
+                };
+                self.desktop.paste(&line, options).map_err(|e| {
+                    log::warn!("paste last: {}", e.detail);
+                    e.reason
+                })
+            }
+        };
+        if let Err(reason) = result {
+            let hidden = reason == CopiedReason::PasswordField;
+            if !hidden {
+                let _ = self.desktop.copy(&text);
+            }
+            let text = if hidden { String::new() } else { text };
+            self.session().send(Event::SayCopied(Copy { text, entry_id: String::new(), reason }));
+        }
+    }
+
+    // --- keeping --------------------------------------------------------
+
+    pub(crate) fn known(&self, front: Option<&FrontApp>, settings: &Settings) -> Known {
+        apps::look_up(front.unwrap_or(&FrontApp::default()), &settings.app_overrides)
+    }
+
+    fn count(&self, c: &Composed, ms: u64) {
+        if !c.text.is_empty() {
+            *self.last_text.lock() = Some(c.text.clone());
+            if let Some(s) = self.store() {
+                let _ = s.add_to_stats(count_words(&c.text), ms);
+            }
+        }
+    }
+
+    /// Writes the session to history. Returns the id of the entry, or an empty
+    /// string if nothing is kept.
+    fn save(&self, id: u64, status: Status, app: Option<String>, error: Option<&str>) -> String {
+        let settings = self.settings();
+        if settings.history.keep == Keep::Never {
+            return String::new();
+        }
+        let Some((mut entry, path)) = self.records.with(id, |r| {
+            let clip = r.clip.clone();
+            let c = r.result.clone().unwrap_or_default();
+            let known = apps::look_up(r.front.as_ref().unwrap_or(&FrontApp::default()), &settings.app_overrides);
+            let name = app.or_else(|| r.front.as_ref().filter(|f| !f.shell).map(|_| known.name));
+            let entry = HistoryEntry {
+                id: r.entry_id.clone(),
+                created_at: r.created_at,
+                words: count_words(&c.text).into(),
+                raw: c.raw,
+                text: c.text,
+                app: name,
+                category: known.category,
+                mode: r.mode.unwrap_or(Mode::Hold),
+                duration_ms: clip.as_ref().map_or(0, |c| c.ms) as i64,
+                model_id: settings.model_id.clone(),
+                polished: c.polished,
+                status,
+                error: error.map(str::to_string),
+                has_audio: false,
+                edits: c.edits,
+            };
+            (entry, clip.map(|c| c.path))
+        }) else {
+            return String::new();
+        };
+        if entry.duration_ms < WORTH_AN_ENTRY as i64 && entry.text.is_empty() {
+            return String::new();
+        }
+        // The only copy of words that never became text is kept in any case.
+        let keep_audio = settings.history.keep_audio || status == Status::Failed;
+        let audio = path.as_deref().filter(|p| keep_audio && p.exists());
+        let Some(store) = self.store() else { return String::new() };
+        match store.put_history(&mut entry, audio) {
+            Ok(()) => {
+                self.records.with(id, |r| r.audio_kept = audio.is_some());
+                self.ui.history_changed();
+                entry.id
+            }
+            Err(_) => {
+                let notice = Notice::new(NoticeCode::Internal, "This one could not be saved to History. Check that the disk is not full.");
+                self.records.with(id, |r| r.after.push(notice));
+                String::new()
+            }
+        }
+    }
+
+    fn save_cancelled(&self, id: u64) {
+        self.save(id, Status::Cancelled, None, None);
+    }
+
+    fn abandon(&self, tag: Tag, failed: bool) {
+        // Dropping the live transcription stops it.
+        drop(self.records.with(tag.id, |r| r.live.take()));
+        if failed {
+            log::error!("session: gave up on a recording");
+            let notice = Notice::new(NoticeCode::ModelFailed, "That took too long, so Uttered stopped. The recording is in History.");
+            self.fail_job(tag, notice, true);
+        } else {
+            self.save_cancelled(tag.id);
+        }
+    }
+
+    fn drop_audio(&self, id: u64) {
+        let clip = self.records.with(id, |r| {
+            r.audio_kept = false;
+            r.after.clear();
+            r.clip.take()
+        });
+        if let Some(clip) = clip.flatten() {
+            remove(&clip.path);
+        }
+    }
+
+    fn forget(&self, id: u64) {
+        let Some(r) = self.records.0.lock().remove(&id) else { return };
+        if let Some(clip) = r.clip.filter(|_| !r.audio_kept) {
+            remove(&clip.path);
+        }
+    }
+
+    /// Puts recordings that a crash left behind into history (S20).
+    pub(crate) fn recover(&self) {
+        let Some(store) = self.store() else { return };
+        let known = store.known_audio().unwrap_or_default();
+        let found = match uttered_engine::recover_recordings(&self.paths.recordings) {
+            Ok(f) => f,
+            Err(e) => return log::warn!("recovery: {:?}", e.kind()),
+        };
+        let settings = self.settings();
+        let mut n = 0;
+        for r in found.into_iter().filter(|r| !known.contains(&r.path)) {
+            let ms = r.duration.as_millis() as u64;
+            if settings.history.keep == Keep::Never || ms < WORTH_AN_ENTRY {
+                remove(&r.path);
+                continue;
+            }
+            let created = r.created.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+            let mut entry = HistoryEntry {
+                id: new_id(),
+                created_at: created,
+                raw: String::new(),
+                text: String::new(),
+                app: None,
+                category: Category::Other,
+                mode: Mode::Hold,
+                duration_ms: ms as i64,
+                words: 0,
+                model_id: settings.model_id.clone(),
+                polished: false,
+                status: Status::Failed,
+                error: Some("Uttered closed before this was written. Retry to get the text.".into()),
+                has_audio: true,
+                edits: vec![],
+            };
+            if store.put_history(&mut entry, Some(&r.path)).is_ok() {
+                n += 1;
+            }
+        }
+        if n > 0 {
+            log::info!("recovery: found {n} recordings");
+            self.ui.history_changed();
+        }
+    }
+
+    /// H3: transcribes the saved audio again and updates the entry.
+    pub fn retry_history(&self, id: &str) -> Result<HistoryEntry> {
+        let store = self.store_or_error()?;
+        let gone = || AppError::new("notFound", "The recording for this entry is no longer there.");
+        let (mut entry, audio) = store.history_entry(id)?.ok_or_else(gone)?;
+        let audio = audio.filter(|a| a.exists()).ok_or_else(gone)?;
+        let settings = self.settings();
+        self.models.load(&settings.model_id);
+        let t = self.models.get(MODEL_WAIT)?;
+        let raw = t.transcribe_file(&audio, &self.hints(&settings))?.text;
+        let options = self.clean_options(&settings, entry.category, false);
+        let clean = uttered_text::clean(&raw, &options);
+        if clean.text.is_empty() {
+            return Err(AppError::new("nothingHeard", "No words were found in this recording."));
+        }
+        let was_ok = entry.status == Status::Ok;
+        entry.raw = raw;
+        entry.words = count_words(&clean.text).into();
+        entry.edits = clean.edits.iter().map(edit).collect();
+        entry.text = clean.text;
+        entry.polished = false;
+        entry.status = Status::Ok;
+        entry.error = None;
+        entry.model_id = settings.model_id.clone();
+        let keep = settings.history.keep_audio;
+        store.put_history(&mut entry, keep.then_some(audio.as_path()))?;
+        if !keep {
+            remove(&audio);
+        }
+        if !was_ok {
+            let _ = store.add_to_stats(entry.words as u32, entry.duration_ms as u64);
+        }
+        self.ui.history_changed();
+        Ok(entry)
+    }
+
+    fn sound(&self, s: Sound) {
+        let settings = self.settings();
+        if settings.sounds {
+            tone::play(s, settings.sound_volume as f32);
+        }
+    }
+}
+
+impl From<&Recording> for Clip {
+    fn from(r: &Recording) -> Self {
+        Self {
+            path: r.path.clone(),
+            ms: r.duration.as_millis() as u64,
+            silent: r.silent,
+            microphone: r.microphone.clone(),
+        }
+    }
+}
+
+fn remove(path: &Path) {
+    if let Err(e) = std::fs::remove_file(path) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            log::warn!("a recording could not be deleted: {e}");
+        }
+    }
+}
+
+/// I10: a line break in a terminal runs the line.
+fn one_line(text: &str) -> String {
+    text.split(['\n', '\r']).map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+pub(crate) fn tone_for(s: &Settings, c: Category) -> Tone {
+    match c {
+        Category::Personal => s.styles.personal,
+        Category::Work => s.styles.work,
+        Category::Email => s.styles.email,
+        Category::Other | Category::Code => s.styles.other,
+    }
+}
+
+/// Between two types with the same names, ours and the text crate's.
+fn convert<A: serde::Serialize, B: serde::de::DeserializeOwned + Default>(a: &A) -> B {
+    serde_json::to_value(a).ok().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+}
+
+pub(crate) fn edit(e: &uttered_text::Edit) -> Edit {
+    let kind = serde_json::to_value(e.kind).ok().and_then(|v| serde_json::from_value(v).ok());
+    Edit { kind: kind.unwrap_or(EditKind::Style), from: e.from.clone(), to: e.to.clone() }
+}
+
+fn internal() -> Notice {
+    Notice::new(NoticeCode::Internal, "Something went wrong with this recording. Try again.")
+}
+
+fn mic_silent(name: &str) -> Notice {
+    let which = if name.is_empty() { "The microphone".into() } else { format!("\"{name}\"") };
+    Notice::new(NoticeCode::MicSilent, format!("{which} is on but gives no sound. Check that it is not muted, or choose another."))
+        .action(NoticeAction::OpenSettings)
+}
+
+/// The engine's own words, with the button that helps.
+fn notice_for(e: &EngineError, action: Option<NoticeAction>) -> Notice {
+    let code = serde_json::from_value(e.notice_code().into()).unwrap_or(NoticeCode::Internal);
+    let action = action.or(match code {
+        NoticeCode::MicMissing => Some(NoticeAction::OpenSettings),
+        NoticeCode::MicBlocked => Some(NoticeAction::OpenPermissions),
+        NoticeCode::ModelMissing => Some(NoticeAction::OpenModels),
+        _ => None,
+    });
+    Notice { code, message: e.message().to_string(), action, entry_id: None }
+}

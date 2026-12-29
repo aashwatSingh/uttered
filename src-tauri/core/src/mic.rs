@@ -1,0 +1,181 @@
+//! The thread that owns the microphone. Opening one can take seconds, so
+//! nothing else may wait for it.
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use std::sync::mpsc::{self, Sender};
+use std::sync::Arc;
+use uttered_engine::{
+    AudioSource, AudioTap, EngineError, Recorder, RecorderConfig, RecorderEvent, Recording,
+};
+
+/// What a recording has to say, with the session it belongs to. Session 0 is
+/// the microphone test in settings.
+pub enum MicNews {
+    Event(RecorderEvent),
+    Failed(EngineError),
+    /// Closed, with the file.
+    Clip(Recording),
+}
+
+pub type MicSink = Arc<dyn Fn(u64, MicNews) + Send + Sync>;
+
+/// Builds the source for each session, or `None` for the real microphone.
+pub type FakeSource = Arc<dyn Fn() -> Option<Box<dyn AudioSource>> + Send + Sync>;
+
+enum Command {
+    Start { id: u64, tap: Option<AudioTap> },
+    Stop { id: u64 },
+    Discard { id: u64 },
+    Test(bool),
+    Setup { device: Option<String>, ready: bool },
+    Close,
+}
+
+#[derive(Clone)]
+pub struct Mic(Sender<Command>);
+
+impl Mic {
+    pub fn new(folder: PathBuf, sink: MicSink, fake: FakeSource) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let current = Arc::new(AtomicU64::new(0));
+        let mut w = Worker { folder, sink, fake, current, recorder: None, running: None, device: None, ready: false };
+        std::thread::Builder::new()
+            .name("microphone".into())
+            .spawn(move || {
+                for c in rx {
+                    w.command(c);
+                }
+            })
+            .expect("the microphone thread starts");
+        Self(tx)
+    }
+
+    pub fn start(&self, id: u64, tap: Option<AudioTap>) {
+        let _ = self.0.send(Command::Start { id, tap });
+    }
+    pub fn stop(&self, id: u64) {
+        let _ = self.0.send(Command::Stop { id });
+    }
+    pub fn discard(&self, id: u64) {
+        let _ = self.0.send(Command::Discard { id });
+    }
+    pub fn test(&self, on: bool) {
+        let _ = self.0.send(Command::Test(on));
+    }
+    /// `ready` keeps the microphone open between sessions.
+    pub fn setup(&self, device: Option<String>, ready: bool) {
+        let _ = self.0.send(Command::Setup { device, ready });
+    }
+    /// Lets go of the microphone, before sleep.
+    pub fn close(&self) {
+        let _ = self.0.send(Command::Close);
+    }
+}
+
+struct Worker {
+    folder: PathBuf,
+    sink: MicSink,
+    fake: FakeSource,
+    /// Session that events belong to.
+    current: Arc<AtomicU64>,
+    recorder: Option<Recorder>,
+    running: Option<u64>,
+    device: Option<String>,
+    ready: bool,
+}
+
+impl Worker {
+    fn command(&mut self, c: Command) {
+        match c {
+            Command::Start { id, tap } => {
+                if self.running == Some(0) {
+                    self.end(0, false);
+                }
+                self.start(id, tap);
+            }
+            Command::Stop { id } => self.end(id, true),
+            Command::Discard { id } => self.end(id, false),
+            Command::Test(true) if self.running.is_none() => self.start(0, None),
+            Command::Test(true) => {}
+            Command::Test(false) => self.end(0, false),
+            Command::Setup { device, ready } => {
+                self.device = device;
+                self.ready = ready;
+                if self.running.is_none() {
+                    self.recorder = None;
+                    self.get_ready();
+                }
+            }
+            Command::Close => {
+                if self.running.is_none() {
+                    self.recorder = None;
+                }
+            }
+        }
+    }
+
+    fn recorder(&mut self) -> &mut Recorder {
+        // A fake source is read again for every session.
+        let fake = (self.fake)();
+        if fake.is_some() || self.recorder.is_none() {
+            let (sink, current) = (self.sink.clone(), self.current.clone());
+            let events = Arc::new(move |e| sink(current.load(SeqCst), MicNews::Event(e)));
+            let mut config = RecorderConfig::new(&self.folder);
+            config.device_id = self.device.clone();
+            self.recorder = Some(match fake {
+                Some(source) => Recorder::with_source(source, config, events),
+                None => Recorder::microphone(config, events),
+            });
+        }
+        self.recorder.as_mut().expect("just made")
+    }
+
+    fn start(&mut self, id: u64, tap: Option<AudioTap>) {
+        self.current.store(id, SeqCst);
+        match self.recorder().start(tap) {
+            Ok(()) => self.running = Some(id),
+            Err(e) => {
+                log::warn!("mic: did not start: {:?}", e.kind());
+                self.recorder = None;
+                (self.sink)(id, MicNews::Failed(e));
+            }
+        }
+    }
+
+    fn end(&mut self, id: u64, keep: bool) {
+        if self.running != Some(id) {
+            return;
+        }
+        self.running = None;
+        let Some(r) = &mut self.recorder else { return };
+        let result = if keep { r.stop() } else { r.cancel() };
+        match result {
+            Ok(clip) if keep => (self.sink)(id, MicNews::Clip(clip)),
+            Ok(clip) => clip.delete(),
+            Err(e) if keep => (self.sink)(id, MicNews::Failed(e)),
+            Err(_) => {}
+        }
+        if self.ready {
+            self.get_ready();
+        }
+    }
+
+    /// Opens the microphone ahead of time, if the person asked for it. Never a
+    /// Bluetooth one: that would keep headphones in phone quality all day.
+    fn get_ready(&mut self) {
+        if !self.ready {
+            return;
+        }
+        let mics = uttered_engine::list_microphones().unwrap_or_default();
+        let chosen = mics
+            .iter()
+            .find(|m| Some(&m.id) == self.device.as_ref())
+            .or_else(|| mics.iter().find(|m| m.is_default));
+        if chosen.is_some_and(|m| !m.bluetooth) {
+            if let Err(e) = self.recorder().open() {
+                log::info!("mic: not kept ready: {:?}", e.kind());
+            }
+        }
+    }
+}
+

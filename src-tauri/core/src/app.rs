@@ -1,0 +1,324 @@
+//! The whole app without its windows. The Tauri side calls into [`Core`] and
+//! implements [`Ui`].
+use crate::desktop::Desktop;
+use crate::keys::{Bindings, KeyNews, KeySink, Keyboard};
+use crate::mic::{FakeSource, Mic};
+use crate::model::*;
+use crate::models::Models;
+use crate::pipeline::{Pipeline, Records};
+use crate::polish::Provided;
+use crate::session::{self, Event, Handle, Slot};
+use crate::settings::{Loaded, SettingsFile};
+use crate::store::{Opened, Store};
+use crate::{files, keychain, keys};
+use parking_lot::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU32;
+use std::sync::{Arc, OnceLock};
+
+/// Where things are kept.
+#[derive(Debug, Clone)]
+pub struct Paths {
+    pub data: PathBuf,
+    pub settings: PathBuf,
+    pub database: PathBuf,
+    pub recordings: PathBuf,
+    pub models: PathBuf,
+    pub log: PathBuf,
+}
+
+impl Paths {
+    pub fn in_folder(data: &Path) -> Self {
+        Self {
+            data: data.into(),
+            settings: data.join("settings.json"),
+            database: data.join("uttered.db"),
+            recordings: data.join("recordings"),
+            models: data.join("models"),
+            log: data.join("uttered.log"),
+        }
+    }
+
+    pub fn create(&self) -> std::io::Result<()> {
+        files::private_dir(&self.data)?;
+        files::private_dir(&self.recordings)?;
+        files::private_dir(&self.models)
+    }
+}
+
+/// What the windows have to show. Calls come from any thread.
+pub trait Ui: Send + Sync {
+    fn session(&self, state: &SessionState);
+    fn level(&self, level: &uttered_engine::Level);
+    fn partial(&self, text: &str);
+    fn history_changed(&self);
+    fn settings_changed(&self, settings: &Settings);
+    fn shortcut_captured(&self, shortcut: &str);
+}
+
+pub struct Options {
+    pub desktop: Arc<dyn Desktop>,
+    pub fake_audio: FakeSource,
+    /// Off in tests that press no keys.
+    pub keyboard: bool,
+}
+
+pub struct Core {
+    pub paths: Paths,
+    pub ui: Arc<dyn Ui>,
+    pub desktop: Arc<dyn Desktop>,
+    pub models: Models,
+    pub(crate) mic: Mic,
+    pub(crate) records: Records,
+    pub(crate) shelved: Mutex<Vec<u64>>,
+    pub(crate) last_text: Mutex<Option<String>>,
+    pub(crate) levels: AtomicU32,
+    settings: Mutex<SettingsFile>,
+    store: Option<Store>,
+    session: OnceLock<Handle>,
+    keyboard: OnceLock<Keyboard>,
+    /// Why shortcuts do not work, if they do not.
+    keys_problem: Mutex<Option<String>>,
+    media: Mutex<crate::media::Media>,
+}
+
+impl Core {
+    pub fn start(paths: Paths, ui: Arc<dyn Ui>, options: Options) -> Result<Arc<Self>> {
+        paths.create().map_err(|e| {
+            log::error!("folders: {e}");
+            AppError::new("disk", "Uttered could not create its data folder. Check that the disk is not full.")
+        })?;
+        let mut start_notices = Vec::new();
+        let (settings, loaded) = SettingsFile::open(&paths.settings);
+        if loaded == Loaded::Damaged {
+            start_notices.push(Notice::new(NoticeCode::Internal, "The settings file was damaged, so Uttered went back to the defaults. The old file was kept."));
+        }
+        let store = match Store::open(&paths.database) {
+            Ok((s, opened)) => {
+                if let Opened::Damaged(_) = opened {
+                    start_notices.push(Notice::new(NoticeCode::Internal, "The history file was damaged, so Uttered started a new one. The old file was kept."));
+                }
+                Some(s)
+            }
+            Err(e) => {
+                start_notices.push(Notice::new(NoticeCode::Internal, format!("{} Dictation still works, but nothing is saved.", e.message)));
+                None
+            }
+        };
+        let models = Models::open(&paths.models)?;
+
+        // The microphone thread reports to a core that does not exist yet.
+        let me: Arc<OnceLock<std::sync::Weak<Core>>> = Arc::default();
+        let to = me.clone();
+        let mic = Mic::new(
+            paths.recordings.clone(),
+            Arc::new(move |id, news| {
+                if let Some(core) = to.get().and_then(std::sync::Weak::upgrade) {
+                    core.mic_news(id, news);
+                }
+            }),
+            options.fake_audio,
+        );
+        let core = Arc::new(Self {
+            paths,
+            ui,
+            desktop: options.desktop,
+            models,
+            mic,
+            records: Records::default(),
+            shelved: Mutex::default(),
+            last_text: Mutex::default(),
+            levels: AtomicU32::new(0),
+            settings: Mutex::new(settings),
+            store,
+            session: OnceLock::new(),
+            keyboard: OnceLock::new(),
+            keys_problem: Mutex::default(),
+            media: Mutex::default(),
+        });
+        let _ = me.set(Arc::downgrade(&core));
+
+        let has_key = keychain::get().is_some();
+        if core.settings().polish.has_key != has_key {
+            let _ = core.settings.lock().set_has_key(has_key);
+        }
+        let s = core.settings();
+        let theirs = core.clone();
+        let handle = session::runner::spawn(s.double_tap_hands_free, move |_| Pipeline(theirs));
+        let _ = core.session.set(handle);
+
+        if options.keyboard {
+            let to = Arc::downgrade(&core);
+            let sink: KeySink = Arc::new(move |news| {
+                let Some(core) = to.upgrade() else { return };
+                match news {
+                    KeyNews::Session(e) => core.session().send(e),
+                    KeyNews::Captured(s) => core.ui.shortcut_captured(&s),
+                    KeyNews::Unavailable(why) => {
+                        log::warn!("keys: not available");
+                        *core.keys_problem.lock() = Some(why.clone());
+                        if core.session.get().is_some() {
+                            core.session().send(Event::Say(
+                                Notice::new(NoticeCode::Accessibility, why).action(NoticeAction::OpenPermissions),
+                            ));
+                        }
+                    }
+                }
+            });
+            let _ = core.keyboard.set(Keyboard::start(Bindings::new(&s.shortcuts), sink));
+        }
+        core.mic.setup(s.microphone_id.clone(), s.keep_mic_ready);
+        if core.models.has(&s.model_id) {
+            core.models.load(&s.model_id);
+        }
+        for n in start_notices {
+            core.session().send(Event::Say(n));
+        }
+        let later = core.clone();
+        std::thread::Builder::new()
+            .name("housekeeping".into())
+            .spawn(move || {
+                later.recover();
+                loop {
+                    later.tidy();
+                    std::thread::sleep(std::time::Duration::from_secs(24 * 3600));
+                }
+            })
+            .map_err(|_| AppError::new("internal", "Uttered could not start. Restart the computer."))?;
+        Ok(core)
+    }
+
+    pub fn session(&self) -> &Handle {
+        self.session.get().expect("set in start")
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.settings.lock().get().clone()
+    }
+
+    pub fn store(&self) -> Option<&Store> {
+        self.store.as_ref()
+    }
+
+    pub fn store_or_error(&self) -> Result<&Store> {
+        self.store().ok_or_else(|| {
+            AppError::new("storage", "Uttered could not open its data. Restart it, and check that the disk is not full.")
+        })
+    }
+
+    pub fn keys_problem(&self) -> Option<String> {
+        self.keys_problem.lock().clone()
+    }
+
+    pub fn update_settings(&self, patch: &serde_json::Value) -> Result<Settings> {
+        let before = self.settings();
+        let now = self.settings.lock().patch(patch)?;
+        self.apply(&before, &now);
+        Ok(now)
+    }
+
+    pub fn set_polish_key(&self, key: Option<&str>) -> Result<Settings> {
+        keychain::set(key)?;
+        let has_key = keychain::get().is_some();
+        let now = self.settings.lock().set_has_key(has_key)?;
+        self.ui.settings_changed(&now);
+        Ok(now)
+    }
+
+    fn apply(&self, before: &Settings, now: &Settings) {
+        if before == now {
+            return;
+        }
+        if before.shortcuts != now.shortcuts {
+            if let Some(k) = self.keyboard.get() {
+                k.set_bindings(Bindings::new(&now.shortcuts));
+            }
+        }
+        if before.double_tap_hands_free != now.double_tap_hands_free {
+            self.session().set_double_tap(now.double_tap_hands_free);
+        }
+        if (&before.microphone_id, before.keep_mic_ready) != (&now.microphone_id, now.keep_mic_ready) {
+            self.mic.setup(now.microphone_id.clone(), now.keep_mic_ready);
+        }
+        if before.model_id != now.model_id && self.models.has(&now.model_id) {
+            self.models.load(&now.model_id);
+        }
+        if before.history != now.history {
+            self.tidy();
+        }
+        self.ui.settings_changed(now);
+    }
+
+    pub(crate) fn tidy(&self) {
+        let s = self.settings();
+        if let Some(store) = self.store() {
+            if store.tidy(s.history.keep, s.history.keep_audio).unwrap_or(false) {
+                self.ui.history_changed();
+            }
+        }
+    }
+
+    pub(crate) fn provided(&self, s: &Settings) -> Provided {
+        Provided { settings: s.polish.clone(), key: s.polish.has_key.then(keychain::get).flatten() }
+    }
+
+    pub fn test_polish(&self) -> PolishTest {
+        let (ok, ms, message) = crate::polish::test(&self.provided(&self.settings()));
+        PolishTest { ok, ms, message }
+    }
+
+    pub fn validate_shortcut(&self, shortcut: &str, slot: &str) -> ShortcutCheck {
+        let mut check = keys::validate(shortcut, slot, &self.settings().shortcuts);
+        if check.ok && self.keyboard.get().is_some_and(|k| k.taken(shortcut)) {
+            check.message = Some("Another program uses these keys too, so both may react.".into());
+        }
+        check
+    }
+
+    pub fn capture_shortcut(&self, on: bool) -> Result<()> {
+        if let Some(why) = self.keys_problem().filter(|_| on) {
+            return Err(AppError::new("accessibility", why));
+        }
+        if let Some(k) = self.keyboard.get() {
+            k.set_capturing(on);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn keyboard_session(&self, on: bool) {
+        if let Some(k) = self.keyboard.get() {
+            k.set_session(on);
+        }
+    }
+
+    pub(crate) fn still_held(&self, slot: Slot) -> Option<bool> {
+        self.keyboard.get()?.still_held(slot)
+    }
+
+    pub(crate) fn media(&self, recording: bool) {
+        if recording && self.settings().pause_media {
+            self.media.lock().pause();
+        } else if !recording {
+            self.media.lock().resume();
+        }
+    }
+
+    pub fn test_microphone(&self, on: bool) {
+        self.mic.test(on);
+    }
+
+    pub fn preview_cleanup(&self, raw: &str, category: Category, tone: Option<Tone>) -> CleanupPreview {
+        let mut s = self.settings();
+        if let Some(t) = tone {
+            s.styles = Styles { personal: t, work: t, email: t, other: t };
+        }
+        let r = uttered_text::clean(raw, &self.clean_options(&s, category, false));
+        CleanupPreview { text: r.text, edits: r.edits.iter().map(crate::pipeline::edit).collect() }
+    }
+
+    /// Before the program ends: nothing of ours stays on the clipboard.
+    pub fn shut_down(&self) {
+        self.desktop.settle();
+        self.media.lock().resume();
+    }
+}
