@@ -656,6 +656,31 @@ pub(crate) mod tests {
         assert_eq!(news(&rx), [Event::Press(Slot::Cancel), Event::Release(Slot::Cancel)]);
     }
 
+    /// The messages that Windows sends when the screen is locked and when the
+    /// computer goes to sleep and wakes up.
+    #[test]
+    fn locking_and_sleep_end_what_is_held() {
+        let _turn = TURN.lock();
+        let (_k, rx) = keyboard();
+        let window = unsafe { FindWindowW(w!("UtteredKeyWatcher"), PCWSTR::null()) }.unwrap();
+        for (message, away, home) in
+            [(WM_WTSSESSION_CHANGE, 7, 8), (WM_POWERBROADCAST, PBT_APMSUSPEND, PBT_APMRESUMEAUTOMATIC)]
+        {
+            press(CTRL, true);
+            press(WIN, true);
+            unsafe { SendMessageW(window, message, Some(WPARAM(away as usize)), Some(LPARAM(0))) };
+            // The person lets go on the lock screen, where nobody tells us.
+            assert_eq!(news(&rx), [Event::Press(Slot::Hold), Event::Away, Event::Release(Slot::Hold)]);
+            send(&[key_event(WIN, 0, KEYEVENTF_KEYUP), key_event(CTRL, 0, KEYEVENTF_KEYUP)]);
+            unsafe { SendMessageW(window, message, Some(WPARAM(home as usize)), Some(LPARAM(0))) };
+            press(CTRL, true);
+            press(WIN, true);
+            press(WIN, false);
+            press(CTRL, false);
+            assert_eq!(news(&rx), [Event::Press(Slot::Hold), Event::Release(Slot::Hold)], "works again");
+        }
+    }
+
     #[test]
     fn our_own_keys_are_ignored() {
         let _turn = TURN.lock();

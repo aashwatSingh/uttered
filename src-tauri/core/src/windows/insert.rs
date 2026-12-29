@@ -144,7 +144,16 @@ impl Desktop for WindowsDesktop {
 
     fn front(&self) -> Option<FrontApp> {
         unsafe {
-            let window = GetForegroundWindow();
+            // For a moment between two windows there is none.
+            let window = (0..6)
+                .map(|i| {
+                    if i > 0 {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    GetForegroundWindow()
+                })
+                .find(|w| !w.is_invalid())
+                .unwrap_or_default();
             if window.is_invalid() {
                 return Some(FrontApp { shell: true, ..Default::default() });
             }
