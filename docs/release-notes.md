@@ -6,6 +6,7 @@ The installer is not signed, so Windows may say "Windows protected your PC". Cli
 
 ## New in 0.1.2
 
+- While setup was open on the shortcut page, it cancelled everything you dictated into other programs. It no longer does.
 - The bar says "Starting" while a slow microphone, such as a Bluetooth headset, wakes up. Talk once the pink line appears.
 - A good speech model is no longer marked as broken when it could not be opened for a passing reason, such as low memory. One that was marked by mistake recovers by itself.
 - A disk that stands still for a moment no longer holds up a dictation.

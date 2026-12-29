@@ -270,6 +270,24 @@ test("keeping less history asks first, keeping more does not", async ({ page }) 
   await expect(keep).toHaveValue("forever");
 });
 
+test("the key check in setup leaves a dictation into another program alone", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("uttered.setup", "shortcut"));
+  await open(page, "/?mock=onboarding");
+  await expect(page.getByRole("heading", { name: "Pick the keys to hold" })).toBeVisible();
+  const kind = () => page.evaluate(async () => (await window.__utteredMock!.getSession()).kind);
+  const talk = () => page.evaluate(() => window.__utteredMock!.startSession("hold"));
+  // In this window it is only a check, and is tidied away.
+  await talk();
+  await expect(page.getByRole("heading", { name: "That works" })).toBeVisible();
+  await expect.poll(kind).toBe("idle");
+  // With another program in front, somebody is talking to that one.
+  await page.evaluate(() => (document.hasFocus = () => false));
+  await talk();
+  await expect.poll(kind).toBe("listening");
+  await page.waitForTimeout(400);
+  expect(await kind()).toBe("listening");
+});
+
 test("first run, start to finish, and it picks up where it stopped", async ({ page }) => {
   const app = await open(page, "/?mock=onboarding");
   await page.getByRole("button", { name: "Set it up" }).click();

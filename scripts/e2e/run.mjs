@@ -363,59 +363,6 @@ async function appTests() {
       return `${model.id}, ${Math.round((Date.now() - started) / 1000)} s`;
     }, { limit: 300 });
 
-    // Everything else here dictates into other programs. In its own window Uttered has to
-    // hear the keys too: that is where people check, change and first try the shortcut.
-    const heading = (text) => main.getByRole("heading", { name: text }).waitFor({ timeout: 15_000 });
-    const setupAt = async (step) => {
-      await invoke("update_settings", { patch: { onboarded: step === null } });
-      await main.evaluate(([key, at]) => (at === null ? localStorage.removeItem(key) : localStorage.setItem(key, at)), [SETUP_STEP, step]);
-      await main.reload();
-      await waitFor("the page", () => invoke("app_info").catch(() => null), Boolean);
-      await win("focusExact", { title: "Uttered" });
-      await main.locator(".setup-head, nav").first().click({ position: { x: 5, y: 5 } }).catch(() => {});
-      await sleep(1500);
-      const front = await win("foreground");
-      check(front.title === "Uttered", `Uttered is not in front: ${JSON.stringify(front)}`);
-    };
-
-    await test("setup: the shortcut check hears the keys", async () => {
-      await setupAt("shortcut");
-      await heading("Pick the keys to hold");
-      await win("watchStart");
-      await win("down", { keys: HOLD });
-      await sleep(500);
-      await win("up", { keys: [...HOLD].reverse() });
-      await heading("That works").finally(() => win("screenshot", { path: join(out, "setup-shortcut.png") }));
-      const seen = await win("watchStop");
-      check(!seen.some((w) => /StartMenu|SearchHost/i.test(w.process)), "the Start menu opened");
-    });
-
-    await test("setup: a new shortcut can be recorded", async () => {
-      await main.getByRole("button", { name: /^Choose/ }).click();
-      await sleep(500);
-      await win("down", { keys: ["Ctrl", "Alt"] });
-      await sleep(200);
-      await win("up", { keys: ["Alt", "Ctrl"] });
-      const changed = await waitFor("the new shortcut", () => invoke("get_settings"), (v) => v.shortcuts.hold !== "Ctrl+Meta", 8_000);
-      await invoke("update_settings", { patch: { shortcuts: { hold: "Ctrl+Meta" } } });
-      check(changed.shortcuts.hold === "Ctrl+Alt", `recorded ${changed.shortcuts.hold}`);
-    });
-
-    await test("setup: dictating into Uttered itself", async () => {
-      await setupAt("try");
-      const box = main.getByLabel("Try dictating here");
-      await box.click();
-      use("a");
-      await win("down", { keys: HOLD });
-      await sleep(Math.round(seconds.a * 1000) + 300);
-      await win("up", { keys: [...HOLD].reverse() });
-      await heading("Just like that").finally(() => win("screenshot", { path: join(out, "setup-try.png") }));
-      const text = await box.inputValue();
-      onceOnly(PHRASE_A, text);
-      return JSON.stringify(text);
-    });
-    await setupAt(null).catch(() => {});
-
     const idle = () => waitFor("idle", () => invoke("get_session"), (s) => ["idle", "notice", "copied", "cancelled"].includes(s.kind), 60_000);
 
     // Holds the shortcut for the length of the audio and returns when it was released.
@@ -448,6 +395,69 @@ async function appTests() {
       await win("focus", { target });
       await sleep(300);
     };
+
+    // Everything else here dictates into other programs. In its own window Uttered has to
+    // hear the keys too: that is where people check, change and first try the shortcut.
+    const heading = (text) => main.getByRole("heading", { name: text }).waitFor({ timeout: 15_000 });
+    const setupAt = async (step) => {
+      await invoke("update_settings", { patch: { onboarded: step === null } });
+      await main.evaluate(([key, at]) => (at === null ? localStorage.removeItem(key) : localStorage.setItem(key, at)), [SETUP_STEP, step]);
+      await main.reload();
+      await waitFor("the page", () => invoke("app_info").catch(() => null), Boolean);
+      await win("focusExact", { title: "Uttered" });
+      await main.locator(".setup-head, nav").first().click({ position: { x: 5, y: 5 } }).catch(() => {});
+      await sleep(1500);
+      const front = await win("foreground");
+      check(front.title === "Uttered", `Uttered is not in front: ${JSON.stringify(front)}`);
+    };
+
+    await test("setup: the shortcut check hears the keys", async () => {
+      await setupAt("shortcut");
+      await heading("Pick the keys to hold");
+      await win("watchStart");
+      await win("down", { keys: HOLD });
+      await sleep(500);
+      await win("up", { keys: [...HOLD].reverse() });
+      await heading("That works").finally(() => win("screenshot", { path: join(out, "setup-shortcut.png") }));
+      const seen = await win("watchStop");
+      check(!seen.some((w) => /StartMenu|SearchHost/i.test(w.process)), "the Start menu opened");
+    });
+
+    // The page cancels what its own check starts. It once cancelled every dictation elsewhere too.
+    await test("setup: dictation into another program works while the check is open", async () => {
+      await prepare("plain");
+      await hold("a");
+      const text = await settled("plain");
+      onceOnly(PHRASE_A, text);
+      await win("focusExact", { title: "Uttered" });
+      return `"${text}"`;
+    });
+
+    await test("setup: a new shortcut can be recorded", async () => {
+      await main.getByRole("button", { name: /^Choose/ }).click();
+      await sleep(500);
+      await win("down", { keys: ["Ctrl", "Alt"] });
+      await sleep(200);
+      await win("up", { keys: ["Alt", "Ctrl"] });
+      const changed = await waitFor("the new shortcut", () => invoke("get_settings"), (v) => v.shortcuts.hold !== "Ctrl+Meta", 8_000);
+      await invoke("update_settings", { patch: { shortcuts: { hold: "Ctrl+Meta" } } });
+      check(changed.shortcuts.hold === "Ctrl+Alt", `recorded ${changed.shortcuts.hold}`);
+    });
+
+    await test("setup: dictating into Uttered itself", async () => {
+      await setupAt("try");
+      const box = main.getByLabel("Try dictating here");
+      await box.click();
+      use("a");
+      await win("down", { keys: HOLD });
+      await sleep(Math.round(seconds.a * 1000) + 300);
+      await win("up", { keys: [...HOLD].reverse() });
+      await heading("Just like that").finally(() => win("screenshot", { path: join(out, "setup-try.png") }));
+      const text = await box.inputValue();
+      onceOnly(PHRASE_A, text);
+      return JSON.stringify(text);
+    });
+    await setupAt(null).catch(() => {});
 
     await test("dictation into a text field, once, clipboard restored, focus kept", async () => {
       await prepare("plain");
