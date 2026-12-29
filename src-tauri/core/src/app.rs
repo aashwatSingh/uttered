@@ -180,6 +180,7 @@ impl Core {
                         }
                         core.session().send(e);
                     }
+                    KeyNews::Back => core.mic.back(),
                     KeyNews::Captured(s) => core.ui.shortcut_captured(&s),
                     KeyNews::Unavailable(why) => {
                         log::warn!("keys: not available");

@@ -51,6 +51,7 @@ enum News {
     Out(Out),
     Mask,
     Away,
+    Back,
 }
 
 struct Shared {
@@ -103,6 +104,7 @@ impl Keyboard {
                 for news in rx {
                     match news {
                         News::Mask => mask(),
+                        News::Back => sink(KeyNews::Back),
                         News::Away => sink(KeyNews::Session(Event::Away)),
                         News::Out(Out::Captured(s)) => sink(KeyNews::Captured(s.to_string())),
                         News::Out(out) => {
@@ -511,7 +513,10 @@ unsafe extern "system" fn watcher(
                     h.forget_keys();
                 });
             }
-            1 | 3 | 5 | 8 => back(),
+            1 | 3 | 5 | 8 => {
+                with_hook(|h| drop(h.news.send(News::Back)));
+                back();
+            }
             _ => {}
         },
         WM_POWERBROADCAST => match wparam.0 as u32 {
@@ -521,7 +526,10 @@ unsafe extern "system" fn watcher(
                     h.forget_keys();
                 });
             }
-            PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => back(),
+            PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => {
+                with_hook(|h| drop(h.news.send(News::Back)));
+                back();
+            }
             _ => {}
         },
         WM_SETTINGCHANGE => {

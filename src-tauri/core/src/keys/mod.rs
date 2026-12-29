@@ -31,6 +31,8 @@ pub enum KeyNews {
     Session(Event),
     /// A shortcut was pressed while the settings page was listening for one.
     Captured(String),
+    /// The person has unlocked the screen or woken the computer.
+    Back,
     /// The system will not let us see keys, and why.
     Unavailable(String),
 }

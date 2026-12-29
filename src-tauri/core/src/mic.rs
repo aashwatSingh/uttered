@@ -46,6 +46,18 @@ pub type MicSink = Arc<dyn Fn(u64, MicNews) + Send + Sync>;
 /// Builds the source for each session, or `None` for the real microphone.
 pub type FakeSource = Arc<dyn Fn() -> Option<Box<dyn AudioSource>> + Send + Sync>;
 
+/// Whether the chosen microphone, or the default one, may be kept open.
+type MayStayOpen = Box<dyn Fn(Option<&str>) -> bool + Send>;
+
+/// Never a Bluetooth one: that would keep headphones in phone quality all day.
+fn may_stay_open(device: Option<&str>) -> bool {
+    let mics = uttered_engine::list_microphones().unwrap_or_default();
+    mics.iter()
+        .find(|m| Some(m.id.as_str()) == device)
+        .or_else(|| mics.iter().find(|m| m.is_default))
+        .is_some_and(|m| !m.bluetooth)
+}
+
 /// Builds a recorder. `true` if it can be used for more than one recording.
 type Make = Box<dyn Fn(RecorderConfig, EventSink) -> (Recorder, bool) + Send>;
 
@@ -64,6 +76,7 @@ enum Command {
     Test(bool),
     Setup { device: Option<String>, ready: bool },
     Close,
+    Back,
 }
 
 #[derive(Clone)]
@@ -72,7 +85,7 @@ pub struct Mic(Sender<Command>);
 impl Mic {
     pub fn new(folder: PathBuf, sink: MicSink, fake: FakeSource) -> Self {
         let (tx, rx) = mpsc::channel();
-        let mut w = Worker::new(folder, sink, make(fake));
+        let mut w = Worker::new(folder, sink, make(fake), Box::new(may_stay_open));
         std::thread::Builder::new()
             .name("microphone".into())
             .spawn(move || {
@@ -100,6 +113,10 @@ impl Mic {
     pub fn setup(&self, device: Option<String>, ready: bool) {
         let _ = self.0.send(Command::Setup { device, ready });
     }
+    /// The person is at the screen again.
+    pub fn back(&self) {
+        let _ = self.0.send(Command::Back);
+    }
     /// Lets go of the microphone, before sleep.
     pub fn close(&self) {
         let _ = self.0.send(Command::Close);
@@ -110,6 +127,7 @@ struct Worker {
     folder: PathBuf,
     sink: MicSink,
     make: Make,
+    may_stay_open: MayStayOpen,
     /// Session that events belong to.
     current: Arc<AtomicU64>,
     recorder: Option<Recorder>,
@@ -120,12 +138,14 @@ struct Worker {
     running: Option<u64>,
     device: Option<String>,
     ready: bool,
+    /// The screen is locked or the computer sleeps.
+    away: bool,
 }
 
 impl Worker {
-    fn new(folder: PathBuf, sink: MicSink, make: Make) -> Self {
+    fn new(folder: PathBuf, sink: MicSink, make: Make, may_stay_open: MayStayOpen) -> Self {
         let current = Arc::new(AtomicU64::new(0));
-        Self { folder, sink, make, current, recorder: None, made_for: None, once: false, running: None, device: None, ready: false }
+        Self { folder, sink, make, may_stay_open, current, recorder: None, made_for: None, once: false, running: None, device: None, ready: false, away: false }
     }
 
     fn command(&mut self, c: Command) {
@@ -155,7 +175,14 @@ impl Worker {
                     self.get_ready();
                 }
             }
+            Command::Back => {
+                self.away = false;
+                if self.running.is_none() {
+                    self.get_ready();
+                }
+            }
             Command::Close => {
+                self.away = true;
                 if self.running.is_none() {
                     self.recorder = None;
                 }
@@ -178,6 +205,7 @@ impl Worker {
     }
 
     fn start(&mut self, id: u64, tap: Option<AudioTap>) {
+        self.away = false;
         self.current.store(id, SeqCst);
         match self.recorder().start(tap) {
             Ok(()) => {
@@ -224,23 +252,18 @@ impl Worker {
             Err(e) if keep => (self.sink)(id, MicNews::Failed(e)),
             Err(_) => {}
         }
-        if self.ready {
-            self.get_ready();
+        if self.away {
+            self.recorder = None;
         }
+        self.get_ready();
     }
 
-    /// Opens the microphone ahead of time, if the person asked for it. Never a
-    /// Bluetooth one: that would keep headphones in phone quality all day.
+    /// Opens the microphone ahead of time, if the person asked for it.
     fn get_ready(&mut self) {
-        if !self.ready {
+        if !self.ready || self.away {
             return;
         }
-        let mics = uttered_engine::list_microphones().unwrap_or_default();
-        let chosen = mics
-            .iter()
-            .find(|m| Some(&m.id) == self.device.as_ref())
-            .or_else(|| mics.iter().find(|m| m.is_default));
-        if chosen.is_some_and(|m| !m.bluetooth) {
+        if (self.may_stay_open)(self.device.as_deref()) {
             if let Err(e) = self.recorder().open() {
                 log::info!("mic: not kept ready: {:?}", e.kind());
             }
@@ -253,7 +276,10 @@ impl Worker {
 mod tests {
     use super::*;
     use parking_lot::Mutex;
-    use uttered_engine::WavSource;
+    use uttered_engine::{Opened, SourceReporter, SourceSink, WavSource};
+
+    /// The tests share a count of open microphones.
+    static ALONE: Mutex<()> = Mutex::new(());
 
     /// A worker whose recorders note which microphone they were made for.
     fn worker() -> (Worker, Arc<Mutex<Vec<String>>>, tempfile::TempDir) {
@@ -263,9 +289,60 @@ mod tests {
         let make: Make = Box::new(move |config, events| {
             log.lock().push(config.device_id.clone().unwrap_or_else(|| "default".into()));
             let source = WavSource::from_samples(vec![0.1; 16_000], 16_000, 1, 1.0);
-            (Recorder::with_source(Box::new(source), config, events), true)
+            (Recorder::with_source(Box::new(Counted(source, false)), config, events), true)
         });
-        (Worker::new(dir.path().into(), Arc::new(|_, _| {}), make), made, dir)
+        (Worker::new(dir.path().into(), Arc::new(|_, _| {}), make, Box::new(|_| true)), made, dir)
+    }
+
+    static NOW_OPEN: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+    struct Counted(WavSource, bool);
+
+    impl AudioSource for Counted {
+        fn open(&mut self, sink: SourceSink, reporter: SourceReporter) -> uttered_engine::Result<Opened> {
+            if !std::mem::replace(&mut self.1, true) {
+                NOW_OPEN.fetch_add(1, SeqCst);
+            }
+            self.0.open(sink, reporter)
+        }
+        fn close(&mut self) {
+            if std::mem::take(&mut self.1) {
+                NOW_OPEN.fetch_sub(1, SeqCst);
+            }
+            self.0.close();
+        }
+    }
+
+    /// The recorder has a thread of its own, which may need a moment.
+    fn open_now(want: i32) -> bool {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while NOW_OPEN.load(SeqCst) != want && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // And it stays that way.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        NOW_OPEN.load(SeqCst) == want
+    }
+
+    /// Review 18: the microphone must not listen behind the lock screen.
+    #[test]
+    fn locking_closes_a_microphone_that_is_kept_ready_until_the_person_is_back() {
+        let _alone = ALONE.lock();
+        let (mut w, _made, _dir) = worker();
+        w.command(Command::Setup { device: None, ready: true });
+        assert!(open_now(1));
+        w.command(Command::Start { id: 1, tap: None });
+        w.command(Command::Close);
+        w.command(Command::Stop { id: 1 });
+        assert!(open_now(0), "locked in the middle of a recording");
+        w.command(Command::Back);
+        assert!(open_now(1));
+        w.command(Command::Close);
+        assert!(open_now(0));
+        // Talking is a sign that the person is back, too.
+        w.command(Command::Start { id: 2, tap: None });
+        w.command(Command::Stop { id: 2 });
+        assert!(open_now(1));
     }
 
     fn pick(w: &mut Worker, device: &str) {
@@ -275,6 +352,7 @@ mod tests {
     /// In onboarding the test always runs while a microphone is picked.
     #[test]
     fn picking_a_microphone_during_the_test_switches_at_once() {
+        let _alone = ALONE.lock();
         let (mut w, made, _dir) = worker();
         w.command(Command::Test(true));
         pick(&mut w, "headset");
@@ -287,6 +365,7 @@ mod tests {
 
     #[test]
     fn picking_a_microphone_during_a_dictation_counts_for_the_next() {
+        let _alone = ALONE.lock();
         let (mut w, made, _dir) = worker();
         w.command(Command::Start { id: 1, tap: None });
         pick(&mut w, "headset");
