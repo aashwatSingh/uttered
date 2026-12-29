@@ -34,7 +34,7 @@ const KEEPS_CAPITAL = /^(?:I|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|January|
 /** Very casual: sentences start small, apart from "I", days, months and acronyms. */
 const lowerStarts = (s: string) =>
   s.replace(/(^|[.!?]\s+|\n+)([A-Z][a-z']*)(?![A-Za-z])/g, (all, before: string, word: string) =>
-    KEEPS_CAPITAL.test(word.split("'")[0]) ? all : before + word[0].toLowerCase() + word.slice(1));
+    KEEPS_CAPITAL.test(word.replace(/'.*$/, "")) ? all : before + word.charAt(0).toLowerCase() + word.slice(1));
 
 export function mockClean(raw: string, o: MockCleanOptions): CleanupPreview {
   const edits: Edit[] = [];
