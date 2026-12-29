@@ -270,3 +270,18 @@ test("without a graphics card the still water is painted again once the page has
   await page.waitForTimeout(800);
   expect(await frames()).toBe(settled);
 });
+
+test("still water is painted again when something on the page moves, also with animations off", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?mock=onboarding");
+  await expect.poll(() => page.evaluate(() => window.__water?.why)).toBe("reduced motion");
+  await page.waitForTimeout(1200);
+  const frames = () => page.evaluate(() => window.__water!.frames);
+  const before = await frames();
+  await page.evaluate(() => (document.querySelector<HTMLElement>(".lede")!.style.paddingBottom = "44px"));
+  await expect.poll(frames).toBeGreaterThan(before);
+  await page.waitForTimeout(700);
+  const settled = await frames();
+  await page.waitForTimeout(700);
+  expect(await frames()).toBe(settled);
+});

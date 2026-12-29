@@ -284,16 +284,26 @@ export function startWater(canvas: HTMLCanvasElement): { stop(): void; stats: Wa
     focused = false;
     wake();
   });
-  // Without a graphics card the browser leaves out what a panel covers. While a panel slides in, that is
-  // more than it covers in the end, and a still picture never fills the gap. So paint once more afterwards.
+  // Without a graphics card the browser leaves out what a panel covers. If the panel moves afterwards,
+  // because it slid in, a font arrived or the window changed, a still picture never fills the gap.
+  // So paint once more when things have settled.
   const afterwards = () => {
     clearTimeout(after);
     after = window.setTimeout(() => {
-      if (tooSlow && !raf && !lost && !document.hidden) draw(calm.matches ? STILL_AT : seconds(pausedAt || performance.now()));
+      if (!raf && !lost && !document.hidden) draw(calm.matches ? STILL_AT : seconds(pausedAt || performance.now()));
     }, 150);
   };
   listen(document, "animationend", afterwards);
   listen(document, "animationcancel", afterwards);
+  listen(window, "load", afterwards);
+  if (document.fonts) listen(document.fonts, "loadingdone", afterwards);
+  try {
+    const moved = new PerformanceObserver(afterwards);
+    moved.observe({ type: "layout-shift", buffered: true });
+    cleanup.push(() => moved.disconnect());
+  } catch {
+    // Only Chromium, and so the Windows app, can tell. The other three signs do elsewhere.
+  }
   listen(window, "resize", () => {
     if (!raf) wake();
   });

@@ -364,7 +364,8 @@ code { font: 400 0.8125rem/1.5 var(--mono); overflow-wrap: anywhere; }
 .setup-list > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.3rem 1rem; min-height: 3.2rem; padding: 0.5rem 1.5rem; }
 .setup-list > div + div { border-top: 1px solid var(--line-soft); }
 .setup-background { max-width: 40rem; margin-top: 2.6rem; display: grid; gap: 0.5rem; }
-.spread { display: grid; grid-template-columns: 1fr 1fr; margin-top: 2.2rem; border-radius: 16px; overflow: hidden; }
+/* Not quite solid, so that the browser never leaves out the water behind it (see water.ts). */
+.spread { display: grid; grid-template-columns: 1fr 1fr; margin-top: 2.2rem; border-radius: 16px; overflow: hidden; opacity: 0.999; }
 .leaf { padding: 1.5rem 1.7rem 1.8rem; }
 .leaf.said { background: var(--said); }
 .leaf.written { background: var(--written); }
