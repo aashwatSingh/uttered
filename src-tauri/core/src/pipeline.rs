@@ -425,7 +425,10 @@ impl Core {
             MicNews::Clip(clip) => {
                 let ms = clip.duration.as_millis() as u64;
                 let how = self.records.with(id, |r| {
-                    r.clip = Some(Clip::from(&clip));
+                    let mut c = Clip::from(&clip);
+                    // If only its last rename failed, it still has its first name.
+                    c.path = c.path.or_else(|| r.file.clone().filter(|f| f.is_file()));
+                    r.clip = Some(c);
                     r.closing = false;
                     let shelved = std::mem::take(&mut r.shelved);
                     r.saving += u32::from(shelved || r.given_up);
@@ -968,16 +971,26 @@ impl Core {
         };
         let to = self.paths.audio.join(format!("{}.wav", entry.id));
         store.put_history(entry, Some(&to))?;
-        if from != to {
-            if let Err(e) = std::fs::rename(from, &to) {
-                log::warn!("a recording stays where it is: {e}");
-                store.put_history(entry, Some(from))?;
-                return Ok(Some(from.into()));
-            }
-            // It belongs to an entry now, so the note has done its work.
-            let _ = std::fs::remove_file(mic::private_note(from));
+        if from == to {
+            return Ok(Some(to));
         }
-        Ok(Some(to))
+        // It belongs to an entry now, so the note has done its work.
+        let _ = std::fs::remove_file(mic::private_note(from));
+        let Err(e) = std::fs::rename(from, &to) else { return Ok(Some(to)) };
+        // Something holds it, usually a scanner and only for a moment. The
+        // entry names it where it is, so that recovery leaves it alone. One
+        // that still has its first name gets its last one from recovery.
+        let part = from.extension().is_some_and(|e| e == "part");
+        store.put_history(entry, Some(&if part { from.with_extension("") } else { from.into() }))?;
+        for ms in [20, 40, 80, 160] {
+            std::thread::sleep(Duration::from_millis(ms));
+            if std::fs::rename(from, &to).is_ok() {
+                store.put_history(entry, Some(&to))?;
+                return Ok(Some(to));
+            }
+        }
+        log::warn!("a recording stays where it is: {e}");
+        Ok(Some(from.into()))
     }
 
     fn save_cancelled(&self, id: u64) {
@@ -1035,18 +1048,21 @@ impl Core {
     /// Puts recordings that a crash left behind into history (S20).
     pub fn recover(&self) {
         self.erase_private();
-        if self.store().is_none() || self.history_paused() {
-            return;
-        }
+        let Some(store) = self.store().filter(|_| !self.history_paused()) else { return };
         let found = match uttered_engine::recover_recordings(&self.paths.recordings) {
             Ok(f) => f,
             Err(e) => return log::warn!("recovery: {:?}", e.kind()),
         };
+        // One that could not be moved out of here has its entry already.
+        let Ok(unnamed) = store.unnamed_audio(&self.paths.recordings, Duration::ZERO) else {
+            return log::warn!("recovery: the history cannot be read");
+        };
+        let named = |p: &Path| p.extension().is_some_and(|e| e == "wav") && !unnamed.iter().any(|u| u == p);
         let settings = self.settings();
         let mut n = 0;
         // One with a note is of a password, and Windows did not let go of it a
         // moment ago. The note goes last, so look for it first.
-        for r in found.into_iter().filter(|r| !mic::private_note(&r.path).exists() && r.path.is_file()) {
+        for r in found.into_iter().filter(|r| !named(&r.path) && !mic::private_note(&r.path).exists() && r.path.is_file()) {
             let ms = r.duration.as_millis() as u64;
             if settings.history.keep == Keep::Never || ms < WORTH_AN_ENTRY {
                 remove(&r.path);

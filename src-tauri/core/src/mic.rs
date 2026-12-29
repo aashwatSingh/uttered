@@ -232,10 +232,12 @@ impl Worker {
     fn start(&mut self, id: u64, tap: Option<AudioTap>) {
         self.away = false;
         self.current.store(id, SeqCst);
+        let before = self.unfinished();
         match self.recorder().start(tap) {
             Ok(()) => {
                 self.running = Some(id);
-                if let Some(file) = self.current_file().filter(|_| id != 0) {
+                let file = self.unfinished().into_iter().find(|f| !before.contains(f));
+                if let Some(file) = file.filter(|_| id != 0) {
                     (self.sink)(id, MicNews::File(file));
                 }
             }
@@ -247,14 +249,11 @@ impl Worker {
         }
     }
 
-    /// Only the recording that runs now has this kind of name.
-    fn current_file(&self) -> Option<PathBuf> {
-        std::fs::read_dir(&self.folder)
-            .ok()?
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.to_string_lossy().ends_with(".wav.part"))
-            .max()
+    /// The recording that runs now has this kind of name, and so has one whose
+    /// last rename was blocked.
+    fn unfinished(&self) -> Vec<PathBuf> {
+        let files = std::fs::read_dir(&self.folder).into_iter().flatten().flatten().map(|e| e.path());
+        files.filter(|p| p.to_string_lossy().ends_with(".wav.part")).collect()
     }
 
     fn end(&mut self, id: u64, keep: bool) {
@@ -419,6 +418,27 @@ mod tests {
         w.command(Command::Setup { device: Some("headset".into()), ready: true });
         w.command(Command::Stop { id: 2 });
         assert!(open_now(0), "a headset was picked during a recording");
+    }
+
+    /// It would be marked, moved or deleted in place of the right one.
+    #[test]
+    fn an_old_recording_is_not_taken_for_the_running_one() {
+        let _alone = ALONE.lock();
+        let (mut w, _made, dir) = worker();
+        // From before the clock was set back.
+        let old = dir.path().join("rec-9999999999999-0.wav.part");
+        std::fs::write(&old, b"x").unwrap();
+        let files = Arc::<Mutex<Vec<PathBuf>>>::default();
+        let log = files.clone();
+        w.sink = Arc::new(move |_, news| {
+            if let MicNews::File(f) = news {
+                log.lock().push(f);
+            }
+        });
+        w.command(Command::Start { id: 1, tap: None });
+        w.command(Command::Stop { id: 1 });
+        let files = files.lock();
+        assert!(files.len() == 1 && files[0] != old, "{files:?}");
     }
 
     fn pick(w: &mut Worker, device: &str) {

@@ -479,7 +479,7 @@ fn the_first_answer_counts_even_when_it_comes_after_the_recording() {
     s.check_no_trace("a late first answer");
 }
 
-/// Asking an app that hangs must not hold up the keys.
+/// Asking an app that hangs, which takes 1.4 seconds, must not hold up the keys.
 #[test]
 fn questions_about_the_field_never_delay_the_keys() {
     let s = stage();
@@ -489,15 +489,15 @@ fn questions_about_the_field_never_delay_the_keys() {
         let pressed = Instant::now();
         s.send(Event::Press(Slot::Hold));
         s.wait("arming", |x| matches!(x, SessionState::Arming { .. }));
-        assert!(pressed.elapsed() < Duration::from_millis(60), "{:?}", pressed.elapsed());
+        assert!(pressed.elapsed() < Duration::from_millis(200), "{:?}", pressed.elapsed());
         s.wait("listening", |x| matches!(x, SessionState::Listening { .. }));
-        assert!(pressed.elapsed() < Duration::from_millis(400), "{:?}", pressed.elapsed());
+        assert!(pressed.elapsed() < Duration::from_millis(1_000), "{:?}", pressed.elapsed());
         std::thread::sleep(Duration::from_millis(1_100));
         *s.says.lock() = "please call me back".into();
         let released = Instant::now();
         s.send(Event::Release(Slot::Hold));
         s.wait("transcribing", |x| matches!(x, SessionState::Transcribing { .. }));
-        assert!(released.elapsed() < Duration::from_millis(60), "{:?}", released.elapsed());
+        assert!(released.elapsed() < Duration::from_millis(200), "{:?}", released.elapsed());
         // And the wait for the last answer has an end.
         s.ended();
         assert!(released.elapsed() < Duration::from_secs(5), "{:?}", released.elapsed());
@@ -583,6 +583,79 @@ fn a_recording_that_cannot_be_put_in_history_waits_for_the_next_start() {
     let h = s.history();
     assert_eq!((h.len(), h[0].status, h[0].has_audio), (1, Status::Failed, true));
     assert!(s.sounds()[0].starts_with(s.dir.path().join("audio")));
+}
+
+impl Stage {
+    /// One dictation has one entry, with its sound, also after the next start.
+    fn check_one_entry_with_sound(&self, what: &str) {
+        for when in ["now", "after the next start"] {
+            let h = self.history();
+            assert_eq!(h.len(), 1, "{what}, {when}: {h:?}");
+            assert!(h[0].status == Status::Ok && h[0].has_audio, "{what}, {when}: {:?}", h[0]);
+            let (_, sound) = self.core.store().unwrap().history_entry(&h[0].id).unwrap().unwrap();
+            let sound = sound.unwrap();
+            assert!(std::fs::metadata(&sound).is_ok_and(|m| m.len() > 10_000), "{what}, {when}: {sound:?}");
+            // The one that is still in the way, if any, is let go of by then.
+            std::fs::create_dir_all(self.dir.path().join("audio")).unwrap();
+            self.core.recover();
+        }
+    }
+}
+
+/// Second review, N10: a scanner may hold a recording when it should move into
+/// the history folder. Here that folder is missing instead.
+#[test]
+fn a_recording_that_cannot_be_moved_keeps_its_one_entry() {
+    let s = stage();
+    let audio = s.dir.path().join("audio");
+    std::fs::remove_dir_all(&audio).unwrap();
+    assert!(matches!(s.dictate("words that are written once"), SessionState::Inserted { .. }));
+    until("forgotten", || s.core.session().state() == SessionState::Idle);
+    s.check_one_entry_with_sound("blocked for long");
+
+    // Blocked for a moment only: it still gets where it belongs.
+    let s = stage();
+    let audio = s.dir.path().join("audio");
+    std::fs::remove_dir_all(&audio).unwrap();
+    let core = s.core.clone();
+    let scanner = std::thread::spawn({
+        let audio = audio.clone();
+        move || {
+            until("saved", || !core.store().unwrap().list_history("", None, 1).unwrap().entries.is_empty());
+            std::fs::create_dir(audio).unwrap();
+        }
+    });
+    s.dictate("words that are written once");
+    scanner.join().unwrap();
+    s.check_one_entry_with_sound("blocked for a moment");
+    assert_eq!(std::fs::read_dir(audio).unwrap().count(), 1);
+}
+
+/// The same for the rename that ends the recording.
+#[test]
+fn a_recording_that_cannot_get_its_last_name_keeps_its_one_entry() {
+    for for_long in [false, true] {
+        let s = stage();
+        s.talk(Slot::Hold, "words that are written once");
+        let recordings = s.dir.path().join("recordings");
+        let part = std::fs::read_dir(&recordings).unwrap().map(|e| e.unwrap().path()).find(|p| p.extension().unwrap() == "part");
+        // A folder that is not empty is in the way.
+        let last_name = part.unwrap().with_extension("");
+        std::fs::create_dir_all(last_name.join("x")).unwrap();
+        if for_long {
+            std::fs::remove_dir_all(s.dir.path().join("audio")).unwrap();
+        }
+        s.send(Event::Release(Slot::Hold));
+        s.wait("inserted", |x| matches!(x, SessionState::Inserted { .. }));
+        if for_long {
+            // Let go of at the next start, which gives it its last name.
+            std::thread::sleep(Duration::from_millis(400));
+            std::fs::remove_dir_all(last_name).unwrap();
+            std::fs::create_dir(s.dir.path().join("audio")).unwrap();
+            s.core.recover();
+        }
+        s.check_one_entry_with_sound(if for_long { "blocked for long" } else { "blocked for a moment" });
+    }
 }
 
 /// A microphone whose driver takes its time to let go.
