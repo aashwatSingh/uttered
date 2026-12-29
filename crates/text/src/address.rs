@@ -285,9 +285,9 @@ fn spoken_host(v: View, d: usize, floor: usize) -> Option<(usize, usize, String)
         if at > floor && v.run(at - 1, h.from - at + 2) {
             let mail = mail_host(&h.text);
             if let Some((from, l, strong)) = local(v, at, floor, mail || mail_talk(v, at)) {
-                let role = matches!(l.as_str(), "info" | "support" | "hello" | "contact" | "sales" | "admin" | "team" | "jobs" | "careers" | "help" | "billing" | "press" | "office");
-                let odd = !common(&l) || proper(&l).is_some();
-                if strong || mail || sign || role || mail_talk(v, from) || odd {
+                let role = matches!(l.as_str(), "info" | "support" | "hello" | "contact" | "sales" | "admin" | "team" | "jobs" | "careers" | "help" | "billing" | "press" | "office" | "legal" | "finance" | "hr" | "accounts" | "security" | "feedback" | "orders" | "bookings" | "marketing" | "service" | "enquiries" | "inquiries" | "media" | "partners");
+                let person = proper(&l).is_some() || matches!(v.back(from, 1), "contact" | "cc" | "message" | "ping" | "write" | "bcc");
+                if strong || mail || sign || role || mail_talk(v, from) || person {
                     return Some((from, h.to, format!("{l}@{}", h.text)));
                 }
             }

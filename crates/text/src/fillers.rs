@@ -62,6 +62,10 @@ fn comma_stays(v: View, sent: usize, a: usize, b: usize) -> bool {
     if matches!(v.w(sent), "when" | "if" | "because" | "although" | "though" | "after" | "before" | "while" | "since" | "once" | "unless" | "as") && a - sent >= 3 {
         return true;
     }
+    // "In my opinion, um, the second one", "On Tuesday, um, we met"
+    if (prep(v.w(sent)) || matches!(v.w(sent), "yesterday" | "today" | "tomorrow" | "however" | "meanwhile" | "honestly" | "personally" | "later")) && a - sent <= 5 && (det(next) || subject(next)) && !(prep(prev) || det(prev)) {
+        return true;
+    }
     // Two full clauses: "I went home, um, I was tired"
     subject(next)
         && a - sent >= 3
@@ -292,7 +296,7 @@ fn never_doubled(v: View, i: usize) -> bool {
     match w {
         "the" | "a" | "an" | "i" | "we" | "he" | "she" | "they" | "to" | "of" | "for" | "and" | "or" | "but" | "with" | "at" | "from" | "if" | "my" | "your" | "our" | "their" | "this" | "these"
         | "those" | "i'm" | "i'll" | "i've" | "i'd" | "we're" | "we'll" | "you're" | "they're" | "it's" | "he's" | "she's" | "that's" | "there's" | "because" | "when" | "would" | "should" | "could"
-        | "what" | "where" | "how" | "who" | "why" | "be" | "as" | "than" | "into" | "about" | "between" | "let's" | "its" | "some" | "then" | "which" => true,
+        | "what" | "where" | "how" | "who" | "why" | "be" | "as" | "than" | "into" | "about" | "between" | "let's" | "its" | "some" | "then" | "which" | "since" | "until" | "while" => true,
         // "What it is is a problem", "the way he was was"
         "is" | "was" | "are" | "were" => !subject(prev) && !matches!(prev, "it" | "who" | "what" | "where"),
         "have" | "has" => next != "been" && !subject(prev) || matches!(next, "to"),
@@ -393,7 +397,8 @@ fn stumble(v: View, i: usize) -> usize {
             continue;
         }
         let inner = (0..n - 1).all(|k| v.flows(i + k)) && soft(i + n - 1) && (0..n).all(|k| v.flows(i + n + k));
-        if inner && dangling(v.w(i + n - 1), v.w(i + 2 * n)) && v.w(i + n) != v.w(i + 1) && v.w(i + 2 * n) != t.low {
+        let asked = n == 2 && aux(&t.low) && subject(v.w(i + 1));
+        if inner && (asked || dangling(v.w(i + n - 1), v.w(i + 2 * n))) && v.w(i + n) != v.w(i + 1) && v.w(i + 2 * n) != t.low {
             return n;
         }
     }

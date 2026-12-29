@@ -118,7 +118,7 @@ fn always_capital(v: View, i: usize, look: &Look) -> Option<String> {
         let verb = subject(v.back(i, 1)) && v.back(i, 1) != "this" || aux(v.back(i, 1)) || v.back(i, 1) == "to";
         let dated = !verb && (matches!(v.back(i, 1), "in" | "of" | "since" | "by" | "until" | "last" | "next" | "this" | "early" | "late" | "mid" | "on" | "before" | "after" | "through") && (v.ends(i) || !aux(next)) && !(base == "march" && matches!(v.back(i, 1), "on" | "the")) || next.starts_with(|c: char| c.is_ascii_digit()));
         let day_of = v.back(i, 1) == "of" && v.back(i, 2).starts_with(|c: char| c.is_ascii_digit());
-        if sure && base.len() > 3 || day_of || dated && base.len() > 3 {
+        if sure && base.len() > 3 || day_of || dated && (base.len() > 3 || base == "may") {
             return Some(format!("{m}{}", &w[base.len()..]));
         }
     }
@@ -151,6 +151,8 @@ fn in_list(doc: &Doc) -> bool {
 
 /// A question that lost its mark: "can you send it", "what time is it".
 fn asks(v: View) -> bool {
+    let skip = v.0.iter().take(3).take_while(|t| matches!(t.low.as_str(), "hey" | "hi" | "so" | "ok" | "okay" | "and" | "but" | "well" | "also" | "oh")).count();
+    let v = View(&v.0[skip..]);
     let (a, b, c) = (v.w(0), v.w(1), v.w(2));
     let person = |w: &str| matches!(w, "you" | "we" | "i" | "he" | "she" | "they" | "anyone" | "someone" | "everyone" | "there");
     let inverted = |a: &str, b: &str| aux(a) && (person(b) || (matches!(b, "it" | "this" | "that" | "the" | "your" | "my" | "our" | "these" | "those") && !matches!(a, "do" | "have" | "may" | "had")));
@@ -160,7 +162,7 @@ fn asks(v: View) -> bool {
     }
     match a {
         "what" | "who" | "where" | "when" | "why" | "how" | "which" => {
-            (aux(b) && !(a == "what" && matches!(c, "a"))) && (person(c) || a != "when") || matches!(a, "how" | "what") && (3..=5).any(|k| inverted(v.w(k - 1), v.w(k)))
+            (aux(b) && !(a == "what" && matches!(c, "a"))) || matches!(a, "how" | "what") && (3..=5).any(|k| inverted(v.w(k - 1), v.w(k)))
         }
         "what's" | "who's" | "where's" | "how's" | "when's" => true,
         _ => false,

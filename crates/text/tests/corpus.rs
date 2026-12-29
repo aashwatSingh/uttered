@@ -115,7 +115,16 @@ fn unchanged() {
 
 #[test]
 fn changed() {
-    let table = include_str!("corpus/changed.txt");
+    run("changed", include_str!("corpus/changed.txt"), 300);
+}
+
+/// Everyday sentences written before the rules had seen anything like them.
+#[test]
+fn everyday() {
+    run("everyday", include_str!("corpus/everyday.txt"), 200);
+}
+
+fn run(name: &str, table: &str, least: usize) {
     let mut fails = Vec::new();
     let mut count = 0;
     let mut opts = CleanOptions::default();
@@ -141,6 +150,6 @@ fn changed() {
             fails.push(format!("  {}: {raw:?}\n    {e}", n + 1));
         }
     }
-    assert!(count >= 250, "only {count} cases");
-    report("changed", count, fails);
+    assert!(count >= least, "only {count} cases");
+    report(name, count, fails);
 }

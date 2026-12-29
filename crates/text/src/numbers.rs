@@ -385,7 +385,7 @@ fn am_pm(v: View, i: usize) -> Option<(String, usize)> {
 fn after_time(v: View, i: usize) -> bool {
     matches!(
         v.w(i),
-        "" | "on" | "in" | "tomorrow" | "today" | "tonight" | "and" | "to" | "for" | "with" | "at" | "but" | "so" | "then" | "if" | "or" | "sharp" | "this" | "next" | "we" | "i" | "because"
+        "" | "on" | "in" | "from" | "tomorrow" | "today" | "tonight" | "and" | "to" | "for" | "with" | "at" | "but" | "so" | "then" | "if" | "or" | "sharp" | "this" | "next" | "we" | "i" | "because"
             | "instead" | "please" | "until" | "till" | "eastern" | "pacific" | "central" | "est" | "pst" | "gmt" | "utc" | "cet" | "exactly" | "every" | "works" | "is" | "just" | "when" | "before"
             | "after" | "it" | "he" | "she" | "they" | "you" | "the" | "my" | "our" | "his" | "her" | "a"
     ) || weekday(v.w(i))
@@ -429,7 +429,8 @@ fn time(v: View, i: usize) -> Option<(usize, String)> {
             }
             let raw_digits = digits(v.w(i)).is_some();
             let end = i + n;
-            let from_to = matches!(prev, "to" | "and") && (3..=5).any(|k| matches!(v.back(i, k), "from" | "between"));
+            let moved = prev == "to" && (2..=7).any(|k| matches!(v.back(i, k), "move" | "moved" | "moving" | "push" | "pushed" | "change" | "changed" | "reschedule" | "rescheduled" | "shift" | "shifted" | "delay" | "delayed" | "postponed" | "brought"));
+            let from_to = moved || matches!(prev, "to" | "and") && (3..=5).any(|k| matches!(v.back(i, k), "from" | "between"));
             let context = matches!(prev, "at" | "by" | "around" | "until" | "till" | "before" | "after" | "since" | "past" | "from" | "between" | "tomorrow" | "tonight" | "today") || weekday(prev) || (matches!(prev, "it's" | "for") && v.ends(end)) || from_to;
             if !raw_digits && context && (v.ends(end) || after_time(v, end + 1)) {
                 return Some((1 + n, text));
@@ -620,6 +621,10 @@ fn find(v: View, i: usize, ctx: &Ctx, phone: bool) -> Option<Hit> {
             _ => None,
         };
     }
+    // "half past ten" is all words.
+    if matches!(prev, "past" | "to" | "after" | "before") && matches!(v.back(i, 2), "half" | "quarter") {
+        return None;
+    }
     if let Some(h) = time(v, i) {
         return hit(h.0, h.1);
     }
@@ -764,9 +769,16 @@ fn amount(v: View, i: usize, n: Num, ctx: &Ctx, article: bool) -> Option<Hit> {
     if matches!(next, "x" | "k") {
         return hit(n.len + 1, format!("{text}{next}"));
     }
+    // "four thirty" that was not clearly a time: half of it in digits would be worse than none.
+    if i > 0 && v.flows(i - 1) && !n.scaled && n.val < 60 && unit(prev).is_some_and(|u| u > 0) && !matches!(next, "minute" | "second" | "hour" | "day" | "week" | "month" | "year" | "page" | "dollar" | "person" | "foot" | "inch" | "mile") {
+        return None;
+    }
     // "fifty fifty", "twenty twenty" and other pairs we do not understand stay as they are.
     if !n.scaled && v.flows(end) && cardinal(v, end + 1).is_some_and(|m| m.val == n.val) || (i > 0 && v.flows(i - 1) && cardinal(v, i - 1).is_some_and(|m| m.val == n.val && m.len == 1)) {
         return None;
+    }
+    if n.val < 10_000 && (1..=3).any(|k| matches!(v.w(end + k), "street" | "road" | "avenue" | "lane" | "drive" | "boulevard" | "way")) {
+        return hit(n.len, n.val.to_string());
     }
     hit(n.len, text)
 }
@@ -814,6 +826,12 @@ fn calendar(v: View, i: usize) -> Option<Hit> {
             if words && (ordinal || v.ends(end) || prep(next) || matches!(next, "and" | "or" | "if" | "is" | "we" | "i" | "works" | "because" | "so" | "but") || weekday(next)) && !(ordinal && matches!(next, "be" | "time")) {
                 return hit(n, if ordinal { suffixed(d) } else { d.to_string() });
             }
+        }
+    }
+    // "april the second"
+    if prev == "the" && month(v.back(i, 2)).is_some() && v.back(i, 3) != "we" {
+        if let Some(o) = ordinal(v, i).filter(|o| !o.digits && o.val <= 31 && v.ends(i + o.len - 1)) {
+            return hit(o.len, suffixed(o.val));
         }
     }
     // "the third of march", "twenty first of december"
@@ -870,7 +888,7 @@ fn digit_run(v: View, i: usize, phone: bool) -> Option<Hit> {
         let mut used = 1;
         let w = t.low.as_str();
         let part = if let Some(u) = unit(w) {
-            if v.flows(n) && v.w(n + 1) == "hundred" && (all.is_empty() || all == "1") {
+            if v.flows(n) && v.w(n + 1) == "hundred" && (all.is_empty() || all == "1" || phone && all.len() >= 3) {
                 used = 2;
                 format!("{u}00")
             } else {

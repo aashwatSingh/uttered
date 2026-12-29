@@ -315,6 +315,10 @@ fn command(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, n: usize, cased
             // "Meet at 2. Scratch that. 3."
             if !delete {
                 if let Some(next) = typed(doc, out, v, i, after, Force::Command, cased, k) {
+                    // It was a question before the correction, so it still is.
+                    if let Some(p) = out.last_mut().filter(|p| mark.contains('?') && p.post == ".") {
+                        p.post = "?".into();
+                    }
                     return Some(next);
                 }
             }
@@ -396,7 +400,10 @@ fn replace(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, n: usize, force
         if let Some(next) = typed_checked(doc, out, v, i, after, force, cased, s, closed) {
             return Some(next);
         }
-        if !closed {
+        // Across a full stop, or after a plain "no", only "the blue folder" for "the green folder".
+        let strict = closed || force == Force::Weak;
+        let force = if strict { Force::Mild } else { force };
+        if !strict || (det(v.w(after)) && last.breaks()) {
             if let Some(k) = align(out, v, after, s, force) {
                 for t in &v.0[i..after] {
                     doc.cut(t, Backtrack);
@@ -463,6 +470,9 @@ fn typed(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, mut after: usize,
     // The old value: right before the cue, or earlier among other times and days.
     let mut old: Option<Span> = None;
     let mut j = top;
+    while j > s && matches!(o.w(j), "instead" | "please" | "then" | "maybe" | "though") {
+        j -= 1;
+    }
     let mut steps = 0;
     loop {
         if let Some(x) = span_ending(o, j, s, cased) {
@@ -497,6 +507,11 @@ fn typed(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, mut after: usize,
                 break;
             }
         }
+    }
+    // "Go right at the lights, I mean left": one side, one day or one colour in the sentence.
+    if old.is_none() && force >= Force::Strong && lead == 0 && v.ends(end) && matches!(y.kind, Kind::Side | Kind::Day | Kind::Colour | Kind::Month) {
+        let mut seen = (s.max(out.len().saturating_sub(12))..=top).filter_map(|k| span(o, k, cased)).filter(|x| x.kind == y.kind);
+        old = seen.next().filter(|_| seen.next().is_none());
     }
     // "5 people, actually 6 people"
     let mut whole = false;
@@ -554,6 +569,8 @@ fn typed(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, mut after: usize,
     }
     let has_unit = x.len > x.core && bare && !whole;
     let mut from = x.from;
+    // "for six, actually eight, at the place": the commas go with the old words.
+    let fenced = i > 0 && v.0[i - 1].post == ",";
     let in_place = !whole && (!adjacent || has_unit);
 
     if !in_place {
@@ -584,6 +601,11 @@ fn typed(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, mut after: usize,
                 }
             }
             out.push(t);
+        }
+        if fenced && v.0[to - 1].post == "," {
+            if let Some(p) = out.last_mut() {
+                p.post.clear();
+            }
         }
         return Some(to);
     }
@@ -624,7 +646,9 @@ fn typed(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, mut after: usize,
     // The pause after the new value belongs to the words that stay.
     if let Some(p) = out.last_mut() {
         p.strip_marks();
-        p.post.push_str(&last_of_y.post);
+        if !(fenced && last_of_y.post == ",") {
+            p.post.push_str(&last_of_y.post);
+        }
         p.flags |= last_of_y.flags & SPOKEN;
     }
     Some(end + 1)
@@ -683,6 +707,14 @@ fn align(out: &[Tok], v: View, after: usize, s: usize, force: Force) -> Option<u
     let fragment = det(first) || prep(first);
     if fragment {
         // Same shape: "the red car" for "the blue car".
+        // "the red box, sorry, the blue box on top": same length, same last word.
+        if old >= 3 && after + old - 1 <= e && v.w(after + old - 1) == o.w(out.len() - 1) && old <= 5 && force >= Force::Mild {
+            return Some(k);
+        }
+        // "the best of the lot, or rather the least bad": which "the"?
+        if (s.max(out.len().saturating_sub(10))..k).any(|j| o.w(j) == first) {
+            return None;
+        }
         let shaped = old >= 2 && new >= 2 && old <= 5 && new <= 5 && old.abs_diff(new) <= 1;
         let verbs = (after + 1..=e).any(|k| verbish(v.w(k)) || subject(v.w(k)));
         return (shaped && !verbs && force >= Force::Strong).then_some(k);

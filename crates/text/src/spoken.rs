@@ -131,7 +131,8 @@ fn period_is_noun(v: View, i: usize, next: &str, active: bool) -> bool {
     let prev = v.back(i, 1);
     if det(prev) {
         // "I like that period" ends a sentence; "during that period" does not.
-        return !matches!(prev, "that" | "this") || !v.ends(i) || prep(v.back(i, 2));
+        let span = matches!(v.back(i, 2), "during" | "over" | "in" | "within" | "throughout" | "from" | "after" | "before" | "since");
+        return !matches!(prev, "that" | "this") || span || !active && (!v.ends(i) || prep(v.back(i, 2)));
     }
     // Kinds of period.
     let kind = matches!(
@@ -245,7 +246,7 @@ pub fn apply(doc: &mut Doc, code: bool) {
             match command(v, i) {
                 Some((c, n)) if (i..i + n).all(|k| k < toks.len() && !toks[k].has(LOCK) && (k == i || toks[k].pre.is_empty())) && !is_noun(v, i, n, c, active) => {
                     // "period" is the doubtful one; other commands nearby tip the balance.
-                    if round == 0 && v.w(i) != "period" && !matches!(c, Cmd::Bullet) {
+                    if round == 0 && (v.w(i) != "period" || i + 1 == toks.len()) && !matches!(c, Cmd::Bullet) {
                         active = true;
                     }
                     plan[i] = Some((c, n));
@@ -309,6 +310,9 @@ pub fn apply(doc: &mut Doc, code: bool) {
                     for t in &toks[i..i + n] {
                         doc.cut(t, Punctuation);
                     }
+                    // "Dear team," and "Best regards," keep theirs.
+                    let line = out.iter().rposition(|t| t.gap.is_break()).unwrap_or(0).max(out.len().saturating_sub(5));
+                    let greeting = out.get(line).is_some_and(|t| matches!(t.low.as_str(), "dear" | "hi" | "hello" | "hey" | "best" | "kind" | "regards" | "thanks" | "cheers" | "sincerely" | "yours" | "warm" | "good" | "many"));
                     let g = match gap {
                         Some(x) if x.is_break() => Gap::Para,
                         _ => g,
@@ -316,7 +320,7 @@ pub fn apply(doc: &mut Doc, code: bool) {
                     gap = Some(g);
                     if let Some(p) = out.last_mut() {
                         // "First point. New line." The recogniser's comma before the break goes.
-                        if p.post == "," && !p.has(SPOKEN) {
+                        if p.post == "," && !p.has(SPOKEN) && !greeting {
                             p.post.clear();
                         }
                     }
