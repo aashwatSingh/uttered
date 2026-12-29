@@ -10,8 +10,9 @@ permissions:
 
 concurrency:
   group: windows-e2e-${{ github.ref }}
-  # A newer commit replaces the run for an older one, so a stuck run holds nothing up.
-  cancel-in-progress: true
+  # Let a run finish: pushes come faster than a run takes. Every step has its own time
+  # limit, so a stuck one cannot hold up the next for long.
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: never
