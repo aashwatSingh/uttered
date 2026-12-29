@@ -14,7 +14,7 @@ import { execFile, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { freemem } from "node:os";
+import { freemem, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -674,7 +674,9 @@ console.log("waiting for text");`,
           .find(existsSync);
         check(edge, "Edge is not installed");
         use("a");
-        const browserProcess = spawn(edge, [`--user-data-dir=${join(out, "edge-profile")}`, "--no-first-run", "--no-default-browser-check", `--app=${pathToFileURL(page)}`], { stdio: "ignore" });
+        // Not under `out`: that is published, and a browser profile does not belong there.
+        const profile = join(process.env.RUNNER_TEMP ?? tmpdir(), "uttered-e2e-edge");
+        const browserProcess = spawn(edge, [`--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", `--app=${pathToFileURL(page)}`], { stdio: "ignore" });
         try {
           await win("focusTitle", { prefix: "pwbox" });
           await hold("a");
