@@ -53,6 +53,10 @@ jobs:
         if: steps.ready.outputs.app == 'true'
         run: node scripts/ci/run.mjs "npm ci" npm ci
 
+      - name: Licences to ship with the app
+        if: steps.ready.outputs.app == 'true'
+        run: node scripts/ci/run.mjs "licence list" node scripts/make-notices.mjs x86_64-pc-windows-msvc
+
       # Signing is used only when both secrets exist. Without them the installer is unsigned.
       - name: Signing certificate
         if: steps.ready.outputs.app == 'true'
@@ -77,7 +81,7 @@ jobs:
         shell: bash
         run: |
           node scripts/ci/run.mjs "tauri build" npm run tauri build -- --bundles nsis \
-            --config scripts/windows/tauri.windows-release.json --config "${RUNNER_TEMP//\\//}/signing.json"
+            --config scripts/windows/tauri.windows-release.json --config scripts/tauri.notices.json --config "${RUNNER_TEMP//\\//}/signing.json"
 
       - name: Size and contents
         if: steps.ready.outputs.app == 'true'

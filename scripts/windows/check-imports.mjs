@@ -1,7 +1,7 @@
 // Fails if a program or DLL needs a runtime that a clean Windows 10 machine does not
 // have and that is not shipped next to it.
 //   node check-imports.mjs <file or folder> [...]
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 
 // Visual C++, OpenMP, GCC and debug runtimes, and our speech libraries (Windows has its
@@ -57,11 +57,17 @@ for (const file of files) {
   const list = imports(file);
   console.log(`${basename(file)}: ${list.join(" ")}`);
   for (const dll of list) {
-    if (NOT_ON_CLEAN_WINDOWS.test(dll) && !shipped.has(dll.toLowerCase())) bad.push(`${basename(file)} needs ${dll}`);
+    if (shipped.has(dll.toLowerCase())) continue;
+    if (NOT_ON_CLEAN_WINDOWS.test(dll)) bad.push(`${basename(file)} needs ${dll}`);
+    // Anything else has to be part of Windows. "api-ms-" names are not files.
+    else if (process.platform === "win32" && !/^(api|ext)-ms-/i.test(dll) && !existsSync(join(process.env.SystemRoot, "System32", dll))) {
+      bad.push(`${basename(file)} needs ${dll}, which is not part of Windows`);
+    }
   }
 }
 if (bad.length) {
   console.log(`::error title=missing runtime on a clean Windows::${bad.join("%0A")}`);
   process.exit(1);
 }
-console.log(`::notice title=imports::${files.length} files checked, nothing missing on a clean Windows`);
+const all = [...new Set(files.flatMap(imports).map((d) => d.toLowerCase()))].sort();
+console.log(`::notice title=imports::${files.length} files checked, only Windows' own DLLs or shipped ones: ${all.join(" ")}`);

@@ -7,5 +7,10 @@
   ; An update runs the uninstaller too and must keep it.
   ${If} $UpdateMode <> 1
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
+    ; "Delete the application data" also means the API key in Credential Manager.
+    ${If} $DeleteAppDataCheckboxState = 1
+      nsExec::Exec 'cmdkey /delete:polish-key.app.uttered.desktop'
+      Pop $0
+    ${EndIf}
   ${EndIf}
 !macroend

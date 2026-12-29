@@ -24,7 +24,8 @@ point `SHERPA_ONNX_ARCHIVE_DIR` at its folder before building.
 The Windows installer of a release is built with an extra settings file:
 
 ```sh
-npm run tauri build -- --bundles nsis --config scripts/windows/tauri.windows-release.json
+node scripts/make-notices.mjs      # the licences that ship with the app
+npm run tauri build -- --bundles nsis --config scripts/windows/tauri.windows-release.json --config scripts/tauri.notices.json
 ```
 
 ## Tests

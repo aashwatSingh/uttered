@@ -35,6 +35,13 @@ try {
   node "$PSScriptRoot\check-imports.mjs" $dir
   Check ($LASTEXITCODE -eq 0) "no runtime missing on a clean Windows"
 
+  $notices = Join-Path $dir "THIRD-PARTY-LICENSES.txt"
+  $text = if (Test-Path $notices) { Get-Content $notices -Raw } else { "" }
+  Check ($text -match "SCOWL" -and $text -match "CC BY 4.0" -and $text -match "Open Font License" -and $text -match "Rust crates") "licences are installed with the app"
+  $files = Get-ChildItem $dir -Recurse -File
+  $size = ($files | Measure-Object Length -Sum).Sum
+  Write-Host "::notice title=installed size::$([math]::Round($size / 1MB)) MB: $(($files | ForEach-Object Name) -join ', ')"
+
   if ($SkipSelfTest) {
     Write-Host "::warning title=self test::the app has no --self-test yet, so it was not run"
   } else {
@@ -55,6 +62,10 @@ try {
   Check (Test-Path $exe) "uttered.exe still there after upgrade"
   Check (@(UninstallEntry HKCU).Count -eq 1) "still one entry after upgrade"
 
+  # Stands in for a saved API key, which only the "delete data" choice may remove.
+  cmdkey /generic:polish-key.app.uttered.desktop /user:polish-key /pass:test | Out-Null
+  $data = "$env:LOCALAPPDATA\app.uttered.desktop"
+  Check (Test-Path $data) "the app has written its data"
   Start-Process -FilePath $exe | Out-Null
   Start-Sleep -Seconds 5
   # The uninstaller copies itself elsewhere and returns at once, so wait for the folder.
@@ -68,9 +79,37 @@ try {
   $run = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).Uttered
   Check (-not $run) "no open-at-login entry left"
   Check (-not (Get-Process uttered -ErrorAction SilentlyContinue)) "no process left"
-  foreach ($base in $env:APPDATA, $env:LOCALAPPDATA) {
-    Get-ChildItem $base -Directory -Filter "*uttered*" | ForEach-Object { Write-Host "kept (user data, deleted only when asked): $($_.FullName)" }
+  Check (Test-Path $data) "history and models are kept when not asked to delete them"
+  Check ((cmdkey /list) -match "polish-key.app.uttered.desktop") "saved key kept when not asked to delete"
+
+  # Install once more and uninstall by hand, with the box ticked.
+  Check ((Run $Installer "/S" 300) -eq 0) "install again"
+  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+  $auto = [System.Windows.Automation.AutomationElement]
+  function Find($from, $name, $scope = "Descendants", $seconds = 30) {
+    $condition = New-Object System.Windows.Automation.PropertyCondition($auto::NameProperty, $name)
+    for ($i = 0; $i -lt $seconds * 2; $i++) {
+      $found = $from.FindFirst([System.Windows.Automation.TreeScope]$scope, $condition)
+      if ($found) { return $found }
+      Start-Sleep -Milliseconds 500
+    }
+    throw "the uninstaller shows no '$name'"
   }
+  Start-Process (Join-Path $dir "uninstall.exe") | Out-Null
+  $window = Find $auto::RootElement "Uttered Uninstall" "Children"
+  $box = Find $window "Delete the application data"
+  $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+  (Find $window "Uninstall").GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  for ($i = 0; $i -lt 60 -and (Test-Path $exe); $i++) { Start-Sleep -Seconds 1 }
+  Start-Sleep -Seconds 5
+  $close = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($auto::NameProperty, "Close")))
+  if ($close) { try { $close.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { } }
+  Check (-not (Test-Path $dir)) "ticked: install folder removed"
+  foreach ($path in $data, "$env:APPDATA\app.uttered.desktop") {
+    Check (-not (Test-Path $path)) "ticked: $path removed"
+    if (Test-Path $path) { Get-ChildItem $path -Recurse | Select-Object -First 20 | ForEach-Object { Write-Host "left: $($_.FullName)" } }
+  }
+  Check (-not ((cmdkey /list) -match "polish-key.app.uttered.desktop")) "ticked: saved key removed"
 } catch {
   $script:failures += "$_"
 }
