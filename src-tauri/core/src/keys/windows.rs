@@ -9,10 +9,10 @@
 //! when the hook has been removed. Keys that raw input saw and the hook did not
 //! mean the hook is gone, and it is installed again.
 //!
-//! Windows does not call a low-level hook while a window of the same process is
-//! in front and that process gets raw input. So the witness steps aside while
-//! Uttered's own window is in front, or its shortcuts would be dead exactly
-//! where people set them up.
+//! Windows does not call the hook at all while a window of our own process is in
+//! front, although raw input keeps coming. Then the shortcut is read from raw
+//! input, or it would be dead exactly where people set it up. Raw input cannot
+//! keep a key from others, but in our own window nobody else is listening.
 
 use super::matcher::{Input, Matcher, Out};
 use super::{Bindings, Group, Held, Key, KeyNews, KeySink, ModKey};
@@ -20,6 +20,7 @@ use crate::session::presence::{Change, Person, Presence};
 use crate::session::{Event, Slot};
 use parking_lot::Mutex;
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
@@ -41,7 +42,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_KEYUP, VIRTUAL_KEY,
 };
 use windows::Win32::UI::Input::{
-    RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_INPUTSINK, RIDEV_REMOVE,
+    GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
+    RIM_TYPEKEYBOARD, RID_INPUT, RIDEV_INPUTSINK,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -84,10 +86,8 @@ struct Hook {
     last_seen: u32,
     last_install: u32,
     presence: Presence,
-    /// The window that gets the raw input.
-    witness: Option<HWND>,
-    /// Whether raw input is registered right now.
-    watching: bool,
+    /// What the hook saw in the last second and raw input has not brought yet.
+    seen: VecDeque<(Input, bool, u32)>,
 }
 
 thread_local! {
@@ -250,8 +250,7 @@ unsafe fn hook_thread(shared: Arc<Shared>, news: Sender<News>, ready: Sender<()>
             last_seen: 0,
             last_install: 0,
             presence: Presence::default(),
-            witness: None,
-            watching: false,
+            seen: VecDeque::new(),
         })
     });
     if !install() {
@@ -259,7 +258,6 @@ unsafe fn hook_thread(shared: Arc<Shared>, news: Sender<News>, ready: Sender<()>
         return;
     }
     let window = watcher_window();
-    with_hook(|h| h.witness = window);
     let _ = SetWinEventHook(
         EVENT_SYSTEM_FOREGROUND,
         EVENT_SYSTEM_FOREGROUND,
@@ -278,8 +276,6 @@ unsafe fn hook_thread(shared: Arc<Shared>, news: Sender<News>, ready: Sender<()>
         0,
         WINEVENT_OUTOFCONTEXT,
     );
-    // After the event hook, so that no change of window falls in between.
-    watch_unless_ours();
     let _ = ready.send(());
 
     while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -365,7 +361,14 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
         if e.dwExtraInfo == OUR_KEYS {
             return false;
         }
-        h.key(e.vkCode as u16, e.scanCode, e.flags.contains(LLKHF_EXTENDED), down)
+        let (vk, extended) = (e.vkCode as u16, e.flags.contains(LLKHF_EXTENDED));
+        if let Some(input) = meaning(vk, e.scanCode, extended).filter(|_| ours_in_front()) {
+            h.seen.push_back((input, down, now));
+            if h.seen.len() > 32 {
+                h.seen.pop_front();
+            }
+        }
+        h.key(vk, e.scanCode, extended, down)
     });
     if swallow == Some(true) {
         LRESULT(1)
@@ -405,6 +408,20 @@ impl Hook {
             let _ = self.news.send(News::Mask);
         }
         verdict.swallow
+    }
+
+    /// A key that raw input brought while our own window is in front. Counts
+    /// unless the hook had it first.
+    fn raw(&mut self, vk: u16, scan: u32, extended: bool, down: bool) {
+        self.lead = 0;
+        let Some(input) = meaning(vk, scan, extended) else { return };
+        let now = unsafe { GetTickCount() };
+        self.seen.retain(|(_, _, at)| now.wrapping_sub(*at) < 1_000);
+        if let Some(i) = self.seen.iter().position(|(k, d, _)| *k == input && *d == down) {
+            self.seen.remove(i);
+        } else {
+            self.key(vk, scan, extended, down);
+        }
     }
 
     fn forget_keys(&mut self) {
@@ -476,6 +493,17 @@ unsafe fn watcher_window() -> Option<HWND> {
     .inspect_err(|e| log::warn!("keys: no window for system messages: {e}"))
     .ok()?;
     let _ = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
+    let keyboards = RAWINPUTDEVICE {
+        usUsagePage: 1,
+        usUsage: 6,
+        dwFlags: RIDEV_INPUTSINK,
+        hwndTarget: window,
+    };
+    if let Err(e) =
+        RegisterRawInputDevices(&[keyboards], std::mem::size_of::<RAWINPUTDEVICE>() as u32)
+    {
+        log::warn!("keys: cannot watch over the hook: {e}");
+    }
     Some(window)
 }
 
@@ -486,26 +514,25 @@ fn ours_in_front() -> bool {
     pid == unsafe { GetCurrentProcessId() }
 }
 
-/// Raw input on while another program is in front, off while Uttered is.
-fn watch_unless_ours() {
-    let watch = !ours_in_front();
-    with_hook(|h| {
-        let Some(window) = h.witness.filter(|_| h.watching != watch) else { return };
-        let keyboards = RAWINPUTDEVICE {
-            usUsagePage: 1,
-            usUsage: 6,
-            dwFlags: if watch { RIDEV_INPUTSINK } else { RIDEV_REMOVE },
-            // Removing wants no window.
-            hwndTarget: if watch { window } else { HWND::default() },
-        };
-        let size = std::mem::size_of::<RAWINPUTDEVICE>() as u32;
-        match unsafe { RegisterRawInputDevices(&[keyboards], size) } {
-            Ok(()) => h.watching = watch,
-            Err(e) => log::warn!("keys: cannot switch raw input: {e}"),
-        }
-        // Counting starts again with the next key.
-        h.lead = 0;
-    });
+/// The key event behind a `WM_INPUT`: key code, scan code, extended, down, ours.
+unsafe fn raw_key(input: LPARAM) -> Option<(u16, u32, bool, bool, bool)> {
+    let mut raw = RAWINPUT::default();
+    let mut size = std::mem::size_of::<RAWINPUT>() as u32;
+    let header = std::mem::size_of::<RAWINPUTHEADER>() as u32;
+    let handle = HRAWINPUT(input.0 as _);
+    let got = GetRawInputData(handle, RID_INPUT, Some((&raw mut raw).cast()), &mut size, header);
+    if got == 0 || got == u32::MAX || raw.header.dwType != RIM_TYPEKEYBOARD.0 {
+        return None;
+    }
+    let k = raw.data.keyboard;
+    let flags = u32::from(k.Flags);
+    Some((
+        k.VKey,
+        k.MakeCode.into(),
+        flags & RI_KEY_E0 != 0,
+        flags & RI_KEY_BREAK == 0,
+        k.ExtraInformation == OUR_KEYS as u32,
+    ))
 }
 
 unsafe extern "system" fn watcher(
@@ -516,6 +543,12 @@ unsafe extern "system" fn watcher(
 ) -> LRESULT {
     match msg {
         WM_INPUT => {
+            if ours_in_front() {
+                if let Some((vk, scan, extended, down, false)) = raw_key(lparam) {
+                    with_hook(|h| h.raw(vk, scan, extended, down));
+                }
+                return DefWindowProcW(window, msg, wparam, lparam);
+            }
             // Only that something happened matters, so the key is not read.
             let lost = with_hook(|h| {
                 let now = GetTickCount();
@@ -575,7 +608,6 @@ fn changed(change: Change) {
 /// This desktop is in use again. Windows may have dropped the hook.
 fn back() {
     unsafe { install() };
-    watch_unless_ours();
     with_hook(Hook::forget_keys);
 }
 
@@ -590,7 +622,6 @@ unsafe extern "system" fn front_changed(
     _thread: u32,
     _time: u32,
 ) {
-    watch_unless_ours();
     if crate::windows::hides_keys(window) {
         with_hook(Hook::forget_keys);
     }
@@ -804,6 +835,11 @@ pub(crate) mod tests {
             pump();
             assert_eq!(news(&rx), [Event::Press(Slot::Hold), Event::Release(Slot::Hold)]);
         }
+        for flags in [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP] {
+            send(&[key_event(CTRL, 0, flags), key_event(WIN, 0, flags)]);
+        }
+        pump();
+        assert_eq!(news(&rx), [], "keys that Uttered sends itself");
         unsafe { DestroyWindow(window) }.unwrap();
         pump();
         chord();
