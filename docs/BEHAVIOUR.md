@@ -53,7 +53,7 @@ Words used here: **tap** = key released less than 300 ms after it went down. **S
 - I6 [0.1] A second dictation before restore happens keeps the user's original clipboard, not the first transcript.
 - I7 [0.1] The transient paste is marked so clipboard history and cloud sync skip it (Windows and macOS conventions).
 - I8 [0.1] No focused text field, or the OS says it cannot be written to: nothing is sent to the app; state is `copied` with `noTextField`, and the transcript stays on the clipboard. If field detection is impossible on a platform, Uttered pastes and keeps Paste last available.
-- I9 [0.1] Password fields and macOS secure input: Uttered does not read the field, does not paste, and shows `copied`/`insertFailed` naming the reason. The history entry for that session stores no text or audio. A clipboard copy is marked concealed.
+- I9 [0.1] Password fields and macOS secure input: Uttered does not read the field, does not paste, and shows `copied`/`insertFailed` naming the reason. Nothing about that session is kept: no text, no audio, no history entry, and nothing goes to AI polish. This holds on every path, including Escape, a lost microphone, a locked screen and a crash. A clipboard copy is marked concealed.
 - I10 [0.1] Terminals get the right chord (`Ctrl+Shift+V` in Linux terminals, `Cmd+V` on macOS, `Ctrl+V` in Windows Terminal) and never receive a trailing newline unless "press enter" was said. In a terminal, newlines added by clean-up (lists, paragraphs) are replaced by spaces, so no line runs by itself.
 - I11 [0.1] Pasting into an elevated window on Windows from a normal Uttered fails: show `copied`/`insertFailed` with the advice to run Uttered as administrator.
 - I12 [0.1] Paste last shortcut and tray item insert the last successful transcript again. It works after restart if history is kept. It waits for the shortcut keys to be released.
@@ -168,5 +168,6 @@ Level `none` inserts the recogniser's words with no rule changes (dictionary and
 - V2 [0.1] Turning polish on says exactly what is sent (transcript, selection, app category, dictionary words) and to where.
 - V3 [0.1] No telemetry, no screenshots, no reading of window contents beyond the text around the cursor or the selection, and none from password fields.
 - V4 [0.1] Logs never contain transcripts, audio, clipboard contents or keys.
+- V7 [0.1] Changing the AI provider or the host of its address turns polish off and deletes the saved key. The new host is named and agreed to before anything is sent to it. Addresses must be https, except on this computer.
 - V5 [0.1] API keys live in the OS keychain; never in settings, logs or export files.
 - V6 [0.1] Data files are readable only by the user.
