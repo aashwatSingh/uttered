@@ -282,3 +282,23 @@ fn commands_that_need_a_selection() {
         assert!(!needs_selection(no), "{no}");
     }
 }
+
+/// Ollama drops the start of a text that does not fit, without a word. Half a text must never replace a whole one.
+#[test]
+fn ollama_is_never_sent_more_than_it_can_read() {
+    let long = "One more sentence for the report. ".repeat(250);
+    let (url, seen) = server("200 OK", openai("Short."), 0);
+    let p = provided(Provider::Ollama, &url);
+    for e in [command(&p, "make this formal", &long).unwrap_err(), tidy(&p, &long, &CTX).unwrap_err()] {
+        assert!(e.0.contains("too long for Ollama"), "{}", e.0);
+    }
+    assert!(seen.try_recv().is_err(), "nothing was sent");
+    // Scripts with several bytes to a letter fill the space sooner.
+    assert!(command(&p, "make this formal", &"\u{4f60}\u{597d}".repeat(1_500)).is_err());
+
+    // A dictation of about three minutes still goes through, and other providers take the long text.
+    let usual = "One more sentence for the report. ".repeat(80);
+    assert_eq!(command(&p, "make this formal", &usual).unwrap(), "Short.");
+    let (url, _seen) = server("200 OK", openai("Short."), 0);
+    assert_eq!(command(&provided(Provider::Custom, &url), "make this formal", &long).unwrap(), "Short.");
+}

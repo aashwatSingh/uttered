@@ -7,6 +7,11 @@ use std::time::{Duration, Instant};
 pub const DEFAULT_CLAUDE: &str = "claude-haiku-5-5";
 pub const MAX_SELECTION: usize = 20_000;
 
+/// Ollama gives a model room for about 4,000 tokens unless told otherwise, and
+/// drops the start of anything longer without saying so. This many bytes, at
+/// three to a token, leave room for the instructions and an answer as long.
+const MAX_OLLAMA: usize = 5_400;
+
 #[derive(Debug, Clone)]
 pub struct Provided {
     pub settings: PolishSettings,
@@ -343,6 +348,9 @@ fn call(p: &Provided, system: &str, user: &str, budget: usize) -> Call {
 
 fn ask(p: &Provided, system: &str, user: &str, budget: usize) -> Result<String, PolishError> {
     ready(p)?;
+    if p.settings.provider == Provider::Ollama && user.len() > MAX_OLLAMA {
+        return Err(PolishError::new("That text is too long for Ollama. Try a shorter part, or another provider."));
+    }
     let c = call(p, system, user, budget);
     let place = check_url(&c.url)?;
     let mut config = ureq::Agent::config_builder();

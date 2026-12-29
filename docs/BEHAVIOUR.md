@@ -116,7 +116,7 @@ Level `none` inserts the recogniser's words with no rule changes (dictionary and
 - M5 [0.1] Reading the selection must not change the user's clipboard.
 - M6 [0.1] If the selection or app changed while waiting, do not overwrite: show `copied`.
 - M7 [0.1] Clean-up rules, tone and "press enter" do not apply to the result.
-- M8 [0.1] Selections over 20,000 characters are refused with a message.
+- M8 [0.1] Selections over 20,000 characters are refused with a message, and so is anything Ollama would shorten without saying so (about 5,000 characters).
 
 ## 9. History and notes
 
