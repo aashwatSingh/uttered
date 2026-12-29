@@ -83,11 +83,18 @@ jobs:
           node scripts/ci/run.mjs "tauri build" npm run tauri build -- --bundles nsis \
             --config scripts/windows/tauri.windows-release.json --config scripts/tauri.notices.json --config "${RUNNER_TEMP//\\//}/signing.json"
 
+      # One name for every release, so that releases/latest/download/Uttered-Setup.exe
+      # always starts the newest download. The version is in the file's properties.
+      - name: Name the setup file
+        if: steps.ready.outputs.app == 'true'
+        shell: bash
+        run: mv target/release/bundle/nsis/*-setup.exe target/release/bundle/nsis/Uttered-Setup.exe
+
       - name: Size and contents
         if: steps.ready.outputs.app == 'true'
         shell: bash
         run: |
-          setup=$(ls target/release/bundle/nsis/*-setup.exe)
+          setup=target/release/bundle/nsis/Uttered-Setup.exe
           size=$(stat -c %s "$setup")
           echo "::notice title=installer size::$(basename "$setup") is $((size / 1024 / 1024)) MB"
           test "$size" -lt $((60 * 1024 * 1024)) || { echo "::error::installer is over 60 MB"; exit 1; }
@@ -97,7 +104,7 @@ jobs:
         if: steps.ready.outputs.app == 'true'
         shell: pwsh
         run: |
-          $setup = (Get-Item target\release\bundle\nsis\*-setup.exe).FullName
+          $setup = (Get-Item target\release\bundle\nsis\Uttered-Setup.exe).FullName
           $skip = -not (Select-String -Path src-tauri\src\*.rs, src-tauri\src\*\*.rs -Pattern '--self-test' -SimpleMatch -Quiet -ErrorAction SilentlyContinue)
           ./scripts/windows/installer-test.ps1 -Installer $setup -SkipSelfTest:$skip
 
@@ -109,7 +116,7 @@ jobs:
         run: |
           node scripts/ci/run.mjs "build driver" dotnet build scripts/e2e/Helper -c Release -o e2e-helper --nologo
           if ($LASTEXITCODE) { exit 1 }
-          $setup = (Get-Item target\release\bundle\nsis\*-setup.exe).FullName
+          $setup = (Get-Item target\release\bundle\nsis\Uttered-Setup.exe).FullName
           Start-Process $setup -ArgumentList "/S" -Wait
           node scripts/e2e/run.mjs --helper e2e-helper/Helper.exe --out e2e-results/installed --app "$env:LOCALAPPDATA\Uttered\uttered.exe" --installed
           $result = $LASTEXITCODE
@@ -120,5 +127,5 @@ jobs:
         if: steps.ready.outputs.app == 'true'
         with:
           name: windows-installer
-          path: target/release/bundle/nsis/*-setup.exe
+          path: target/release/bundle/nsis/Uttered-Setup.exe
           if-no-files-found: error
