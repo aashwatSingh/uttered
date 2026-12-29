@@ -60,25 +60,54 @@ pub struct PasteOptions {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PasteError {
-    pub reason: CopiedReason,
-    /// For the log. Never contains text.
-    pub detail: String,
+pub enum PasteError {
+    /// The person holds the shortcut to talk. Pressing keys now would mix with
+    /// theirs and letting go of theirs would end the recording, so nothing was
+    /// done. Try again when they let go.
+    KeysInUse,
+    Failed {
+        reason: CopiedReason,
+        /// For the log. Never contains text.
+        detail: String,
+    },
 }
 
 impl PasteError {
     pub fn new(reason: CopiedReason, detail: impl Into<String>) -> Self {
-        Self { reason, detail: detail.into() }
+        Self::Failed { reason, detail: detail.into() }
+    }
+    pub fn reason(&self) -> CopiedReason {
+        match self {
+            Self::KeysInUse => CopiedReason::InsertFailed,
+            Self::Failed { reason, .. } => *reason,
+        }
     }
 }
 
+impl std::fmt::Display for PasteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::KeysInUse => f.write_str("the shortcut keys are in use"),
+            Self::Failed { reason, detail } => write!(f, "{reason:?}: {detail}"),
+        }
+    }
+}
+
+/// True while a recording depends on keys that the person holds down.
+pub type KeysInUse = std::sync::Arc<std::sync::atomic::AtomicBool>;
+
 /// Calls block for a short, bounded time. Never call them from the session thread.
+///
+/// The ones that press keys first wait until the person's modifier keys are up.
+/// After a second they let go of them, but never while [`KeysInUse`] says that a
+/// recording depends on them: then they return [`PasteError::KeysInUse`].
 pub trait Desktop: Send + Sync {
+    /// Called once, before anything else.
+    fn watch_keys(&self, _in_use: KeysInUse) {}
     fn front(&self) -> Option<FrontApp>;
     /// Answers within about 200 ms, or with `Field::default()`.
     fn field(&self) -> Field;
-    /// Puts `text` where the cursor is with one paste. Waits for the shortcut
-    /// keys to be let go first.
+    /// Puts `text` where the cursor is with one paste.
     fn paste(&self, text: &str, options: PasteOptions) -> Result<(), PasteError>;
     fn press_enter(&self) -> Result<(), PasteError>;
     /// The selected text; empty when nothing is selected. Leaves the clipboard as it was.

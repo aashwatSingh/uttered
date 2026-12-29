@@ -7,6 +7,8 @@ use crate::keys::windows::{key_event, mask, modifiers_down, send, MOD_KEYS};
 use crate::keys::Group;
 use crate::model::CopiedReason;
 use parking_lot::Mutex;
+use std::sync::atomic::Ordering::SeqCst;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use windows::core::{BOOL, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, HANDLE, HWND, LPARAM};
@@ -40,6 +42,7 @@ pub struct WindowsDesktop {
     clipboard: Clipboard,
     uia: Uia,
     busy: Mutex<()>,
+    in_use: OnceLock<KeysInUse>,
 }
 
 fn failed(detail: &str) -> PasteError {
@@ -52,19 +55,27 @@ impl WindowsDesktop {
             clipboard: Clipboard::new(),
             uia: Uia::default(),
             busy: Mutex::new(()),
+            in_use: OnceLock::new(),
         }
     }
 
-    /// I3: waits up to a second for the shortcut keys to come up, then lets go of them.
-    fn release_modifiers(&self) {
+    /// I3: waits up to a second for the shortcut keys to come up, then lets go
+    /// of them, but never while a recording depends on them.
+    fn release_modifiers(&self) -> Result<(), PasteError> {
         let end = Instant::now() + Duration::from_secs(1);
-        while !modifiers_down().is_empty() && Instant::now() < end {
+        let held = loop {
+            let held = modifiers_down();
+            if held.is_empty() {
+                return Ok(());
+            }
+            if self.in_use.get().is_some_and(|k| k.load(SeqCst)) {
+                return Err(PasteError::KeysInUse);
+            }
+            if Instant::now() >= end {
+                break held;
+            }
             std::thread::sleep(Duration::from_millis(5));
-        }
-        let held = modifiers_down();
-        if held.is_empty() {
-            return;
-        }
+        };
         if held.has(Group::Meta) || held.has(Group::Alt) {
             mask();
         }
@@ -74,6 +85,7 @@ impl WindowsDesktop {
             .map(|(vk, _)| event(*vk, false))
             .collect();
         send(&ups);
+        Ok(())
     }
 
     /// Presses a key with modifiers. Programs that read positions, such as
@@ -126,6 +138,10 @@ fn event(vk: u16, down: bool) -> INPUT {
 }
 
 impl Desktop for WindowsDesktop {
+    fn watch_keys(&self, in_use: KeysInUse) {
+        let _ = self.in_use.set(in_use);
+    }
+
     fn front(&self) -> Option<FrontApp> {
         unsafe {
             let window = GetForegroundWindow();
@@ -163,13 +179,15 @@ impl Desktop for WindowsDesktop {
 
     fn paste(&self, text: &str, o: PasteOptions) -> Result<(), PasteError> {
         let _one = self.busy.lock();
-        self.release_modifiers();
+        self.release_modifiers()?;
         if !self.clipboard.lend(text) {
             self.type_out(text)?;
         } else {
             // Clipboard watchers look first; Remote Desktop has to announce it
             // to the other side.
             std::thread::sleep(Duration::from_millis(if o.remote { 200 } else { 20 }));
+            // The keys may have gone down again meanwhile.
+            self.release_modifiers().inspect_err(|_| self.clipboard.return_now())?;
             let pressed = match o.keys {
                 PasteKeys::CtrlV => self.chord(&[CTRL], V),
                 PasteKeys::CtrlShiftV => self.chord(&[CTRL, SHIFT], V),
@@ -192,18 +210,19 @@ impl Desktop for WindowsDesktop {
 
     fn press_enter(&self) -> Result<(), PasteError> {
         let _one = self.busy.lock();
-        self.release_modifiers();
+        self.release_modifiers()?;
         self.press_enter_now()
     }
 
     fn selection(&self, _app: &FrontApp, terminal: bool) -> Result<String, PasteError> {
         let _one = self.busy.lock();
-        self.release_modifiers();
+        // Asking the app needs no keys.
         if let Some(text) = self.uia.selection() {
             if !text.is_empty() || terminal {
                 return Ok(text);
             }
         }
+        self.release_modifiers()?;
         if terminal {
             // Ctrl+C without a selection stops the program in it.
             return Ok(String::new());
@@ -305,5 +324,35 @@ pub fn is_above_us(window: HWND) -> bool {
     unsafe {
         let ours = *OURS.get_or_init(|| is_elevated(GetCurrentProcess()).unwrap_or(false));
         !ours && !window.is_invalid() && about(process_of(window)).1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keys::windows::tests::{press, CTRL, TURN, WIN};
+
+    #[test]
+    fn keys_that_a_recording_needs_are_left_alone() {
+        let _turn = TURN.lock();
+        let d = WindowsDesktop::new();
+        let in_use = KeysInUse::default();
+        d.watch_keys(in_use.clone());
+        press(CTRL, true);
+        press(WIN, true);
+
+        in_use.store(true, SeqCst);
+        let started = Instant::now();
+        assert_eq!(d.paste("text", PasteOptions::default()), Err(PasteError::KeysInUse));
+        assert_eq!(d.press_enter(), Err(PasteError::KeysInUse));
+        assert!(started.elapsed() < Duration::from_millis(500), "at once, not after a second");
+        assert!(modifiers_down().has(Group::Ctrl) && modifiers_down().has(Group::Meta), "still down");
+
+        // Without a recording they are let go after a second.
+        in_use.store(false, SeqCst);
+        d.release_modifiers().unwrap();
+        assert!(modifiers_down().is_empty());
+        press(WIN, false);
+        press(CTRL, false);
     }
 }

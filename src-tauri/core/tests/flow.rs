@@ -4,7 +4,8 @@
 
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use uttered_core::app::{Core, Options, Paths, Ui};
 use uttered_core::desktop::*;
@@ -30,9 +31,37 @@ struct Room {
     enters: Mutex<u32>,
     refuse: Mutex<Option<CopiedReason>>,
     selected: Mutex<String>,
+    /// The shortcut keys are down, as the system sees it.
+    keys_down: AtomicBool,
+    in_use: OnceLock<KeysInUse>,
+    session: OnceLock<uttered_core::session::Handle>,
+    /// Holds up the first insertion until the test says go.
+    gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl Room {
+    /// What the real ones do before they press keys: wait a second for the
+    /// shortcut to be let go, then let go of it for the person. The session
+    /// notices that its keys are up.
+    fn release_modifiers(&self) -> Result<(), PasteError> {
+        let end = Instant::now() + Duration::from_secs(1);
+        while self.keys_down.load(SeqCst) && Instant::now() < end {
+            if self.in_use.get().unwrap().load(SeqCst) {
+                return Err(PasteError::KeysInUse);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if self.keys_down.swap(false, SeqCst) {
+            self.session.get().unwrap().send(Event::Release(Slot::Hold));
+        }
+        Ok(())
+    }
 }
 
 impl Desktop for Room {
+    fn watch_keys(&self, in_use: KeysInUse) {
+        let _ = self.in_use.set(in_use);
+    }
     fn front(&self) -> Option<FrontApp> {
         Some(self.front.lock().clone())
     }
@@ -40,6 +69,11 @@ impl Desktop for Room {
         self.field.lock().clone()
     }
     fn paste(&self, text: &str, options: PasteOptions) -> Result<(), PasteError> {
+        let gate = self.gate.lock().take();
+        if let Some(gate) = gate {
+            let _ = gate.recv_timeout(Duration::from_secs(10));
+        }
+        self.release_modifiers()?;
         if let Some(r) = *self.refuse.lock() {
             return Err(PasteError::new(r, "test"));
         }
@@ -104,6 +138,7 @@ fn stage_with(prepare: impl FnOnce(&Path)) -> Stage {
         keyboard: false,
     };
     let core = Core::start(Paths::in_folder(dir.path()), seen.clone(), options).unwrap();
+    let _ = room.session.set(core.session().clone());
     core.models.preload(Transcriber::new(Box::new(Says(says.clone()))).unwrap());
     core.update_settings(&serde_json::json!({ "sounds": false })).unwrap();
     Stage { core, room, seen, says, dir }
@@ -448,6 +483,76 @@ fn a_second_dictation_during_the_first_arrives_after_it() {
     until("both are in", || s.room.pasted.lock().len() == 2);
     let pasted = s.room.pasted.lock();
     assert!(pasted[0].0.contains("three") && pasted[1].0.to_lowercase().contains("second"));
+}
+
+/// S17: the first text is about to be pasted when the keys go down again.
+#[test]
+fn pasting_never_ends_a_recording_that_has_just_begun() {
+    let s = stage();
+    let (go, gate) = std::sync::mpsc::channel();
+    *s.room.gate.lock() = Some(gate);
+    *s.says.lock() = "the first text".into();
+    s.send(Event::Press(Slot::Hold));
+    s.wait("listening", |x| matches!(x, SessionState::Listening { .. }));
+    std::thread::sleep(Duration::from_millis(800));
+    s.send(Event::Release(Slot::Hold));
+    until("pasting", || s.room.gate.lock().is_none());
+
+    s.seen.0.lock().clear();
+    *s.says.lock() = "the second text".into();
+    s.room.keys_down.store(true, SeqCst);
+    s.send(Event::Press(Slot::Hold));
+    s.wait("listening again", |x| matches!(x, SessionState::Listening { .. }));
+    go.send(()).unwrap();
+    std::thread::sleep(Duration::from_millis(1_800));
+    assert!(matches!(s.core.session().state(), SessionState::Listening { .. }), "cut short: {:?}", s.labels());
+    assert!(s.room.pasted.lock().is_empty(), "nothing is pasted while the keys are down");
+
+    s.room.keys_down.store(false, SeqCst);
+    s.send(Event::Release(Slot::Hold));
+    until("both are in", || s.room.pasted.lock().len() == 2);
+    let pasted = s.room.pasted.lock();
+    assert!(pasted[0].0.contains("first") && pasted[1].0.contains("second"), "{pasted:?}");
+}
+
+/// The same for the other two ways to press keys.
+#[test]
+fn paste_last_and_commands_wait_for_a_recording_too() {
+    let (url, _seen) = provider("the answer", 300);
+    let s = stage();
+    s.use_provider(&url);
+    s.dictate("something to paste again");
+    s.wait("idle", |x| *x == SessionState::Idle);
+    let (go, gate) = std::sync::mpsc::channel();
+    *s.room.gate.lock() = Some(gate);
+    s.send(Event::Press(Slot::PasteLast));
+    until("pasting", || s.room.gate.lock().is_none());
+    s.seen.0.lock().clear();
+    s.room.keys_down.store(true, SeqCst);
+    s.send(Event::Press(Slot::Hold));
+    s.wait("listening", |x| matches!(x, SessionState::Listening { .. }));
+    go.send(()).unwrap();
+    std::thread::sleep(Duration::from_millis(1_300));
+    assert!(matches!(s.core.session().state(), SessionState::Listening { .. }), "{:?}", s.labels());
+    assert_eq!(s.room.pasted.lock().len(), 1);
+    s.send(Event::Cancel);
+    s.room.keys_down.store(false, SeqCst);
+    s.send(Event::Release(Slot::Hold));
+    until("pasted again", || s.room.pasted.lock().len() == 2);
+
+    // A command's answer arrives while the person already dictates again.
+    s.command("write a greeting");
+    s.wait("polishing", |x| matches!(x, SessionState::Polishing { .. }));
+    s.seen.0.lock().clear();
+    s.room.keys_down.store(true, SeqCst);
+    s.send(Event::Press(Slot::Hold));
+    std::thread::sleep(Duration::from_millis(1_700));
+    assert!(matches!(s.core.session().state(), SessionState::Listening { .. }), "{:?}", s.labels());
+    assert_eq!(s.room.pasted.lock().len(), 2);
+    s.room.keys_down.store(false, SeqCst);
+    s.send(Event::Release(Slot::Hold));
+    until("the answer is in", || s.room.pasted.lock().len() >= 3);
+    assert_eq!(s.room.pasted.lock()[2].0, "the answer");
 }
 
 #[test]

@@ -4,6 +4,8 @@ use super::x11::XError;
 use crate::desktop::*;
 use crate::model::CopiedReason;
 use parking_lot::Mutex;
+use std::sync::atomic::Ordering::SeqCst;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
 use x11rb::protocol::xkb::{self, ConnectionExt as _};
@@ -27,6 +29,7 @@ pub struct X11Desktop {
     clipboard: Clipboard,
     /// One paste at a time.
     busy: Mutex<()>,
+    in_use: OnceLock<KeysInUse>,
 }
 
 fn failed(e: impl std::fmt::Display) -> PasteError {
@@ -58,7 +61,7 @@ impl X11Desktop {
         let root = conn.setup().roots[screen].root;
         conn.xkb_use_extension(1, 0)?.reply()?;
         conn.xtest_get_version(2, 2)?.reply()?;
-        Ok(Self { conn, root, clipboard: Clipboard::open()?, busy: Mutex::new(()) })
+        Ok(Self { conn, root, clipboard: Clipboard::open()?, busy: Mutex::new(()), in_use: OnceLock::new() })
     }
 
     fn atom(&self, name: &str) -> Result<Atom, XError> {
@@ -103,8 +106,14 @@ impl X11Desktop {
         Ok(())
     }
 
-    /// I3: waits up to a second for the shortcut keys to come up, then lets go of them.
-    fn release_modifiers(&self, k: &Keyboard) -> Result<(), XError> {
+    /// I3: waits up to a second for the shortcut keys to come up, then lets go
+    /// of them, but never while a recording depends on them.
+    fn release_modifiers(&self, k: &Keyboard) -> Result<(), PasteError> {
+        self.let_go(k).map_err(failed)?.then_some(()).ok_or(PasteError::KeysInUse)
+    }
+
+    /// False if the keys are needed.
+    fn let_go(&self, k: &Keyboard) -> Result<bool, XError> {
         let codes: Vec<u8> = k.codes().filter(|c| MODIFIERS.contains(&k.at(*c, 0))).collect();
         let end = Instant::now() + Duration::from_secs(1);
         loop {
@@ -112,14 +121,17 @@ impl X11Desktop {
             let held: Vec<u8> =
                 codes.iter().copied().filter(|c| bits[usize::from(c / 8)] >> (c % 8) & 1 != 0).collect();
             if held.is_empty() {
-                return Ok(());
+                return Ok(true);
+            }
+            if self.in_use.get().is_some_and(|k| k.load(SeqCst)) {
+                return Ok(false);
             }
             if Instant::now() >= end {
                 for c in held {
                     self.fake(c, false)?;
                 }
                 self.conn.sync()?;
-                return Ok(());
+                return Ok(true);
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -184,7 +196,7 @@ impl X11Desktop {
 
     fn try_paste(&self, text: &str, o: PasteOptions) -> Result<(), PasteError> {
         let k = self.keyboard().map_err(failed)?;
-        self.release_modifiers(&k).map_err(failed)?;
+        self.release_modifiers(&k)?;
         let front = self.look().map_err(failed)?.filter(|f| !f.shell);
         let Some(front) = front else {
             return Err(PasteError::new(CopiedReason::NoTextField, "no window has the keyboard"));
@@ -193,6 +205,9 @@ impl X11Desktop {
         if !self.clipboard.lend(text, primary) {
             return Err(failed("the clipboard is taken"));
         }
+        // Saving the old clipboard took a moment, in which the keys may have
+        // gone down again.
+        self.release_modifiers(&k).inspect_err(|_| self.clipboard.return_now())?;
         let v = u32::from(b'v');
         let sent = match o.keys {
             PasteKeys::CtrlV => self.chord(&k, &[CTRL], v),
@@ -222,6 +237,10 @@ impl X11Desktop {
 }
 
 impl Desktop for X11Desktop {
+    fn watch_keys(&self, in_use: KeysInUse) {
+        let _ = self.in_use.set(in_use);
+    }
+
     fn front(&self) -> Option<FrontApp> {
         self.look().inspect_err(|e| log::warn!("desktop: {e}")).ok().flatten()
     }
@@ -239,7 +258,7 @@ impl Desktop for X11Desktop {
     fn press_enter(&self) -> Result<(), PasteError> {
         let _one = self.busy.lock();
         let k = self.keyboard().map_err(failed)?;
-        self.release_modifiers(&k).map_err(failed)?;
+        self.release_modifiers(&k)?;
         self.chord(&k, &[], ENTER).map_err(failed)
     }
 
@@ -252,7 +271,7 @@ impl Desktop for X11Desktop {
             return Ok(if ours { self.clipboard.read(true).unwrap_or_default() } else { String::new() });
         }
         let k = self.keyboard().map_err(failed)?;
-        self.release_modifiers(&k).map_err(failed)?;
+        self.release_modifiers(&k)?;
         if !self.clipboard.lend("", false) {
             return Err(failed("the clipboard is taken"));
         }

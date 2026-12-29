@@ -1,6 +1,6 @@
 //! The whole app without its windows. The Tauri side calls into [`Core`] and
 //! implements [`Ui`].
-use crate::desktop::Desktop;
+use crate::desktop::{Desktop, KeysInUse};
 use crate::keys::{Bindings, KeyNews, KeySink, Keyboard};
 use crate::mic::{FakeSource, Mic};
 use crate::model::*;
@@ -78,6 +78,7 @@ pub struct Core {
     pub(crate) shelved: Mutex<Vec<u64>>,
     pub(crate) last_text: Mutex<Option<String>>,
     pub(crate) levels: AtomicU32,
+    pub(crate) keys_in_use: KeysInUse,
     /// The person knows that the chosen microphone is missing.
     pub(crate) told_fallback: AtomicBool,
     settings: Mutex<SettingsFile>,
@@ -132,6 +133,8 @@ impl Core {
             }),
             options.fake_audio,
         );
+        let keys_in_use = KeysInUse::default();
+        options.desktop.watch_keys(keys_in_use.clone());
         let core = Arc::new(Self {
             paths,
             ui,
@@ -142,6 +145,7 @@ impl Core {
             shelved: Mutex::default(),
             last_text: Mutex::default(),
             levels: AtomicU32::new(0),
+            keys_in_use,
             told_fallback: AtomicBool::new(false),
             settings: Mutex::new(settings),
             store,

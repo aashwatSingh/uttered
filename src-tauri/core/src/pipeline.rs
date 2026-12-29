@@ -3,7 +3,7 @@
 
 use crate::app::Core;
 use crate::apps::{self, Known};
-use crate::desktop::{FieldKind, FrontApp, PasteOptions};
+use crate::desktop::{FieldKind, FrontApp, PasteError, PasteOptions};
 use crate::mic::MicNews;
 use crate::model::*;
 use crate::polish;
@@ -13,6 +13,7 @@ use crate::store::{count_words, new_id};
 use crate::tone::{self, Tone as Sound};
 use parking_lot::Mutex;
 use std::collections::HashMap;
+use std::sync::atomic::Ordering::SeqCst;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -120,6 +121,7 @@ impl Ports for Pipeline {
             Effect::SoundStart => core.sound(Sound::Start),
             Effect::SoundStop => core.sound(Sound::Stop),
             Effect::Recording(on) => core.media(on),
+            Effect::KeysInUse(on) => core.keys_in_use.store(on, SeqCst),
             Effect::PasteLast => spawn("paste last", move || core.paste_last()),
             Effect::CheckHeld(slot) => {
                 if core.still_held(slot) == Some(false) {
@@ -265,7 +267,7 @@ impl Core {
         let settings = self.settings();
 
         // The selection is read now, while the app is still in front.
-        let selection = (mode == Mode::Command).then(|| self.read_selection());
+        let selection = (mode == Mode::Command).then(|| self.when_keys_are_free(|| self.read_selection()));
 
         let heard = match live {
             Some(live) => live.finish(),
@@ -294,7 +296,7 @@ impl Core {
 
         let composed = if mode == Mode::Command {
             self.session().send(Event::Polishing { tag });
-            match self.run_command(&raw, selection.unwrap_or_default()) {
+            match self.run_command(&raw, selection.and_then(Result::ok).flatten()) {
                 Ok(c) => c,
                 Err(notice) => {
                     self.records.with(id, |r| r.result = Some(Composed { raw, ..Default::default() }));
@@ -408,15 +410,33 @@ impl Core {
         })
     }
 
-    fn read_selection(&self) -> Option<(FrontApp, String)> {
-        let front = self.desktop.front().filter(|f| !f.shell)?;
+    fn read_selection(&self) -> Result<Option<(FrontApp, String)>, PasteError> {
+        let Some(front) = self.desktop.front().filter(|f| !f.shell) else { return Ok(None) };
         let known = self.known(Some(&front), &self.settings());
-        let text = self
-            .desktop
-            .selection(&front, known.terminal)
-            .inspect_err(|e| log::warn!("command: no selection: {}", e.detail))
-            .unwrap_or_default();
-        Some((front, text))
+        match self.desktop.selection(&front, known.terminal) {
+            Ok(text) => Ok(Some((front, text))),
+            Err(PasteError::KeysInUse) => Err(PasteError::KeysInUse),
+            Err(e) => {
+                log::warn!("command: no selection: {e}");
+                Ok(Some((front, String::new())))
+            }
+        }
+    }
+
+    /// Tries again as long as the person is holding the keys to talk. Gives up
+    /// a little after the longest recording there can be.
+    fn when_keys_are_free<T>(&self, f: impl Fn() -> Result<T, PasteError>) -> Result<T, PasteError> {
+        let end = Instant::now() + Duration::from_secs(21 * 60);
+        loop {
+            match f() {
+                Err(PasteError::KeysInUse) if Instant::now() < end => {
+                    while self.keys_in_use.load(SeqCst) && Instant::now() < end {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                }
+                done => return done,
+            }
+        }
     }
 
     fn run_command(&self, instruction: &str, target: Option<(FrontApp, String)>) -> Result<Composed, Notice> {
@@ -452,7 +472,10 @@ impl Core {
                 Outcome::Kept
             }
             Delivery::Show => self.show(id, &composed, ms, CopiedReason::MicLost, None),
-            Delivery::Insert => self.insert(id, &composed, ms),
+            Delivery::Insert => match self.insert(id, &composed, ms) {
+                Ok(outcome) => outcome,
+                Err(KeysHeld) => return self.session().send(Event::Postponed { tag }),
+            },
         };
         if let (Outcome::Inserted { .. }, Some(released)) = (&outcome, released) {
             log::info!("inserted {} ms after the keys were let go", released.elapsed().as_millis());
@@ -461,7 +484,9 @@ impl Core {
         self.session().send(Event::Delivered { tag, outcome, after });
     }
 
-    fn insert(&self, id: u64, c: &Composed, ms: u64) -> Outcome {
+    /// Fails only when the person started to talk again, and then has done
+    /// nothing that cannot be done again.
+    fn insert(&self, id: u64, c: &Composed, ms: u64) -> Result<Outcome, KeysHeld> {
         let settings = self.settings();
         let front = self.desktop.front();
         let known = self.known(front.as_ref(), &settings);
@@ -470,15 +495,16 @@ impl Core {
         if field.kind == FieldKind::Password {
             // I9: nothing about this session is stored or shown.
             self.drop_audio(id);
-            return Outcome::Copied(Copy {
+            return Ok(Outcome::Copied(Copy {
                 text: String::new(),
                 entry_id: String::new(),
                 reason: CopiedReason::PasswordField,
-            });
+            }));
         }
         let problem = if let Some((app, _)) = &c.replaces {
             // M6: the text to replace has to be where it was.
-            let (window, selected) = self.read_selection().map_or((0, String::new()), |(f, s)| (f.window, s));
+            let now = self.read_selection().map_err(|_| KeysHeld)?;
+            let (window, selected) = now.map_or((0, String::new()), |(f, s)| (f.window, s));
             if window != app.window {
                 Some(CopiedReason::FocusChanged)
             } else if c.replaces.as_ref().is_some_and(|r| r.1 != selected) {
@@ -496,7 +522,7 @@ impl Core {
             _ => None,
         });
         if let Some(reason) = problem {
-            return self.show(id, c, ms, reason, name);
+            return Ok(self.show(id, c, ms, reason, name));
         }
 
         let mut text = c.text.clone();
@@ -523,11 +549,12 @@ impl Core {
         match done {
             Ok(()) => {
                 self.count(c, ms);
-                Outcome::Inserted { words: count_words(&text), entry_id }
+                Ok(Outcome::Inserted { words: count_words(&text), entry_id })
             }
+            Err(PasteError::KeysInUse) => Err(KeysHeld),
             Err(e) => {
-                log::warn!("insert: {:?}: {}", e.reason, e.detail);
-                self.show(id, c, ms, e.reason, name)
+                log::warn!("insert: {e}");
+                Ok(self.show(id, c, ms, e.reason(), name))
             }
         }
     }
@@ -537,7 +564,7 @@ impl Core {
         let entry_id = self.save(id, Status::Ok, app, None);
         self.count(c, ms);
         if let Err(e) = self.desktop.copy(&c.text) {
-            log::warn!("copy: {}", e.detail);
+            log::warn!("copy: {e}");
         }
         Outcome::Copied(Copy { text: c.text.clone(), entry_id, reason })
     }
@@ -551,32 +578,31 @@ impl Core {
             )));
         };
         let settings = self.settings();
-        let front = self.desktop.front();
-        let known = self.known(front.as_ref(), &settings);
-        let reason = match (&front, self.desktop.field().kind) {
-            (_, FieldKind::Password) => Some(CopiedReason::PasswordField),
-            (Some(f), _) if f.elevated => Some(CopiedReason::ElevatedWindow),
-            (Some(f), _) if f.shell => Some(CopiedReason::NoTextField),
-            (_, FieldKind::NotEditable) => Some(CopiedReason::NoTextField),
-            _ => None,
-        };
-        let result = match reason {
-            Some(r) => Err(r),
-            None => {
-                let line = if known.terminal { one_line(&text) } else { text.clone() };
-                let options = PasteOptions {
-                    keys: known.keys,
-                    restore: settings.restore_clipboard,
-                    remote: known.remote,
-                    enter: false,
-                };
-                self.desktop.paste(&line, options).map_err(|e| {
-                    log::warn!("paste last: {}", e.detail);
-                    e.reason
-                })
+        let result = self.when_keys_are_free(|| {
+            let front = self.desktop.front();
+            let known = self.known(front.as_ref(), &settings);
+            let reason = match (&front, self.desktop.field().kind) {
+                (_, FieldKind::Password) => Some(CopiedReason::PasswordField),
+                (Some(f), _) if f.elevated => Some(CopiedReason::ElevatedWindow),
+                (Some(f), _) if f.shell => Some(CopiedReason::NoTextField),
+                (_, FieldKind::NotEditable) => Some(CopiedReason::NoTextField),
+                _ => None,
+            };
+            if let Some(reason) = reason {
+                return Err(PasteError::new(reason, "no place for it"));
             }
-        };
-        if let Err(reason) = result {
+            let line = if known.terminal { one_line(&text) } else { text.clone() };
+            let options = PasteOptions {
+                keys: known.keys,
+                restore: settings.restore_clipboard,
+                remote: known.remote,
+                enter: false,
+            };
+            self.desktop.paste(&line, options)
+        });
+        if let Err(e) = result {
+            log::warn!("paste last: {e}");
+            let reason = e.reason();
             let hidden = reason == CopiedReason::PasswordField;
             if !hidden {
                 let _ = self.desktop.copy(&text);
@@ -792,6 +818,9 @@ impl Core {
         }
     }
 }
+
+/// The shortcut keys went down again before the text could go in.
+struct KeysHeld;
 
 impl From<&Recording> for Clip {
     fn from(r: &Recording) -> Self {

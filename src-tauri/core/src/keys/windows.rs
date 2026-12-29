@@ -568,7 +568,7 @@ unsafe extern "system" fn desktop_switched(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -583,9 +583,9 @@ mod tests {
     }
 
     // The tests below press real keys, so they need a desktop and take turns.
-    static TURN: Mutex<()> = Mutex::new(());
+    pub(crate) static TURN: Mutex<()> = Mutex::new(());
 
-    fn press(vk: u16, down: bool) {
+    pub(crate) fn press(vk: u16, down: bool) {
         let mut e = key_event(vk, 0, if down { KEYBD_EVENT_FLAGS(0) } else { KEYEVENTF_KEYUP });
         // As if from the keyboard, not from us.
         e.Anonymous.ki.dwExtraInfo = 0;
@@ -610,8 +610,8 @@ mod tests {
         all
     }
 
-    const CTRL: u16 = 0xA2;
-    const WIN: u16 = 0x5B;
+    pub(crate) const CTRL: u16 = 0xA2;
+    pub(crate) const WIN: u16 = 0x5B;
 
     #[test]
     fn real_keys_start_stop_and_pass_through() {

@@ -111,6 +111,8 @@ pub enum Event {
     Ready { tag: Tag },
     Failed { tag: Tag, notice: Notice },
     Delivered { tag: Tag, outcome: Outcome, after: Vec<Notice> },
+    /// Not delivered, because our keys went down again just before. Ask again.
+    Postponed { tag: Tag },
     /// Something outside a session has something to say, such as Paste last.
     Say(Notice),
     SayCopied(Copy),
@@ -156,6 +158,9 @@ pub enum Effect {
     /// Two short sounds: listening started, recording ended.
     SoundStart,
     SoundStop,
+    /// A recording depends on keys that are held down, or no longer does.
+    /// Nobody may press or let go of keys meanwhile.
+    KeysInUse(bool),
     /// A recording started or ended, for pausing media.
     Recording(bool),
     PasteLast,
@@ -270,6 +275,7 @@ pub struct Machine {
     /// Alt) must not start another session.
     spent: bool,
     cancel_key: bool,
+    keys_in_use: bool,
     recording: bool,
     shown: Option<SessionState>,
 }
@@ -422,6 +428,13 @@ impl Machine {
             Event::Delivered { tag, outcome, after } => {
                 self.delivered(now, tag, outcome, after, &mut fx)
             }
+            Event::Postponed { tag } => {
+                if let Some(job) = self.job(tag) {
+                    if let Stage::Delivering { .. } = job.stage {
+                        job.stage = Stage::Ready;
+                    }
+                }
+            }
             Event::Say(notice) => {
                 if self.capture.is_some() || !self.jobs.is_empty() {
                     self.queue_after(notice);
@@ -438,6 +451,12 @@ impl Machine {
             Event::Tick => {}
         }
         self.timers(now, &mut fx);
+        // Before `advance`, whose deliveries depend on it.
+        let keys_in_use = self.capture.as_ref().is_some_and(Capture::holds_keys);
+        if keys_in_use != self.keys_in_use {
+            self.keys_in_use = keys_in_use;
+            fx.push(Effect::KeysInUse(keys_in_use));
+        }
         self.advance(now, &mut fx);
         // Notices that were queued while a job ran are shown once it is over.
         if self.capture.is_none() && self.jobs.is_empty() && self.banner.is_none() {

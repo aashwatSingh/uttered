@@ -386,6 +386,28 @@ fn a_press_while_transcribing_records_at_once_and_order_is_kept() {
 }
 
 #[test]
+fn a_postponed_text_goes_in_first_once_the_keys_are_up() {
+    let mut w = World::new();
+    w.hold_and_talk(1, 1_500);
+    w.finish_work(1);
+    assert_eq!(w.delivered().len(), 1);
+    let fx = w.send(Event::Press(Slot::Hold));
+    assert!(fx.contains(&Effect::KeysInUse(true)));
+    w.send(Event::MicOpen { id: 2 });
+    w.send(Event::Postponed { tag: tag(1) });
+    w.wait(20_000);
+    assert_eq!(w.delivered().len(), 1, "it waits as long as the person talks");
+    let fx = w.send(Event::Release(Slot::Hold));
+    let up = fx.iter().position(|e| *e == Effect::KeysInUse(false)).unwrap();
+    let go = fx.iter().position(|e| matches!(e, Effect::Deliver { .. })).unwrap();
+    assert!(up < go);
+    w.insert(1);
+    w.finish_work(2);
+    w.insert(2);
+    assert_eq!(w.delivered().iter().map(|d| d.0).collect::<Vec<_>>(), [1, 1, 2]);
+}
+
+#[test]
 fn a_third_session_gets_busy_and_nothing_is_lost() {
     let mut w = World::new();
     w.hold_and_talk(1, 1_500);
@@ -603,6 +625,8 @@ struct Sim {
     opened: u64,
     shown: SessionState,
     delivered: Vec<u64>,
+    postponed: u32,
+    keys_in_use: bool,
     cancel_key: bool,
 }
 
@@ -658,6 +682,11 @@ impl Sim {
                     let held = self.m.capture.as_ref().is_some_and(Capture::holds_keys);
                     assert!(!held || how == Delivery::Keep, "no paste while our keys are down");
                     assert!(!self.delivered.contains(&tag.id), "inserted twice");
+                    if self.answers % 5 == 3 && how == Delivery::Insert && self.postponed < 50 {
+                        self.postponed += 1;
+                        self.answer(Event::Postponed { tag });
+                        continue;
+                    }
                     self.delivered.push(tag.id);
                     let outcome = if how == Delivery::Keep {
                         Outcome::Kept
@@ -681,6 +710,10 @@ impl Sim {
                         self.answers += 1;
                     }
                 }
+                Effect::KeysInUse(on) => {
+                    assert_ne!(on, self.keys_in_use);
+                    self.keys_in_use = on;
+                }
                 Effect::CancelKey(on) => {
                     assert_ne!(on, self.cancel_key);
                     self.cancel_key = on;
@@ -696,6 +729,7 @@ impl Sim {
             }
         }
         assert_eq!(self.shown, self.m.visible());
+        assert_eq!(self.keys_in_use, self.m.capture.as_ref().is_some_and(Capture::holds_keys));
         if self.m.is_recording() {
             assert!(self.cancel_key, "Escape works while recording");
         }
@@ -804,6 +838,8 @@ proptest! {
             opened: 0,
             shown: SessionState::Idle,
             delivered: vec![],
+            postponed: 0,
+            keys_in_use: false,
             cancel_key: false,
         };
         for a in acts {

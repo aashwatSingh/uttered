@@ -1,4 +1,9 @@
 //! The floating bar: a small window that never takes the keyboard.
+//!
+//! On Windows it is shown, hidden, moved and made click-through only by the
+//! code in `native`. The window library keeps its own idea of whether a window
+//! is visible, and hides one that it did not show itself as soon as it changes
+//! any style.
 use crate::model::*;
 use crate::shell::Shell;
 use std::sync::Arc;
@@ -49,6 +54,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .focused(false)
         .focusable(false)
         .accept_first_mouse(true)
+        .on_page_load(|_, load| log::info!("bar: page {:?}", load.event()))
         .visible(false)
         .build()?;
     native::prepare(&window);
@@ -94,16 +100,19 @@ fn update(shell: &Arc<Shell>) {
     if !show {
         if std::mem::take(&mut bar.shown) {
             bar.placed = None;
-            let _ = window.hide();
+            native::hide(&window);
         }
         return;
     }
     let Some(monitor) = screen(&window) else { return };
     let rect = place_on(work_area(&monitor), monitor.scale_factor(), bar.size, settings.bar.position);
-    if bar.placed != Some(rect) || !bar.shown {
+    if bar.placed != Some(rect) || !bar.shown || native::is_lost(&window) {
         bar.placed = Some(rect);
         bar.shown = true;
         native::show_at(&window, rect);
+        if cfg!(feature = "e2e") {
+            log::info!("bar: {}", native::describe(&window));
+        }
     }
 }
 
@@ -145,7 +154,7 @@ pub fn resize(shell: &Arc<Shell>, width: f64, height: f64) {
 
 pub fn set_interactive(shell: &Shell, on: bool) {
     if let Some(w) = shell.app.get_webview_window("bar") {
-        let _ = w.set_ignore_cursor_events(!on);
+        native::set_interactive(&w, on);
     }
 }
 
@@ -170,6 +179,22 @@ mod native {
         None
     }
 
+    pub fn hide(window: &WebviewWindow) {
+        let _ = window.hide();
+    }
+
+    pub fn is_lost(_window: &WebviewWindow) -> bool {
+        false
+    }
+
+    pub fn set_interactive(window: &WebviewWindow, on: bool) {
+        let _ = window.set_ignore_cursor_events(!on);
+    }
+
+    pub fn describe(window: &WebviewWindow) -> String {
+        format!("at {:?} size {:?}", window.outer_position().ok(), window.outer_size().ok())
+    }
+
     pub fn show_at(window: &WebviewWindow, r: Rect) {
         let _ = window.set_size(PhysicalSize::new(r.w, r.h));
         let _ = window.set_position(PhysicalPosition::new(r.x, r.y));
@@ -181,20 +206,72 @@ mod native {
 #[cfg(target_os = "windows")]
 mod native {
     use super::*;
-    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Foundation::{COLORREF, HWND, RECT};
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     fn handle(window: &WebviewWindow) -> Option<HWND> {
         window.hwnd().ok().map(|h| HWND(h.0 as _))
     }
 
-    pub fn prepare(window: &WebviewWindow) {
-        let Some(h) = handle(window) else { return };
+    fn change(h: HWND, add: WINDOW_EX_STYLE, remove: WINDOW_EX_STYLE) {
         unsafe {
-            let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
-            let ours = (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST).0 as isize;
-            let not = WS_EX_APPWINDOW.0 as isize;
-            SetWindowLongPtrW(h, GWL_EXSTYLE, (style | ours) & !not);
+            let old = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            let new = (old | add.0 as isize) & !(remove.0 as isize);
+            if new != old {
+                SetWindowLongPtrW(h, GWL_EXSTYLE, new);
+                let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS;
+                let _ = SetWindowPos(h, None, 0, 0, 0, 0, flags);
+            }
+        }
+    }
+
+    pub fn prepare(window: &WebviewWindow) {
+        if let Some(h) = handle(window) {
+            change(h, WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WS_EX_APPWINDOW);
+        }
+    }
+
+    /// Off lets clicks through to the app below. The layered style is part of
+    /// that; it is given full opacity, or Windows would not draw the window.
+    pub fn set_interactive(window: &WebviewWindow, on: bool) {
+        let Some(h) = handle(window) else { return };
+        if on {
+            change(h, WINDOW_EX_STYLE(0), WS_EX_TRANSPARENT | WS_EX_LAYERED);
+        } else {
+            change(h, WS_EX_TRANSPARENT | WS_EX_LAYERED, WINDOW_EX_STYLE(0));
+            let _ = unsafe { SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA) };
+        }
+    }
+
+    pub fn hide(window: &WebviewWindow) {
+        if let Some(h) = handle(window) {
+            let _ = unsafe { ShowWindowAsync(h, SW_HIDE) };
+        }
+    }
+
+    /// It should be on the screen, and something took it away.
+    pub fn is_lost(window: &WebviewWindow) -> bool {
+        handle(window).is_some_and(|h| !unsafe { IsWindowVisible(h) }.as_bool())
+    }
+
+    /// For the log of test builds.
+    pub fn describe(window: &WebviewWindow) -> String {
+        let Some(h) = handle(window) else { return "no window".into() };
+        // The move is asynchronous.
+        std::thread::sleep(Duration::from_millis(30));
+        let mut r = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(h, &mut r);
+            format!(
+                "window {:?} at {},{} size {}x{} visible {} styles {:#x}",
+                h.0,
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                IsWindowVisible(h).as_bool(),
+                GetWindowLongPtrW(h, GWL_EXSTYLE)
+            )
         }
     }
 
