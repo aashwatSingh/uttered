@@ -58,7 +58,7 @@ Words used here: **tap** = key released less than 300 ms after it went down. **S
 - I11 [0.1] Pasting into an elevated window on Windows from a normal Uttered fails: show `copied`/`insertFailed` with the advice to run Uttered as administrator.
 - I12 [0.1] Paste last shortcut and tray item insert the last successful transcript again. It works after restart if history is kept. It waits for the shortcut keys to be released.
 - I13 [0.1] When the text before the cursor is readable: add one space if it ends in a letter, digit or closing punctuation; add none at the start of a line or after an opening bracket or quote; lowercase the first letter when it continues a sentence (not for "I", acronyms or dictionary names); drop the final period when text follows mid-sentence.
-- I14 [0.1] When it is not readable: capitalise normally and append one space after final punctuation, except in code and terminal apps and when the text ends with a newline.
+- I14 [0.1] When it is not readable: capitalise normally and append one space, so that dictations in a row don't run together. Not in code and terminal apps, not after a newline or an opening bracket, and not in scripts written without spaces.
 - I15 [0.1] A single-word or short fragment gets no added period ("yes", "npm install").
 - I16 [0.1] A failed paste never loses text: it is in history and on the clipboard or behind a Copy button.
 - I17 [0.1] Every inserted text can be removed with one Undo in the target app where the app supports it (one paste, not many).

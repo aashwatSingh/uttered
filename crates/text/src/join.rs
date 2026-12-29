@@ -86,7 +86,9 @@ pub fn join(before: Option<&str>, text: &str, after: Option<&str>, opts: &CleanO
             }
         }
         None if before.is_none() && !code => {
-            trail = s.ends_with(['.', '!', '?', '…', ',', ';', ':']) || s.trim_end_matches(['"', ')', '”']).ends_with(['.', '!', '?']);
+            // Always, or casual messages dictated in a row run together.
+            let end = s.chars().next_back().unwrap_or(' ');
+            trail = !end.is_whitespace() && !matches!(end, '(' | '[' | '“' | '‘' | '/' | '@') && !spaceless(end);
         }
         None => {}
     }

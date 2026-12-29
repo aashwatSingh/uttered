@@ -81,7 +81,12 @@ fn unreadable_field() {
             (None, "Hello there.", None, "Hello there. "),
             (None, "Really?", None, "Really? "),
             (None, "She said \"no.\"", None, "She said \"no.\" "),
-            (None, "Yes", None, "Yes"),
+            // Casual messages have no final stop and must not run together either.
+            (None, "see you there", None, "see you there "),
+            (None, "Yes", None, "Yes "),
+            (None, "Lunch? \u{1f35c}", None, "Lunch? \u{1f35c} "),
+            (None, "see (", None, "see ("),
+            (None, "\u{4f60}\u{597d}", None, "\u{4f60}\u{597d}"),
             (None, "Dear Sam,\n", None, "Dear Sam,\n"),
             (None, "The shop.", Some(" and back"), "The shop"),
             (Some("I think"), "The plan works.", None, " the plan works."),
