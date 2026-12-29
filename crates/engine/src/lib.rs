@@ -71,6 +71,8 @@ mod files;
 mod gate;
 mod level;
 mod native;
+#[cfg(test)]
+mod native_tests;
 mod recognizer;
 mod recorder;
 #[cfg(test)]

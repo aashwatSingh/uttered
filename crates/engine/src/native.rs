@@ -1,7 +1,8 @@
 //! The only unsafe code: a small, checked layer over the sherpa-onnx C API.
 //!
-//! The library handles UTF-8 paths on every system. Three things need care:
+//! The library handles UTF-8 paths on every system. Four things need care:
 //! it throws C++ exceptions while decoding (caught in `native/guard.cc`), it
+//! cannot open a model while the last other one closes (prevented there too), it
 //! ends the process when a model file is structurally wrong (so files are
 //! checked against pinned hashes before they get here), and it takes sample
 //! counts as `i32`.

@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <exception>
 #include <memory>
+#include <stdexcept>
+#include <string>
 
 extern "C" {
 const void *SherpaOnnxCreateOfflineRecognizer(const void *config);
@@ -30,9 +32,43 @@ void SherpaOnnxVoiceActivityDetectorAcceptWaveform(const void *vad,
 int32_t SherpaOnnxVoiceActivityDetectorDetected(const void *vad);
 void SherpaOnnxVoiceActivityDetectorClear(const void *vad);
 void SherpaOnnxVoiceActivityDetectorReset(const void *vad);
+
+// The start of ONNX Runtime's own C API. The order of its functions is fixed.
+struct OrtApi {
+  const void *create_status;
+  const void *get_error_code;
+  const char *(*GetErrorMessage)(const void *status);
+  const void *(*CreateEnv)(int level, const char *id, void **env);
+};
+struct OrtApiBase {
+  const OrtApi *(*GetApi)(uint32_t version);
+};
+const OrtApiBase *OrtGetApiBase();
 }
 
 namespace {
+
+// ONNX Runtime, the engine inside the library, has one environment for the
+// whole process. Its first user makes it and its last one destroys it, and
+// while one thread is destroying it, no other can make a new one: opening a
+// model failed when it met the end of the model before. So take part in it
+// before anybody else does, and never leave: then nobody is ever the last.
+//
+// Throws when that fails, and tries again the next time.
+void KeepEnvironment() {
+  static void *const kept = [] {
+    const OrtApi *api = OrtGetApiBase()->GetApi(1);
+    if (!api) throw std::runtime_error("unknown version of ONNX Runtime");
+    void *env = nullptr;
+    // The level for errors and no name, as the library itself asks for.
+    if (const void *status = api->CreateEnv(3, "", &env)) {
+      throw std::runtime_error(std::string("ONNX Runtime: ") +
+                               api->GetErrorMessage(status));
+    }
+    return env;
+  }();
+  (void)kept;
+}
 
 template <typename F>
 int32_t Guarded(char *error, int32_t capacity, F &&call) {
@@ -68,8 +104,10 @@ extern "C" {
 const void *uttered_recognizer_create(const void *config, char *error,
                                       int32_t capacity) {
   const void *recognizer = nullptr;
-  Guarded(error, capacity,
-          [&] { recognizer = SherpaOnnxCreateOfflineRecognizer(config); });
+  Guarded(error, capacity, [&] {
+    KeepEnvironment();
+    recognizer = SherpaOnnxCreateOfflineRecognizer(config);
+  });
   return recognizer;
 }
 
@@ -103,6 +141,7 @@ const void *uttered_vad_create(const void *config, float buffer_seconds,
                                char *error, int32_t capacity) {
   const void *vad = nullptr;
   Guarded(error, capacity, [&] {
+    KeepEnvironment();
     vad = SherpaOnnxCreateVoiceActivityDetector(config, buffer_seconds);
   });
   return vad;
