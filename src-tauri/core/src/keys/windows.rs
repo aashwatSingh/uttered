@@ -11,6 +11,7 @@
 
 use super::matcher::{Input, Matcher, Out};
 use super::{Bindings, Group, Held, Key, KeyNews, KeySink, ModKey};
+use crate::session::presence::{Change, Person, Presence};
 use crate::session::{Event, Slot};
 use parking_lot::Mutex;
 use std::cell::RefCell;
@@ -77,6 +78,7 @@ struct Hook {
     lead: i32,
     last_seen: u32,
     last_install: u32,
+    presence: Presence,
 }
 
 thread_local! {
@@ -238,6 +240,7 @@ unsafe fn hook_thread(shared: Arc<Shared>, news: Sender<News>, ready: Sender<()>
             lead: 0,
             last_seen: 0,
             last_install: 0,
+            presence: Presence::default(),
         })
     });
     if !install() {
@@ -504,32 +507,10 @@ unsafe extern "system" fn watcher(
                 with_hook(|h| h.with_matcher(|m, mut out| m.resync(really, &mut out)));
             }
         }
-        WM_WTSSESSION_CHANGE => match wparam.0 as u32 {
-            // Console or remote disconnect, sign-out, lock: someone else is at
-            // the screen now, or nobody.
-            2 | 4 | 6 | 7 => {
-                with_hook(|h| {
-                    let _ = h.news.send(News::Away);
-                    h.forget_keys();
-                });
-            }
-            1 | 3 | 5 | 8 => {
-                with_hook(|h| drop(h.news.send(News::Back)));
-                back();
-            }
-            _ => {}
-        },
+        WM_WTSSESSION_CHANGE => changed(Change::Session(wparam.0 as u32)),
         WM_POWERBROADCAST => match wparam.0 as u32 {
-            PBT_APMSUSPEND => {
-                with_hook(|h| {
-                    let _ = h.news.send(News::Away);
-                    h.forget_keys();
-                });
-            }
-            PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => {
-                with_hook(|h| drop(h.news.send(News::Back)));
-                back();
-            }
+            PBT_APMSUSPEND => changed(Change::Sleep),
+            PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => changed(Change::Wake),
             _ => {}
         },
         WM_SETTINGCHANGE => {
@@ -540,7 +521,26 @@ unsafe extern "system" fn watcher(
     DefWindowProcW(window, msg, wparam, lparam)
 }
 
-/// The person is back at this desktop. Windows may have dropped the hook.
+/// Someone locked the screen or the computer woke up, and so on.
+fn changed(change: Change) {
+    let person = with_hook(|h| {
+        let person = h.presence.change(change);
+        match person {
+            Some(Person::Away) => {
+                let _ = h.news.send(News::Away);
+                h.forget_keys();
+            }
+            Some(Person::Back) => drop(h.news.send(News::Back)),
+            Some(Person::NotYet) | None => {}
+        }
+        person
+    });
+    if matches!(person, Some(Some(Person::Back | Person::NotYet))) {
+        back();
+    }
+}
+
+/// This desktop is in use again. Windows may have dropped the hook.
 fn back() {
     unsafe { install() };
     with_hook(Hook::forget_keys);
