@@ -151,6 +151,7 @@ fn speech() -> PathBuf {
 }
 
 fn stage_with(prepare: impl FnOnce(&Path)) -> Stage {
+    uttered_core::keychain::use_memory_only();
     let dir = tempfile::tempdir().unwrap();
     prepare(dir.path());
     let room = Arc::new(Room {

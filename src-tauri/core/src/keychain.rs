@@ -2,14 +2,26 @@
 //! keychain, the key is kept in memory until Uttered quits.
 use crate::model::{AppError, Result};
 use parking_lot::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 const SERVICE: &str = if cfg!(test) { "app.uttered.test" } else { "app.uttered.desktop" };
 const USER: &str = "polish-key";
 
 static MEMORY: Mutex<Option<String>> = Mutex::new(None);
 
+static MEMORY_ONLY: AtomicBool = AtomicBool::new(false);
+
+/// For tests: leaves the keychain of the person who runs them alone.
+#[doc(hidden)]
+pub fn use_memory_only() {
+    MEMORY_ONLY.store(true, SeqCst);
+}
+
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 fn entry() -> Result<keyring_core::Entry, String> {
+    if MEMORY_ONLY.load(SeqCst) {
+        return Err("not used in tests".into());
+    }
     use std::sync::OnceLock;
     static READY: OnceLock<Result<(), String>> = OnceLock::new();
     READY
