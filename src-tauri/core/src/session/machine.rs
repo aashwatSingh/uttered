@@ -29,7 +29,8 @@ pub const WORTH_KEEPING: u64 = 500;
 pub const ARMING_LIMIT: u64 = 5_000;
 pub const WARN_AT: u64 = 19 * 60_000;
 pub const STOP_AT: u64 = 20 * 60_000;
-const CLIP_LIMIT: u64 = 8_000;
+/// The recorder allows a slow driver or virus scanner 15 seconds.
+const CLIP_LIMIT: u64 = 17_000;
 const POLISH_LIMIT: u64 = 90_000;
 const DELIVER_LIMIT: u64 = 12_000;
 /// How long the outside gets to explain a job we gave up on.
@@ -956,7 +957,7 @@ fn mic_lost() -> Notice {
 fn gave_up() -> Notice {
     Notice::new(
         NoticeCode::Internal,
-        "That took too long, so Uttered stopped. The recording is in History, where you can retry it.",
+        "That took too long, so Uttered stopped. Try again.",
     )
 }
 

@@ -498,6 +498,17 @@ fn a_microphone_that_never_opens_gives_up_after_5_s() {
     assert_eq!(w.kind(), "notice MicBlocked");
 }
 
+/// The recorder itself allows a slow driver or virus scanner 15 seconds.
+#[test]
+fn a_slow_recorder_is_not_given_up_too_early() {
+    let mut w = World::new();
+    w.hold_and_talk(1, 1_500);
+    w.wait(16_000);
+    assert_eq!(w.count(|e| matches!(e, Effect::Abandon { .. })), 0);
+    let fx = w.send(Event::Clip { id: 1, ms: 1_500 });
+    assert!(fx.iter().any(|e| matches!(e, Effect::Process { .. })));
+}
+
 #[test]
 fn a_stuck_recogniser_ends_with_a_reason() {
     let mut w = World::new();

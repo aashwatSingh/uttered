@@ -266,6 +266,15 @@ mod tests {
     }
 
     #[test]
+    fn an_ordinary_copy_ends_the_loan() {
+        let mut l = with("mine");
+        l.lend(Some(b"dictated"));
+        assert!(l.own(b"kept for the person"));
+        assert!(l.give_back());
+        assert_eq!(l.board.text(), "kept for the person");
+    }
+
+    #[test]
     fn a_copy_made_while_we_wait_to_give_back_survives() {
         let mut l = with("mine");
         l.lend(Some(b"dictated"));

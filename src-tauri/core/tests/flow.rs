@@ -13,10 +13,11 @@ use uttered_core::model::*;
 use uttered_core::session::{Event, Slot};
 use uttered_engine::{EngineError, Hints, Recognizer, Transcriber, Transcript, WavSource};
 
-struct Says(Arc<Mutex<String>>);
+struct Says(Arc<Mutex<String>>, Arc<AtomicU32>);
 
 impl Recognizer for Says {
     fn transcribe(&mut self, _pcm: &[f32], _hints: &Hints) -> Result<Transcript, EngineError> {
+        std::thread::sleep(Duration::from_millis(self.1.load(SeqCst).into()));
         // One piece says everything; the others were only a cough.
         Ok(Transcript { text: std::mem::take(&mut *self.0.lock()), ..Default::default() })
     }
@@ -129,6 +130,10 @@ struct Stage {
     room: Arc<Room>,
     seen: Arc<Seen>,
     says: Arc<Mutex<String>>,
+    /// How long the recogniser needs, in milliseconds.
+    slow: Arc<AtomicU32>,
+    /// How long the microphone needs to close, in milliseconds.
+    sticky: Arc<AtomicU32>,
     dir: tempfile::TempDir,
 }
 
@@ -149,17 +154,20 @@ fn stage_with(prepare: impl FnOnce(&Path)) -> Stage {
     });
     let seen = Arc::<Seen>::default();
     let says = Arc::<Mutex<String>>::default();
+    let slow = Arc::<AtomicU32>::default();
+    let sticky = Arc::<AtomicU32>::default();
+    let slow_close = sticky.clone();
     let options = Options {
         desktop: room.clone(),
-        fake_audio: Arc::new(|| Some(Box::new(WavSource::new(speech(), 6.0).unwrap()) as _)),
+        fake_audio: Arc::new(move || Some(Box::new(Sticky(WavSource::new(speech(), 6.0).unwrap(), slow_close.clone())) as _)),
         keyboard: false,
     };
     let core = Core::start(Paths::in_folder(dir.path()), seen.clone(), options).unwrap();
     let _ = seen.room.set(room.clone());
     let _ = room.session.set(core.session().clone());
-    core.models.preload(Transcriber::new(Box::new(Says(says.clone()))).unwrap());
+    core.models.preload(Transcriber::new(Box::new(Says(says.clone(), slow.clone()))).unwrap());
     core.update_settings(&serde_json::json!({ "sounds": false })).unwrap();
-    Stage { core, room, seen, says, dir }
+    Stage { core, room, seen, says, slow, sticky, dir }
 }
 
 fn until(what: &str, f: impl Fn() -> bool) {
@@ -281,6 +289,13 @@ impl Stage {
         assert!(self.room.pasted.lock().is_empty(), "{path}: it can be pasted later");
     }
 
+    /// What the session does when transcribing takes longer than a minute.
+    fn give_up(&self) -> SessionState {
+        self.seen.states.lock().clear();
+        self.core.session().skip_ahead(Duration::from_secs(80));
+        self.wait("given up", |s| matches!(s, SessionState::Notice(_)))
+    }
+
     fn talk(&self, slot: Slot, text: &str) {
         self.seen.states.lock().clear();
         *self.says.lock() = text.into();
@@ -393,6 +408,94 @@ fn a_password_is_not_recovered_after_a_crash() {
     });
     after_the_crash.check_no_trace("a crash");
     assert_eq!(std::fs::read_dir(after_the_crash.dir.path().join("recordings")).unwrap().count(), 0);
+}
+
+/// Makes the database refuse every write, as when the disk is full.
+fn break_history(s: &Stage) {
+    let db = rusqlite::Connection::open(s.dir.path().join("uttered.db")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER full BEFORE INSERT ON history BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+    )
+    .unwrap();
+}
+
+/// Review 11: the recording is all there is of these words.
+#[test]
+fn a_recording_that_cannot_be_put_in_history_waits_for_the_next_start() {
+    let s = stage();
+    break_history(&s);
+    let SessionState::Notice(n) = s.dictate("um") else { panic!("{:?}", s.labels()) };
+    assert_eq!(n.code, NoticeCode::NothingHeard);
+    s.send(Event::Dismiss);
+    let left = s.sounds();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].starts_with(s.dir.path().join("recordings")), "where recovery looks: {left:?}");
+
+    // Recovery itself runs into the same trouble, and leaves it there too.
+    s.core.recover();
+    assert_eq!(s.sounds(), left);
+    let db = rusqlite::Connection::open(s.dir.path().join("uttered.db")).unwrap();
+    db.execute_batch("DROP TRIGGER full").unwrap();
+    s.core.recover();
+    let h = s.history();
+    assert_eq!((h.len(), h[0].status, h[0].has_audio), (1, Status::Failed, true));
+    assert!(s.sounds()[0].starts_with(s.dir.path().join("audio")));
+}
+
+/// A microphone whose driver takes its time to let go.
+struct Sticky(WavSource, Arc<AtomicU32>);
+
+impl uttered_engine::AudioSource for Sticky {
+    fn open(
+        &mut self,
+        sink: uttered_engine::SourceSink,
+        reporter: uttered_engine::SourceReporter,
+    ) -> uttered_engine::Result<uttered_engine::Opened> {
+        self.0.open(sink, reporter)
+    }
+    fn close(&mut self) {
+        std::thread::sleep(Duration::from_millis(self.1.load(SeqCst).into()));
+        self.0.close();
+    }
+}
+
+/// Review 10: the file arrives after the session has been given up.
+#[test]
+fn a_recording_that_closes_too_late_is_still_kept() {
+    let s = stage();
+    s.talk(Slot::Hold, "words from a sticky microphone");
+    s.sticky.store(2_000, SeqCst);
+    s.send(Event::Release(Slot::Hold));
+    std::thread::sleep(Duration::from_millis(400));
+    let SessionState::Notice(n) = s.give_up() else { panic!("{:?}", s.labels()) };
+    assert!(!n.message.contains("is in History") && n.entry_id.is_none(), "not yet: {n:?}");
+    s.send(Event::Dismiss);
+    until("it is in history", || !s.history().is_empty());
+    let e = s.history().remove(0);
+    assert_eq!((e.status, e.has_audio), (Status::Failed, true));
+    assert_eq!(s.sounds().len(), 1);
+}
+
+/// Review 23: what the bar says about History has to be true.
+#[test]
+fn history_is_only_mentioned_when_it_is_there() {
+    let s = stage();
+    let slow = s.slow.clone();
+    for (keep, there) in [("forever", true), ("never", false)] {
+        s.core.update_settings(&serde_json::json!({ "history": { "keep": keep } })).unwrap();
+        slow.store(4_000, SeqCst);
+        s.talk(Slot::Hold, "words that take for ever");
+        s.send(Event::Release(Slot::Hold));
+        s.wait("transcribing", |x| matches!(x, SessionState::Transcribing { .. }));
+        std::thread::sleep(Duration::from_millis(500));
+        let SessionState::Notice(n) = s.give_up() else { panic!("{:?}", s.labels()) };
+        assert_eq!(n.message.contains("History"), there, "{keep}: {}", n.message);
+        assert_eq!(n.entry_id.is_some(), there);
+        slow.store(0, SeqCst);
+        s.core.store().unwrap().clear_history().unwrap();
+        s.send(Event::Dismiss);
+        std::thread::sleep(Duration::from_millis(3_000));
+    }
 }
 
 #[test]

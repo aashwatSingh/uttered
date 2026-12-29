@@ -25,6 +25,8 @@ const MODEL_WAIT: Duration = Duration::from_secs(50);
 /// Recordings shorter than this are not worth a history entry (H1).
 const WORTH_AN_ENTRY: u64 = 500;
 
+/// The reason in History for a recording that took too long.
+const LATE: &str = "This took too long the first time. Retry to get the text.";
 /// How long to wait for an app to say what has the keyboard: first a little,
 /// then, if that was not enough, longer.
 const PATIENCE: [Duration; 2] = [Duration::from_millis(220), Duration::from_millis(1_200)];
@@ -49,8 +51,10 @@ struct Record {
     result: Option<Composed>,
     /// Shown after the text is in.
     after: Vec<Notice>,
-    /// The history entry owns the audio file.
+    /// The history entry owns the audio file, or recovery will find it.
     audio_kept: bool,
+    /// The session ended without its recording, which is still being closed.
+    given_up: bool,
     released: Option<Instant>,
 }
 
@@ -72,7 +76,8 @@ impl Record {
 
 #[derive(Clone)]
 struct Clip {
-    path: PathBuf,
+    /// `None` if it could not be saved, usually because the disk is full.
+    path: Option<PathBuf>,
     ms: u64,
     silent: bool,
     microphone: String,
@@ -262,7 +267,7 @@ impl Core {
         if let Some(store) = self.store() {
             let _ = store.delete_history(&[entry]);
         }
-        for path in clip.map(|c| c.path).into_iter().chain(file) {
+        for path in clip.and_then(|c| c.path).into_iter().chain(file) {
             mic::erase(&path);
         }
     }
@@ -333,9 +338,26 @@ impl Core {
                     s.retain(|i| *i != id);
                     s.len() < n
                 };
-                let known = self.records.with(id, |r| r.clip = Some(Clip::from(&clip))).is_some();
-                if !known {
-                    return mic::erase(&clip.path);
+                let given_up = self.records.with(id, |r| {
+                    r.clip = Some(Clip::from(&clip));
+                    r.given_up
+                });
+                match given_up {
+                    Some(false) => {}
+                    Some(true) => {
+                        // Too late for the session, but not for History.
+                        let core = self.clone();
+                        return spawn("late recording", move || {
+                            if shelved {
+                                core.save_cancelled(id);
+                            } else {
+                                core.save(id, Status::Failed, None, Some(LATE));
+                                core.ui.history_changed();
+                            }
+                            core.forget(id);
+                        });
+                    }
+                    None => return mic::erase(&clip.path),
                 }
                 if shelved {
                     // Asks the app first, which the microphone must not wait for.
@@ -376,7 +398,10 @@ impl Core {
             None => self
                 .models
                 .get(MODEL_WAIT)
-                .and_then(|t| t.transcribe_file(&clip.path, &self.hints(&settings))),
+                .and_then(|t| match &clip.path {
+                    Some(path) => t.transcribe_file(path, &self.hints(&settings)),
+                    None => Err(EngineError::new(ErrorKind::Io, "The recording could not be saved. Check that the disk is not full.")),
+                }),
         };
         let raw = match heard {
             Ok(t) => {
@@ -765,7 +790,7 @@ impl Core {
                 has_audio: false,
                 edits: c.edits,
             };
-            (entry, clip.map(|c| c.path))
+            (entry, clip.and_then(|c| c.path))
         }) else {
             return String::new();
         };
@@ -774,14 +799,22 @@ impl Core {
         }
         // The only copy of words that never became text is kept in any case.
         let keep_audio = settings.history.keep_audio || status == Status::Failed;
-        let audio = path.filter(|p| keep_audio && p.exists()).map(|p| self.keep_audio(id, &entry.id, p));
-        let Some(store) = self.store() else { return String::new() };
-        match store.put_history(&mut entry, audio.as_deref()) {
-            Ok(()) => {
-                self.records.with(id, |r| r.audio_kept = audio.is_some());
+        let audio = path.filter(|p| keep_audio && p.is_file());
+        match self.put(&mut entry, audio.as_deref()) {
+            Ok(kept) => {
+                self.records.with(id, |r| {
+                    r.audio_kept = kept.is_some();
+                    r.file = None;
+                    if let (Some(c), Some(path)) = (&mut r.clip, kept) {
+                        c.path = Some(path);
+                    }
+                });
                 entry.id
             }
             Err(_) => {
+                // Words that never became text exist only as sound. It stays
+                // where recovery finds it at the next start.
+                self.records.with(id, |r| r.audio_kept = status != Status::Ok && audio.is_some());
                 let notice = Notice::new(NoticeCode::Internal, "This one could not be saved to History. Check that the disk is not full.");
                 self.records.with(id, |r| r.after.push(notice));
                 String::new()
@@ -789,22 +822,27 @@ impl Core {
         }
     }
 
-    /// Moves a recording to the folder for history, where recovery after a
-    /// crash does not look.
-    fn keep_audio(&self, id: u64, entry: &str, from: PathBuf) -> PathBuf {
-        // From here on it belongs to an entry, and the note has done its work.
-        let _ = std::fs::remove_file(mic::private_note(&from));
-        self.records.with(id, |r| r.file = None);
-        let to = self.paths.audio.join(format!("{entry}.wav"));
-        if from == to || std::fs::rename(&from, &to).is_err() {
-            return from;
-        }
-        self.records.with(id, |r| {
-            if let Some(c) = &mut r.clip {
-                c.path = to.clone();
+    /// Writes an entry and gives it its recording, which moves out of the
+    /// folder where recovery looks. The entry comes first: until it is written,
+    /// recovery is what keeps the recording safe. Returns where it is now.
+    fn put(&self, entry: &mut HistoryEntry, from: Option<&Path>) -> Result<Option<PathBuf>> {
+        let store = self.store_or_error()?;
+        let Some(from) = from else {
+            store.put_history(entry, None)?;
+            return Ok(None);
+        };
+        let to = self.paths.audio.join(format!("{}.wav", entry.id));
+        store.put_history(entry, Some(&to))?;
+        if from != to {
+            if let Err(e) = std::fs::rename(from, &to) {
+                log::warn!("a recording stays where it is: {e}");
+                store.put_history(entry, Some(from))?;
+                return Ok(Some(from.into()));
             }
-        });
-        to
+            // It belongs to an entry now, so the note has done its work.
+            let _ = std::fs::remove_file(mic::private_note(from));
+        }
+        Ok(Some(to))
     }
 
     fn save_cancelled(&self, id: u64) {
@@ -821,17 +859,33 @@ impl Core {
         drop(self.records.with(tag.id, |r| r.live.take()));
         if failed {
             log::error!("session: gave up on a recording");
-            let notice = Notice::new(NoticeCode::ModelFailed, "That took too long, so Uttered stopped. The recording is in History.");
-            self.fail_job(tag, notice, true);
+            let id = self.save(tag.id, Status::Failed, None, Some(LATE));
+            let mut notice = Notice::new(NoticeCode::ModelFailed, "That took too long, so Uttered stopped. Try again.");
+            if !id.is_empty() {
+                notice.message = "That took too long, so Uttered stopped. The recording is in History.".into();
+                notice = notice.action(NoticeAction::Retry).entry(id);
+                self.ui.history_changed();
+            }
+            self.session().send(Event::Failed { tag, notice });
         } else {
             self.save_cancelled(tag.id);
         }
     }
 
     fn forget(&self, id: u64) {
-        let Some(r) = self.records.0.lock().remove(&id) else { return };
-        if let Some(clip) = r.clip.filter(|_| !r.audio_kept) {
-            mic::erase(&clip.path);
+        let r = {
+            let mut all = self.records.0.lock();
+            let Some(r) = all.get_mut(&id) else { return };
+            if r.clip.is_none() && r.released.is_some() {
+                // The recorder is still closing the file. It will be along.
+                r.given_up = true;
+                return;
+            }
+            all.remove(&id)
+        };
+        let Some(r) = r.filter(|r| !r.audio_kept) else { return };
+        if let Some(path) = r.clip.and_then(|c| c.path) {
+            mic::erase(&path);
         }
     }
 
@@ -849,9 +903,11 @@ impl Core {
     }
 
     /// Puts recordings that a crash left behind into history (S20).
-    pub(crate) fn recover(&self) {
+    pub fn recover(&self) {
         self.erase_private();
-        let Some(store) = self.store() else { return };
+        if self.store().is_none() {
+            return;
+        }
         let found = match uttered_engine::recover_recordings(&self.paths.recordings) {
             Ok(f) => f,
             Err(e) => return log::warn!("recovery: {:?}", e.kind()),
@@ -866,10 +922,8 @@ impl Core {
                 continue;
             }
             let created = r.created.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
-            let id = new_id();
-            let kept = self.keep_audio(u64::MAX, &id, r.path);
             let mut entry = HistoryEntry {
-                id,
+                id: new_id(),
                 created_at: created,
                 raw: String::new(),
                 text: String::new(),
@@ -885,7 +939,7 @@ impl Core {
                 has_audio: true,
                 edits: vec![],
             };
-            if store.put_history(&mut entry, Some(&kept)).is_ok() {
+            if self.put(&mut entry, Some(&r.path)).is_ok() {
                 n += 1;
             }
         }
@@ -950,7 +1004,8 @@ struct KeysHeld;
 impl From<&Recording> for Clip {
     fn from(r: &Recording) -> Self {
         Self {
-            path: r.path.clone(),
+            // When the disk is full there may be a path without a file.
+            path: r.path.is_file().then(|| r.path.clone()),
             ms: r.duration.as_millis() as u64,
             silent: r.silent,
             microphone: r.microphone.clone(),
@@ -1010,4 +1065,34 @@ fn notice_for(e: &EngineError, action: Option<NoticeAction>) -> Notice {
         _ => None,
     });
     Notice { code, message: e.message().to_string(), action, entry_id: None }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Review 20: with a full disk the "file" is the recordings folder, which
+    /// must be neither renamed nor deleted.
+    #[test]
+    fn a_recording_without_a_file_has_no_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("rec-1-1.wav");
+        std::fs::write(&file, b"x").unwrap();
+        let recording = |path: &Path| Recording {
+            path: path.into(),
+            duration: Duration::from_secs(2),
+            microphone: "m".into(),
+            silent: false,
+            interrupted: None,
+            not_saved: None,
+        };
+        assert_eq!(Clip::from(&recording(dir.path())).path, None);
+        assert_eq!(Clip::from(&recording(&dir.path().join("gone.wav"))).path, None);
+        assert_eq!(Clip::from(&recording(&file)).path, Some(file));
+    }
+
+    #[test]
+    fn terminals_get_one_line() {
+        assert_eq!(one_line("a\r\n\r\n  b\nc\n"), "a b c");
+    }
 }

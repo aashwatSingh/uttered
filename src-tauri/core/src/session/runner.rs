@@ -17,6 +17,7 @@ pub trait Ports: Send + 'static {
 enum Message {
     Event(Event),
     DoubleTap(bool),
+    Skip(Duration),
     Quit,
 }
 
@@ -36,6 +37,11 @@ impl Handle {
     }
     pub fn set_double_tap(&self, on: bool) {
         let _ = self.tx.send(Message::DoubleTap(on));
+    }
+    /// Lets time pass, so that tests need not wait for the watchdogs.
+    #[doc(hidden)]
+    pub fn skip_ahead(&self, by: Duration) {
+        let _ = self.tx.send(Message::Skip(by));
     }
     pub fn quit(&self) {
         let _ = self.tx.send(Message::Quit);
@@ -59,9 +65,11 @@ pub fn spawn<P: Ports>(double_tap: bool, ports: impl FnOnce(Handle) -> P) -> Han
         .name("session".into())
         .spawn(move || {
             let origin = Instant::now();
-            let now = || Now { ms: origin.elapsed().as_millis() as u64, unix: unix_ms() };
+            let mut skipped = Duration::ZERO;
             let mut machine = Machine::new(double_tap);
             loop {
+                let ahead = skipped;
+                let now = move || Now { ms: (origin.elapsed() + ahead).as_millis() as u64, unix: unix_ms() };
                 let wait = machine.deadline().map(|t| {
                     Duration::from_millis(t.saturating_sub(now().ms)).min(HEARTBEAT)
                 });
@@ -77,6 +85,7 @@ pub fn spawn<P: Ports>(double_tap: bool, ports: impl FnOnce(Handle) -> P) -> Han
                 match message {
                     Ok(Message::Event(e)) => events.push(e),
                     Ok(Message::DoubleTap(on)) => machine.double_tap = on,
+                    Ok(Message::Skip(by)) => skipped += by,
                     Err(RecvTimeoutError::Timeout) => events.push(Event::Tick),
                     Ok(Message::Quit) | Err(RecvTimeoutError::Disconnected) => return,
                 }
