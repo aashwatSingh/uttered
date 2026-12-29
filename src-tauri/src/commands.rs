@@ -313,50 +313,6 @@ pub fn set_bar_interactive(app: App<'_>, interactive: bool) {
     bar::set_interactive(&app, interactive);
 }
 
-// --- account ------------------------------------------------------------
-// This build knows no sign-in service, so the pages do not offer one (K6).
-
-fn no_account() -> AppError {
-    AppError::new("unavailable", "This copy of Uttered has no accounts. Everything works without one.")
-}
-
-#[tauri::command(async)]
-pub fn get_account() -> Account {
-    Account::Unavailable
-}
-
-#[tauri::command(async)]
-pub fn start_sign_in(provider: AccountProvider) -> Result<Account> {
-    let _ = provider;
-    Err(no_account())
-}
-
-#[tauri::command(async)]
-pub fn verify_code(code: String) -> Result<Account> {
-    drop(code);
-    Err(no_account())
-}
-
-#[tauri::command(async)]
-pub fn resend_code() -> Result<Account> {
-    Err(no_account())
-}
-
-#[tauri::command(async)]
-pub fn cancel_sign_in() -> Account {
-    Account::Unavailable
-}
-
-#[tauri::command(async)]
-pub fn sign_out() -> Account {
-    Account::Unavailable
-}
-
-#[tauri::command(async)]
-pub fn delete_account() -> Result<Account> {
-    Err(no_account())
-}
-
 /// Hosts that buttons in the interface lead to.
 const HOSTS: &[&str] = &[
     "github.com",

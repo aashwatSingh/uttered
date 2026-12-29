@@ -52,13 +52,6 @@
     "allow-preview-cleanup",
     "allow-app-info",
     "allow-check-for-updates",
-    "allow-open-external",
-    "allow-get-account",
-    "allow-start-sign-in",
-    "allow-verify-code",
-    "allow-resend-code",
-    "allow-cancel-sign-in",
-    "allow-sign-out",
-    "allow-delete-account"
+    "allow-open-external"
   ]
 }

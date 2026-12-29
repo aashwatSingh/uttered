@@ -45,10 +45,3 @@ check_for_updates
 set_bar_size
 set_bar_interactive
 open_external
-get_account
-start_sign_in
-verify_code
-resend_code
-cancel_sign_in
-sign_out
-delete_account
