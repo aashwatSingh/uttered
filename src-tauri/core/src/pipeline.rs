@@ -608,7 +608,11 @@ impl Core {
                 Outcome::Kept
             }
             Delivery::Show => self.show(id, &composed, ms, CopiedReason::MicLost, None),
-            Delivery::Insert => match self.insert(id, &composed, ms) {
+            Delivery::Insert => match {
+                // An Enter that is still to come belongs to the text before.
+                drop(self.inserting.lock());
+                self.insert(id, &composed, ms)
+            } {
                 Ok(outcome) => outcome,
                 Err(KeysHeld) => return self.session().send(Event::Postponed { tag }),
             },
@@ -623,7 +627,7 @@ impl Core {
 
     /// Fails only when the person started to talk again, and then has done
     /// nothing that cannot be done again.
-    fn insert(&self, id: u64, c: &Composed, ms: u64) -> Result<Outcome, KeysHeld> {
+    fn insert(self: &Arc<Self>, id: u64, c: &Composed, ms: u64) -> Result<Outcome, KeysHeld> {
         let settings = self.settings();
         let front = self.desktop.front();
         let known = self.known(front.as_ref(), &settings);
@@ -671,7 +675,6 @@ impl Core {
             keys: known.keys,
             restore: settings.restore_clipboard,
             remote: known.remote,
-            enter: c.press_enter,
         };
         let done = if text.is_empty() {
             self.desktop.press_enter()
@@ -680,6 +683,9 @@ impl Core {
         };
         match done {
             Ok(()) => {
+                if c.press_enter && !text.is_empty() {
+                    self.enter_soon(front.map_or(0, |f| f.window), known.remote);
+                }
                 self.count(c, ms);
                 Ok(Outcome::Inserted { words: count_words(&text), entry_id })
             }
@@ -689,6 +695,29 @@ impl Core {
                 Ok(self.show(id, c, ms, e.reason(), name))
             }
         }
+    }
+
+    /// Presses Enter once the app has the text. If the person talks again
+    /// before that, it waits for their keys, and the next text waits for it:
+    /// Enter together with Ctrl and the Windows key would start Narrator.
+    fn enter_soon(self: &Arc<Self>, window: usize, remote: bool) {
+        let (core, (locked, is_locked)) = (self.clone(), std::sync::mpsc::channel());
+        spawn("enter", move || {
+            let _turn = core.inserting.lock();
+            let _ = locked.send(());
+            std::thread::sleep(Duration::from_millis(if remote { 700 } else { 150 }));
+            let done = core.when_keys_are_free(|| {
+                // Not into a window the person has gone to meanwhile.
+                if core.desktop.front().is_some_and(|f| f.window != window) {
+                    return Ok(());
+                }
+                core.desktop.press_enter()
+            });
+            if let Err(e) = done {
+                log::warn!("enter: {e}");
+            }
+        });
+        let _ = is_locked.recv_timeout(Duration::from_secs(1));
     }
 
     /// The text could not go where it should: keep it on the clipboard and show it.
@@ -728,7 +757,6 @@ impl Core {
                 keys: known.keys,
                 restore: settings.restore_clipboard,
                 remote: known.remote,
-                enter: false,
             };
             self.desktop.paste(&line, options)
         });

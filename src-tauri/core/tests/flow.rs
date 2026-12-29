@@ -30,6 +30,8 @@ struct Room {
     pasted: Mutex<Vec<(String, PasteOptions)>>,
     copied: Mutex<Vec<String>>,
     enters: Mutex<u32>,
+    /// Both, in order.
+    did: Mutex<Vec<&'static str>>,
     refuse: Mutex<Option<CopiedReason>>,
     selected: Mutex<String>,
     /// Questions about the field that the app will not answer in time.
@@ -88,10 +90,13 @@ impl Desktop for Room {
             return Err(PasteError::new(r, "test"));
         }
         self.pasted.lock().push((text.into(), options));
+        self.did.lock().push("text");
         Ok(())
     }
     fn press_enter(&self) -> Result<(), PasteError> {
+        self.release_modifiers()?;
         *self.enters.lock() += 1;
+        self.did.lock().push("enter");
         Ok(())
     }
     fn selection(&self, _app: &FrontApp, _terminal: bool) -> Result<String, PasteError> {
@@ -233,7 +238,7 @@ fn speech_becomes_text_in_the_app_and_an_entry_in_history() {
     let SessionState::Inserted { words, entry_id } = end else { panic!("{:?}", s.labels()) };
     let (text, options) = s.room.pasted.lock()[0].clone();
     assert!(text.contains("Tuesday") && text.contains("3:30") && !text.contains("um"), "{text}");
-    assert!(options.restore && !options.enter);
+    assert!(options.restore);
     assert!(words >= 6);
     let e = &s.history()[0];
     assert_eq!((e.id.as_str(), e.status, e.app.as_deref()), (entry_id.as_str(), Status::Ok, Some("Notepad")));
@@ -719,12 +724,37 @@ fn press_enter_happens_only_when_the_text_went_in() {
     let s = stage();
     s.core.update_settings(&serde_json::json!({ "cleanup": { "pressEnterCommand": true } })).unwrap();
     s.dictate("see you at the station press enter");
-    let (text, options) = s.room.pasted.lock()[0].clone();
-    assert!(options.enter && !text.to_lowercase().contains("enter"), "{text}");
+    until("Enter", || *s.room.enters.lock() == 1);
+    assert!(!s.room.pasted.lock()[0].0.to_lowercase().contains("enter"));
     s.dictate("press enter");
-    assert_eq!((s.room.pasted.lock().len(), *s.room.enters.lock()), (1, 1));
+    assert_eq!((s.room.pasted.lock().len(), *s.room.enters.lock()), (1, 2));
     s.room.field.lock().kind = FieldKind::NotEditable;
     s.dictate("press enter once more press enter");
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(*s.room.enters.lock(), 2);
+}
+
+/// Review 21: Enter with Ctrl and the Windows key down starts Narrator.
+#[test]
+fn enter_waits_for_the_keys_and_comes_before_the_next_text() {
+    let s = stage();
+    s.core.update_settings(&serde_json::json!({ "cleanup": { "pressEnterCommand": true } })).unwrap();
+    s.dictate("the first message press enter");
+    // Talking again within the moment before Enter.
+    s.room.keys_down.store(true, SeqCst);
+    s.talk(Slot::Hold, "the second message");
+    assert_eq!(*s.room.enters.lock(), 0);
+    assert!(matches!(s.core.session().state(), SessionState::Listening { .. }), "{:?}", s.labels());
+    s.room.keys_down.store(false, SeqCst);
+    s.send(Event::Release(Slot::Hold));
+    until("both and Enter", || s.room.did.lock().len() == 3);
+    assert_eq!(*s.room.did.lock(), ["text", "enter", "text"]);
+
+    // Nor does it follow the person into another window.
+    s.wait("inserted", |x| matches!(x, SessionState::Inserted { .. }));
+    s.dictate("a third one press enter");
+    s.room.front.lock().window = 99;
+    std::thread::sleep(Duration::from_millis(500));
     assert_eq!(*s.room.enters.lock(), 1);
 }
 

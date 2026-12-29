@@ -61,8 +61,6 @@ pub struct PasteOptions {
     pub restore: bool,
     /// The clipboard travels to another computer first, so allow more time.
     pub remote: bool,
-    /// Press Enter once the text is in.
-    pub enter: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

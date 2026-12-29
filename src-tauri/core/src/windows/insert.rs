@@ -121,10 +121,6 @@ impl WindowsDesktop {
         }
         Ok(())
     }
-
-    fn press_enter_now(&self) -> Result<(), PasteError> {
-        self.chord(&[], ENTER)
-    }
 }
 
 /// Chooses Edit, Paste in the menu of the console in front.
@@ -219,17 +215,13 @@ impl Desktop for WindowsDesktop {
                 self.clipboard.return_in(if o.remote { HOLD_REMOTE } else { HOLD });
             }
         }
-        if o.enter {
-            std::thread::sleep(Duration::from_millis(if o.remote { 700 } else { 150 }));
-            self.press_enter_now()?;
-        }
         Ok(())
     }
 
     fn press_enter(&self) -> Result<(), PasteError> {
         let _one = self.busy.lock();
         self.release_modifiers()?;
-        self.press_enter_now()
+        self.chord(&[], ENTER)
     }
 
     fn selection(&self, _app: &FrontApp, terminal: bool) -> Result<String, PasteError> {
@@ -404,7 +396,9 @@ mod tests {
         std::thread::sleep(Duration::from_secs(4));
         assert_eq!(d.selection(&f, known.terminal).unwrap(), "");
         d.copy("the old clipboard").unwrap();
-        d.paste("said out loud", PasteOptions { keys: known.keys, restore: true, remote: false, enter: true }).unwrap();
+        d.paste("said out loud", PasteOptions { keys: known.keys, restore: true, remote: false }).unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        d.press_enter().unwrap();
         let end = Instant::now() + Duration::from_secs(15);
         while !out.exists() && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(50));

@@ -105,6 +105,8 @@ pub struct Core {
     pub(crate) last_text: Mutex<Option<String>>,
     pub(crate) levels: AtomicU32,
     pub(crate) keys_in_use: KeysInUse,
+    /// Held while Enter is still to be pressed after a text.
+    pub(crate) inserting: Mutex<()>,
     /// The person knows that the chosen microphone is missing.
     pub(crate) told_fallback: AtomicBool,
     settings: Mutex<SettingsFile>,
@@ -173,6 +175,7 @@ impl Core {
             last_text: Mutex::default(),
             levels: AtomicU32::new(0),
             keys_in_use,
+            inserting: Mutex::new(()),
             told_fallback: AtomicBool::new(false),
             settings: Mutex::new(settings),
             store,

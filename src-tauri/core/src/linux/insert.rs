@@ -222,10 +222,6 @@ impl X11Desktop {
             self.clipboard.return_now();
             return Err(PasteError::new(CopiedReason::NoTextField, "nothing took the text"));
         }
-        if o.enter {
-            std::thread::sleep(Duration::from_millis(80));
-            self.chord(&k, &[], ENTER).map_err(failed)?;
-        }
         // I4: no sooner than 500 ms after the paste keys.
         let hold = Duration::from_millis(if o.remote { 2_000 } else { 500 });
         if o.restore {
