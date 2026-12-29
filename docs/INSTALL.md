@@ -1,7 +1,7 @@
 # Installing Uttered on Windows
 
-Needs Windows 10 or 11, 64-bit, a microphone, and a few gigabytes of free disk for the
-program and a speech model.
+Needs Windows 10 or 11, 64-bit, a microphone, and about 1.5 GB of free disk for the program
+and a speech model (each model is a download of 110 to 560 MB).
 
 ## Install
 

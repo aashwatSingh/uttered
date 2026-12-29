@@ -7,12 +7,15 @@ own licence.
 
 Models are not part of the installer. Uttered downloads the one you pick.
 
-| Model | By | Licence |
-|---|---|---|
-| Parakeet TDT 0.6b (v2, v3) and other Parakeet models | NVIDIA | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Credit: "NVIDIA Parakeet", converted to ONNX and quantised for sherpa-onnx |
-| Canary 180M Flash | NVIDIA | CC BY 4.0, same conversion |
-| Whisper | OpenAI | MIT |
-| Moonshine (English models) | Useful Sensors | MIT |
+| In Settings | Model | By | Licence |
+|---|---|---|---|
+| Parakeet English | Parakeet TDT 0.6b v2 | NVIDIA | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Parakeet Multilingual | Parakeet Ultra, based on Parakeet TDT 0.6b v3 | Moondream, on NVIDIA's model | CC BY 4.0 |
+| Parakeet Small | Parakeet TDT-CTC 110m | NVIDIA | CC BY 4.0 |
+| Whisper Turbo | Whisper large-v3-turbo | OpenAI | MIT |
+| Whisper Base | Whisper base.en | OpenAI | MIT |
+
+All were converted to ONNX and quantised by the sherpa-onnx project.
 
 ## Included in the app
 
@@ -24,9 +27,11 @@ Models are not part of the installer. Uttered downloads the one you pick.
 | [Tauri](https://tauri.app) | MIT or Apache 2.0 |
 | React | MIT |
 | SQLite | Public domain |
+| Common English word list, from [SCOWL](http://wordlist.aspell.net/) | Its own permissive notice, see `crates/text/data/README.txt` |
 | English word list, derived from SCOWL | SCOWL notice, in full in `crates/text/data/README.txt` |
 | Newsreader font | SIL Open Font License 1.1, see `public/fonts/OFL-Newsreader.txt` |
 | IBM Plex Mono font | SIL Open Font License 1.1, see `public/fonts/OFL-IBMPlexMono.txt` |
 
-The Rust and JavaScript packages used to build the app are listed in `Cargo.toml` and
-`package.json`, each under its own permissive licence.
+The installed app has all the licence texts, including those of every Rust crate and npm
+package in it, in `THIRD-PARTY-LICENSES.txt` next to the program. `scripts/make-notices.mjs`
+makes that file.

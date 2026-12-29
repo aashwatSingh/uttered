@@ -8,6 +8,10 @@ Uttered is for Windows 10 and 11 (64-bit). Mac: not yet.
 Uttered is an independent project, inspired by dictation apps such as Wispr Flow. It is
 not affiliated with or endorsed by them.
 
+![The home page: what you dictated, and how much](docs/images/home.jpg)
+
+![The bar that shows while you talk](docs/images/bar.jpg)
+
 ## Download
 
 | System | File | Get it |
@@ -26,7 +30,7 @@ the file first, see [installing](docs/INSTALL.md).
 ## First run
 
 1. Uttered asks to hear your microphone and shows that it can.
-2. It downloads a speech model (several hundred megabytes, once).
+2. It downloads a speech model (about 500 MB, once). The installer itself is small.
 3. You try the shortcut in a practice box.
 
 After that it waits in the system tray, next to the clock.
@@ -59,12 +63,29 @@ Uttered uses the network for:
 
 There are no accounts and no telemetry.
 
-## Languages
+## Languages and speech models
 
-The default model, Parakeet, understands 25 European languages, including English,
-Spanish, French, German, Italian, Portuguese, Dutch, Polish and Ukrainian. Settings lists
-other models and their languages. Clean-up rules such as removing "um" are written for
+| Model | Languages | Download |
+|---|---|---|
+| Parakeet English (NVIDIA Parakeet v2) | English | about 480 MB |
+| Parakeet Multilingual (Parakeet Ultra) | 25 European languages, detected as you speak | about 490 MB |
+| Parakeet Small | English, for older computers | about 110 MB |
+| Whisper Turbo | many more, including Chinese, Japanese, Hindi and Arabic. Slow without a fast computer | about 560 MB |
+| Whisper Base | English, an older model for computers that cannot run the others | about 210 MB |
+
+Uttered suggests Parakeet English or Parakeet Multilingual from your language. You can
+change the model in Settings. Clean-up rules such as removing "um" are written for
 English; other languages are left as recognised.
+
+## Styles
+
+Pick how formal the writing is for each kind of app.
+
+![The styles page](docs/images/styles.jpg)
+
+It also has a dark theme.
+
+![The home page in the dark theme](docs/images/home-dark.jpg)
 
 ## Limits
 
