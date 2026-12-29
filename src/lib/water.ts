@@ -228,6 +228,7 @@ export function startWater(canvas: HTMLCanvasElement): { stop(): void; stats: Wa
   // Changing theme fades at full speed, also while the water rests.
   let fading = 0;
   let repaint = 0;
+  let after = 0;
   const fade = () => {
     fading = 0;
     if (lost || document.hidden) return;
@@ -283,6 +284,16 @@ export function startWater(canvas: HTMLCanvasElement): { stop(): void; stats: Wa
     focused = false;
     wake();
   });
+  // Without a graphics card the browser leaves out what a panel covers. While a panel slides in, that is
+  // more than it covers in the end, and a still picture never fills the gap. So paint once more afterwards.
+  const afterwards = () => {
+    clearTimeout(after);
+    after = window.setTimeout(() => {
+      if (tooSlow && !raf && !lost && !document.hidden) draw(calm.matches ? STILL_AT : seconds(pausedAt || performance.now()));
+    }, 150);
+  };
+  listen(document, "animationend", afterwards);
+  listen(document, "animationcancel", afterwards);
   listen(window, "resize", () => {
     if (!raf) wake();
   });
@@ -360,6 +371,7 @@ export function startWater(canvas: HTMLCanvasElement): { stop(): void; stats: Wa
       cancelAnimationFrame(raf);
       cancelAnimationFrame(fading);
       clearTimeout(repaint);
+      clearTimeout(after);
       cleanup.forEach((fn) => fn());
     },
   };

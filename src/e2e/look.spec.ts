@@ -255,3 +255,18 @@ test("the background is black, white and grey only, in both themes", async ({ pa
     if (theme === "light") await page.getByRole("switch", { name: "Dark mode" }).click();
   }
 });
+
+test("without a graphics card the still water is painted again once the page has slid in", async ({ page }) => {
+  await page.goto("/?mock=onboarding");
+  await expect.poll(() => page.evaluate(() => window.__water?.why)).toBe("slow graphics");
+  await page.waitForTimeout(1800);
+  const frames = () => page.evaluate(() => window.__water!.frames);
+  const before = await frames();
+  await page.getByRole("button", { name: "Set it up" }).click();
+  await expect.poll(frames).toBeGreaterThan(before);
+  // And then it really rests.
+  await page.waitForTimeout(1500);
+  const settled = await frames();
+  await page.waitForTimeout(800);
+  expect(await frames()).toBe(settled);
+});
