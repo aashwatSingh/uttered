@@ -6,6 +6,7 @@
 // The bar preview frame shares this object with the main page.
 import type { Api } from "./api";
 import { codeToPart, joinParts, parts } from "./keys";
+import { addressProblem, hostOf } from "./address";
 import { mockClean } from "./mockClean";
 import {
   AWKWARD,
@@ -278,7 +279,15 @@ export class MockApi implements Api {
 
   updateSettings = (patch: DeepPartial<Settings>) =>
     this.write(() => {
+      const before = this.settings.polish;
       this.settings = merge(this.settings, patch);
+      const after = this.settings.polish;
+      // As the backend does: a key stays with its host, and polish starts again from off.
+      if (after.provider !== before.provider || hostOf(after.baseUrl) !== hostOf(before.baseUrl)) {
+        after.enabled = false;
+        after.hasKey = false;
+      }
+      if (after.provider === "custom" && addressProblem(after.baseUrl)) after.enabled = false;
       this.emit("settingsChanged", copy(this.settings));
       if (patch.modelId) this.models = this.models.map((m) => ({ ...m, active: m.id === patch.modelId }));
       return this.settings;

@@ -459,3 +459,7 @@ code { font: 400 0.8125rem/1.5 var(--mono); overflow-wrap: anywhere; }
   .heard-as { border: 1px solid CanvasText; }
   .chev { border-color: CanvasText; }
 }
+
+.polish-moved {
+  display: block;
+}

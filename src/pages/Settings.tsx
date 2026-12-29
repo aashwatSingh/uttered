@@ -4,6 +4,7 @@ import { useApp, useDelayed, usePermissionWatch, useResource, forgetLists } from
 import { languageName, bytes } from "../lib/format";
 import { allLanguages } from "../lib/language";
 import { hrefFor, useRoute } from "../lib/route";
+import { addressProblem, hostOf, isLocal } from "../lib/address";
 import { toast } from "../lib/toast";
 import type { CleanupLevel, HistoryKeep, Platform, PolishProvider, PolishTest, Settings, Theme } from "../lib/types";
 import { Button, Field, Keys, Pick, Select, Switch } from "../ui/controls";
@@ -369,18 +370,6 @@ const PROVIDERS: Record<PolishProvider, { label: string; baseUrl: string; model:
   custom: { label: "Another", baseUrl: "", model: "", key: true },
 };
 
-export function hostOf(url: string): string | null {
-  try {
-    return new URL(url).host || null;
-  } catch {
-    return null;
-  }
-}
-export const isLocal = (url: string) => {
-  const host = hostOf(url)?.replace(/:\d+$/, "");
-  return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || Boolean(host?.endsWith(".localhost"));
-};
-
 function Polish() {
   const { settings, change } = useApp();
   const { polish } = settings;
@@ -393,17 +382,28 @@ function Polish() {
   const [result, setResult] = useState<PolishTest | null>(null);
   const [asking, setAsking] = useState(false);
   const provider = PROVIDERS[polish.provider];
+  // Set when a new provider or host has just turned polish off, so the page can say so.
+  const [moved, setMoved] = useState<"provider" | "address" | null>(null);
 
   useEffect(() => setUrl(polish.baseUrl), [polish.baseUrl]);
   useEffect(() => setModel(polish.model), [polish.model]);
   useEffect(() => setResult(null), [polish.provider, polish.baseUrl, polish.model, polish.hasKey]);
 
-  const urlError = url.trim() && !hostOf(url.trim()) ? "Start with https:// or http://" : null;
+  const urlError = url.trim() ? addressProblem(url.trim()) : null;
+  // Ollama, OpenAI and Anthropic have a built-in address to fall back on. Another has none.
+  const blocked = polish.baseUrl || polish.provider === "custom" ? addressProblem(polish.baseUrl) : null;
   const host = hostOf(polish.baseUrl);
   const local = isLocal(polish.baseUrl);
 
+  // The backend turns polish off and forgets the key for a new host. Say so, and drop a half typed key.
+  const leaving = (why: "provider" | "address") => {
+    setKey("");
+    setKeyError(null);
+    if (polish.enabled || polish.hasKey) setMoved(why);
+  };
   const choose = (next: PolishProvider) => {
     const p = PROVIDERS[next];
+    leaving("provider");
     void change({ polish: { provider: next, baseUrl: p.baseUrl, model: p.model } });
   };
   const saveKey = async (value: string | null) => {
@@ -446,9 +446,17 @@ function Polish() {
                 {polish.enabled ? "Each dictation is sent" : "When on, each dictation is sent"} to {host ? <b>{host}</b> : "the address below"}: the words you said, your dictionary and the kind of app you are in. With a command, the text you selected is sent too. Sound recordings never are.
               </>
             )}
+            {blocked && !polish.enabled && <> {blocked}</>}
+            {moved && !polish.enabled && (
+              <b role="status" className="polish-moved">
+                AI polish is off{provider.key || moved === "address" ? " and the saved key was removed" : ""}, because the {moved} changed.
+                {provider.key && !polish.hasKey ? ` Add the key for ${host ?? "the new address"}, then turn it on again.` : " Turn it on again when you are ready."}
+              </b>
+            )}
           </>
         }
         on={polish.enabled}
+        disabled={Boolean(blocked) && !polish.enabled}
         onChange={(on) => (on && !local ? setAsking(true) : void change({ polish: { enabled: on } }))}
       />
       <Row title="Provider" tall about={polish.provider === "ollama" ? "Ollama is free and runs models on your own computer. Install it from ollama.com first." : polish.provider === "custom" ? "Anything that speaks the OpenAI format." : undefined}>
@@ -463,7 +471,12 @@ function Polish() {
             placeholder="https://"
             error={urlError}
             onChange={(ev) => setUrl(ev.target.value)}
-            onBlur={() => url.trim() !== polish.baseUrl && !urlError && void change({ polish: { baseUrl: url.trim() } })}
+            onBlur={() => {
+              const next = url.trim();
+              if (next === polish.baseUrl || (next && urlError)) return;
+              if (hostOf(next) !== host) leaving("address");
+              void change({ polish: { baseUrl: next } });
+            }}
           />
           <Field label="Model" mono value={model} spellCheck={false} placeholder="Name of the model" onChange={(ev) => setModel(ev.target.value)} onBlur={() => model.trim() !== polish.model && void change({ polish: { model: model.trim() } })} />
           {provider.key && (
@@ -501,7 +514,7 @@ function Polish() {
           )}
         </div>
         <div className="polish-test">
-          <Button small busy={testing} disabled={!hostOf(polish.baseUrl)} onClick={() => void test()}>
+          <Button small busy={testing} disabled={Boolean(blocked) || !host} onClick={() => void test()}>
             Test it
           </Button>
           <p className={result && !result.ok ? "wrong" : "hint"} role="status">
@@ -530,6 +543,7 @@ function Polish() {
           onClose={() => setAsking(false)}
           onConfirm={() => {
             setAsking(false);
+            setMoved(null);
             void change({ polish: { enabled: true } });
           }}
         />
