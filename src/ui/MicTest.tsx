@@ -94,9 +94,11 @@ export function MicTest({ micId, auto, onHeard }: { micId: string | null; auto?:
                 ? "Nothing so far. Check that it is not muted, or pick another one."
                 : "Say something.")}
       </p>
-      <Button small onClick={() => (on ? stop() : void start())}>
-        {on ? "Stop" : error ? "Try again" : "Test it"}
-      </Button>
+      {!(auto && on) && (
+        <Button small onClick={() => (on ? stop() : void start())}>
+          {on ? "Stop" : error ? "Try again" : "Test it"}
+        </Button>
+      )}
     </div>
   );
 }

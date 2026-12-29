@@ -68,7 +68,7 @@ export function sessionLook(state: Live, clock: string): SessionLook {
 }
 
 /** The window for a session keeps one size from start to finish, so it is not resized mid-sentence. */
-export const SESSION_WINDOW: Size = { w: 320, h: HEIGHT + MARGIN * 2 };
+export const SESSION_WINDOW: Size = { w: 340, h: HEIGHT + MARGIN * 2 };
 
 export const windowFor = (pill: Size): Size => ({ w: Math.ceil(pill.w) + MARGIN * 2, h: Math.ceil(pill.h) + MARGIN * 2 });
 

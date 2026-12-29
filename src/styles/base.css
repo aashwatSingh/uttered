@@ -56,6 +56,7 @@ a:hover { text-decoration-color: currentColor; }
 
 .input, .select { width: 100%; min-width: 0; padding: 0.59rem 1rem 0.41rem; border: 1px solid var(--edge); border-radius: 999px; background: var(--raised); line-height: 1.35; transition: border-color 0.35s var(--ease); }
 .input:hover, .select:hover { border-color: var(--ink); }
+.input:focus-visible, .select:focus-visible { outline-offset: -1px; }
 .input[aria-invalid="true"] { border-color: var(--ink); border-style: dashed; }
 textarea.input { border-radius: 14px; padding: 0.75rem 1rem; line-height: 1.5; }
 .input-mono { padding-block: 0.5rem; font-family: var(--mono); font-size: 0.875rem; line-height: 1.68; }

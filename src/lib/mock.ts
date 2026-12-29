@@ -490,7 +490,8 @@ export class MockApi implements Api {
     const { mode } = this.session;
     const startedAt = this.session.kind === "listening" ? this.session.startedAt : Date.now();
     this.stopLevels();
-    if (this.has("tooShort")) return this.notice("tooShort");
+    const tapped = mode === "hold" && Date.now() - startedAt < 300;
+    if (tapped || this.has("tooShort")) return this.notice("tooShort");
     this.setSession({ kind: "transcribing", mode });
     await wait(520);
     if (run !== this.run) return;

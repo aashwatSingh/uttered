@@ -8,10 +8,12 @@ import { Button, Keys } from "./controls";
 interface Props {
   slot: ShortcutSlot;
   label: string;
+  /** Leave the current keys out, where they are already shown next to it. */
+  hideKeys?: boolean;
 }
 
 /** Shows a shortcut and lets the person press a new one. */
-export function ShortcutField({ slot, label }: Props) {
+export function ShortcutField({ slot, label, hideKeys }: Props) {
   const { settings, permissions, change } = useApp();
   const [recording, setRecording] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -88,7 +90,7 @@ export function ShortcutField({ slot, label }: Props) {
   return (
     <div className="capture">
       <div className="capture-now" data-recording={recording || undefined}>
-        {recording ? <span className="capture-ask">Press the keys</span> : <Keys shortcut={problem && tried ? tried : current} platform={platform} />}
+        {recording ? <span className="capture-ask">Press the keys</span> : hideKeys && !problem ? null : <Keys shortcut={problem && tried ? tried : current} platform={platform} />}
         <Button
           small
           look="quiet"
@@ -96,7 +98,7 @@ export function ShortcutField({ slot, label }: Props) {
           onPointerDown={(ev) => ev.stopPropagation()}
           onClick={() => (recording ? stop() : void start())}
         >
-          {recording ? "Cancel" : "Change"}
+          {recording ? "Cancel" : hideKeys ? "Choose" : "Change"}
         </Button>
       </div>
       {problem && (

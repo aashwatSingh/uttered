@@ -33,9 +33,9 @@ export function spokenHours(minutes: number): string {
 }
 
 export function bytes(n: number): string {
-  if (n < 1e6) return `${Math.max(1, Math.round(n / 1e3))} KB`;
-  if (n < 1e9) return `${Math.round(n / 1e6)} MB`;
-  return `${(n / 1e9).toFixed(1)} GB`;
+  if (n < 1e6) return `${Math.max(1, Math.round(n / 1e3))}\u00a0KB`;
+  if (n < 1e9) return `${Math.round(n / 1e6)}\u00a0MB`;
+  return `${(n / 1e9).toFixed(1)}\u00a0GB`;
 }
 
 export function clock(at: number): string {

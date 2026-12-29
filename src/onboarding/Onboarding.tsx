@@ -154,7 +154,7 @@ function Microphone({ next, back }: StepProps) {
   return (
     <StepFrame
       title={heard ? "It hears you" : "Can it hear you?"}
-      lede={unknown ? "Uttered needs your microphone while you hold the key, and only then." : denied ? undefined : "Say anything. The line should move with your voice."}
+      lede={unknown ? "Uttered needs your microphone while you hold the key, and only then." : denied ? undefined : heard ? "The line moves with your voice. Everything is fine here." : "Say anything. The line should move with your voice."}
       actions={
         <>
           {unknown ? (
@@ -317,9 +317,11 @@ function Shortcut({ next, back }: StepProps) {
   }, [hold]);
   // Anything the shortcut sets off means the keys got through, even “there is no model yet”.
   useEvent("session", (state) => {
-    if (state.kind === "idle" || state.kind === "cancelled") return;
+    if (state.kind === "idle") return;
+    // Tidy up after the check: no “Cancelled” left on the bar.
+    if (state.kind === "cancelled") return void api.dismissNotice().catch(() => undefined);
     setWorks(true);
-    if (state.kind === "listening") void api.cancelSession().catch(() => undefined);
+    if (["arming", "listening", "transcribing", "polishing"].includes(state.kind)) void api.cancelSession().catch(() => undefined);
     if (state.kind === "notice") void api.dismissNotice().catch(() => undefined);
   });
 
@@ -361,7 +363,7 @@ function Shortcut({ next, back }: StepProps) {
         ))}
         <div className="choice choice-own">
           <span className="label">{custom ? "Your own" : "Something else"}</span>
-          <ShortcutField slot="hold" label="the keys to hold" />
+          <ShortcutField slot="hold" label="the keys to hold" hideKeys={!custom} />
         </div>
       </fieldset>
       <p className="hint" role="status">
@@ -395,7 +397,9 @@ function Try({ next, back }: StepProps) {
     <StepFrame
       title={entry ? "Just like that" : "Try it"}
       lede={
-        !ready ? (
+        entry ? (
+          "On pink is what you said. On blue is what was written, with every change listed below."
+        ) : !ready ? (
           coming ? "This works as soon as the speech model is here. Wait a moment, or go on and try later." : "This needs a speech model. Go back to download one, or carry on and do it later."
         ) : (
           <>
