@@ -389,7 +389,7 @@ fn am_pm(v: View, i: usize) -> Option<(String, usize)> {
 fn after_time(v: View, i: usize) -> bool {
     matches!(
         v.w(i),
-        "" | "on" | "in" | "from" | "tomorrow" | "today" | "tonight" | "and" | "to" | "for" | "with" | "at" | "but" | "so" | "then" | "if" | "or" | "sharp" | "this" | "next" | "we" | "i" | "because"
+        "" | "on" | "in" | "from" | "already" | "now" | "here" | "there" | "tomorrow" | "today" | "tonight" | "and" | "to" | "for" | "with" | "at" | "but" | "so" | "then" | "if" | "or" | "sharp" | "this" | "next" | "we" | "i" | "because"
             | "instead" | "please" | "until" | "till" | "eastern" | "pacific" | "central" | "est" | "pst" | "gmt" | "utc" | "cet" | "exactly" | "every" | "works" | "is" | "just" | "when" | "before"
             | "after" | "it" | "he" | "she" | "they" | "you" | "the" | "my" | "our" | "his" | "her" | "a"
     ) || weekday(v.w(i))
@@ -435,7 +435,7 @@ fn time(v: View, i: usize) -> Option<(usize, String)> {
             let end = i + n;
             let moved = prev == "to" && (2..=7).any(|k| matches!(v.back(i, k), "move" | "moved" | "moving" | "push" | "pushed" | "change" | "changed" | "reschedule" | "rescheduled" | "shift" | "shifted" | "delay" | "delayed" | "postponed" | "brought"));
             let from_to = moved || matches!(prev, "to" | "and") && (3..=5).any(|k| matches!(v.back(i, k), "from" | "between"));
-            let context = matches!(prev, "at" | "by" | "around" | "until" | "till" | "before" | "after" | "since" | "past" | "from" | "between" | "tomorrow" | "tonight" | "today") || weekday(prev) || (matches!(prev, "it's" | "for") && v.ends(end)) || from_to;
+            let context = matches!(prev, "at" | "by" | "around" | "until" | "till" | "before" | "after" | "since" | "past" | "from" | "between" | "tomorrow" | "tonight" | "today") || weekday(prev) || (matches!(prev, "it's" | "for") && v.ends(end)) || prev == "it's" && matches!(v.w(end + 1), "already" | "now" | "here" | "there" | "and" | "so") || from_to;
             if !raw_digits && context && (v.ends(end) || after_time(v, end + 1)) {
                 return Some((1 + n, text));
             }

@@ -282,3 +282,5 @@ Dzień dobry, jak się masz?
 आप कैसे हैं?
 สวัสดีครับ
 Merhaba, nasılsın?
+Uh oh, that's not good.
+Mm hmm, sounds right.

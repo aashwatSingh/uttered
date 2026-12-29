@@ -52,6 +52,10 @@ fn comma_stays(v: View, sent: usize, a: usize, b: usize) -> bool {
     if a == sent + 1 && matches!(prev, "so" | "well" | "okay" | "ok" | "yes" | "no" | "yeah" | "hey" | "hi" | "hello" | "oh" | "anyway" | "sorry" | "thanks" | "right" | "now" | "sure" | "please") {
         return true;
     }
+    // "Hey Leo, um, are you around?"
+    if matches!(v.w(sent), "hey" | "hi" | "hello" | "dear" | "okay" | "ok" | "thanks" | "sorry") && a - sent <= 3 {
+        return true;
+    }
     // Inside a list: "eggs, um, milk, and bread"
     let ahead = (b..(b + 5).min(v.0.len())).any(|k| v.0[k].has_comma() && matches!(v.w(k + 1), "and" | "or")) || (matches!(next, "and" | "or") && (sent..a.saturating_sub(1)).rev().take(4).any(|k| v.0[k].has_comma()));
     if ahead {
@@ -108,6 +112,11 @@ pub fn hesitations(doc: &mut Doc, lang: Lang) -> bool {
                     return false;
                 }
                 if t.low == "err" && (matches!(prev, "to" | "would" | "will" | "must") || v.w(k + 1) == "on") {
+                    return false;
+                }
+                // "uh huh", "uh oh", "mm hmm" are answers.
+                let (next, alone) = (v.w(k + 1), t.post.is_empty());
+                if matches!((t.low.as_str(), next), ("uh", "huh" | "oh") | ("mm" | "mmm" | "hm", "hmm" | "hm")) && alone || matches!((prev, t.low.as_str()), ("mm" | "mmm" | "hm", "hmm" | "hm")) && !v.at_break(k) {
                     return false;
                 }
                 // Millimetres, and "3 er" style leftovers.
@@ -381,7 +390,9 @@ fn stumble(v: View, i: usize) -> usize {
     }
     if v.w(i + 1) == t.low && soft(i) {
         if t.post.is_empty() || t.post == "," || t.low == "i" {
-            return usize::from(never_doubled(v, i) && !(t.low == "my" && t.post == ","));
+            // "My my, look at you."
+            let exclaimed = t.low == "my" && (t.post == "," || v.at_start(i) && v.0[i + 1].breaks());
+            return usize::from(never_doubled(v, i) && !exclaimed);
         }
         return usize::from(never_doubled(v, i));
     }
