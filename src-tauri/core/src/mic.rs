@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use uttered_engine::{
-    AudioSource, AudioTap, EngineError, Recorder, RecorderConfig, RecorderEvent, Recording,
+    AudioSource, AudioTap, EngineError, EventSink, Recorder, RecorderConfig, RecorderEvent, Recording,
 };
 
 /// What a recording has to say, with the session it belongs to. Session 0 is
@@ -46,6 +46,17 @@ pub type MicSink = Arc<dyn Fn(u64, MicNews) + Send + Sync>;
 /// Builds the source for each session, or `None` for the real microphone.
 pub type FakeSource = Arc<dyn Fn() -> Option<Box<dyn AudioSource>> + Send + Sync>;
 
+/// Builds a recorder. `true` if it can be used for more than one recording.
+type Make = Box<dyn Fn(RecorderConfig, EventSink) -> (Recorder, bool) + Send>;
+
+fn make(fake: FakeSource) -> Make {
+    // A fake source is read again for every session.
+    Box::new(move |config, events| match fake() {
+        Some(source) => (Recorder::with_source(source, config, events), false),
+        None => (Recorder::microphone(config, events), true),
+    })
+}
+
 enum Command {
     Start { id: u64, tap: Option<AudioTap> },
     Stop { id: u64 },
@@ -61,8 +72,7 @@ pub struct Mic(Sender<Command>);
 impl Mic {
     pub fn new(folder: PathBuf, sink: MicSink, fake: FakeSource) -> Self {
         let (tx, rx) = mpsc::channel();
-        let current = Arc::new(AtomicU64::new(0));
-        let mut w = Worker { folder, sink, fake, current, recorder: None, running: None, device: None, ready: false };
+        let mut w = Worker::new(folder, sink, make(fake));
         std::thread::Builder::new()
             .name("microphone".into())
             .spawn(move || {
@@ -99,16 +109,25 @@ impl Mic {
 struct Worker {
     folder: PathBuf,
     sink: MicSink,
-    fake: FakeSource,
+    make: Make,
     /// Session that events belong to.
     current: Arc<AtomicU64>,
     recorder: Option<Recorder>,
+    /// The device that the recorder was made for.
+    made_for: Option<String>,
+    /// The recorder is good for one recording only.
+    once: bool,
     running: Option<u64>,
     device: Option<String>,
     ready: bool,
 }
 
 impl Worker {
+    fn new(folder: PathBuf, sink: MicSink, make: Make) -> Self {
+        let current = Arc::new(AtomicU64::new(0));
+        Self { folder, sink, make, current, recorder: None, made_for: None, once: false, running: None, device: None, ready: false }
+    }
+
     fn command(&mut self, c: Command) {
         match c {
             Command::Start { id, tap } => {
@@ -123,9 +142,15 @@ impl Worker {
             Command::Test(true) => {}
             Command::Test(false) => self.end(0, false),
             Command::Setup { device, ready } => {
-                self.device = device;
                 self.ready = ready;
-                if self.running.is_none() {
+                let testing = self.running == Some(0);
+                if testing {
+                    self.end(0, false);
+                }
+                self.device = device;
+                if testing {
+                    self.start(0, None);
+                } else if self.running.is_none() {
                     self.recorder = None;
                     self.get_ready();
                 }
@@ -139,17 +164,15 @@ impl Worker {
     }
 
     fn recorder(&mut self) -> &mut Recorder {
-        // A fake source is read again for every session.
-        let fake = (self.fake)();
-        if fake.is_some() || self.recorder.is_none() {
+        if self.recorder.is_none() || self.made_for != self.device {
+            self.made_for = self.device.clone();
             let (sink, current) = (self.sink.clone(), self.current.clone());
             let events = Arc::new(move |e| sink(current.load(SeqCst), MicNews::Event(e)));
             let mut config = RecorderConfig::new(&self.folder);
             config.device_id = self.device.clone();
-            self.recorder = Some(match fake {
-                Some(source) => Recorder::with_source(source, config, events),
-                None => Recorder::microphone(config, events),
-            });
+            let (recorder, again) = (self.make)(config, events);
+            self.recorder = Some(recorder);
+            self.once = !again;
         }
         self.recorder.as_mut().expect("just made")
     }
@@ -188,6 +211,9 @@ impl Worker {
         self.running = None;
         let Some(r) = &mut self.recorder else { return };
         let result = if keep { r.stop() } else { r.cancel() };
+        if self.once {
+            self.recorder = None;
+        }
         match result {
             Ok(clip) if keep => (self.sink)(id, MicNews::Clip(clip)),
             Ok(clip) => {
@@ -222,3 +248,52 @@ impl Worker {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parking_lot::Mutex;
+    use uttered_engine::WavSource;
+
+    /// A worker whose recorders note which microphone they were made for.
+    fn worker() -> (Worker, Arc<Mutex<Vec<String>>>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let made = Arc::<Mutex<Vec<String>>>::default();
+        let log = made.clone();
+        let make: Make = Box::new(move |config, events| {
+            log.lock().push(config.device_id.clone().unwrap_or_else(|| "default".into()));
+            let source = WavSource::from_samples(vec![0.1; 16_000], 16_000, 1, 1.0);
+            (Recorder::with_source(Box::new(source), config, events), true)
+        });
+        (Worker::new(dir.path().into(), Arc::new(|_, _| {}), make), made, dir)
+    }
+
+    fn pick(w: &mut Worker, device: &str) {
+        w.command(Command::Setup { device: Some(device.into()), ready: false });
+    }
+
+    /// In onboarding the test always runs while a microphone is picked.
+    #[test]
+    fn picking_a_microphone_during_the_test_switches_at_once() {
+        let (mut w, made, _dir) = worker();
+        w.command(Command::Test(true));
+        pick(&mut w, "headset");
+        assert_eq!(w.running, Some(0), "the test goes on");
+        assert_eq!(*made.lock(), ["default", "headset"]);
+        w.command(Command::Test(false));
+        w.command(Command::Start { id: 1, tap: None });
+        assert_eq!(made.lock().last().unwrap(), "headset");
+    }
+
+    #[test]
+    fn picking_a_microphone_during_a_dictation_counts_for_the_next() {
+        let (mut w, made, _dir) = worker();
+        w.command(Command::Start { id: 1, tap: None });
+        pick(&mut w, "headset");
+        assert_eq!((w.running, made.lock().len()), (Some(1), 1), "the running one is left alone");
+        w.command(Command::Stop { id: 1 });
+        w.command(Command::Start { id: 2, tap: None });
+        assert_eq!(*made.lock(), ["default", "headset"]);
+        w.command(Command::Stop { id: 2 });
+    }
+}
