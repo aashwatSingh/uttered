@@ -1,39 +1,44 @@
-# Uttered
+<h1 align="center">Uttered</h1>
 
-Hold a key, talk, let go. Clean text appears where your cursor is, in any app. Speech
-recognition runs on your own computer.
+<p align="center">Hold a key, talk, let go: clean text appears where your cursor is, in any app.</p>
 
-Uttered is for Windows 10 and 11 (64-bit). Mac: not yet.
+<p align="center">
+  <a href="https://github.com/aashwatSingh/uttered/releases/latest/download/Uttered-Setup.exe">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/images/download-windows-dark.svg">
+      <img src="docs/images/download-windows.svg" width="380" height="72" alt="Download for Windows">
+    </picture>
+  </a>
+</p>
 
-Uttered is an independent project, inspired by dictation apps such as Wispr Flow. It is
-not affiliated with or endorsed by them.
+<p align="center">About 14 MB &middot; Windows 10 and 11, 64-bit &middot; free, no account, no administrator needed</p>
 
-![The home page: what you dictated, and how much](docs/images/home.jpg)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.jpg">
+    <img src="docs/images/home.jpg" width="760" alt="Uttered's home page: a greeting and the history of what you dictated">
+  </picture>
+</p>
 
-![The bar that shows while you talk](docs/images/bar.jpg)
+## After you click
 
-## Download
+1. **Open `Uttered-Setup.exe`** from your downloads.
+2. **If Windows says "Windows protected your PC"**, click **More info**, then **Run anyway**.
+   The installer is not signed, because a signing certificate costs money and this is a
+   free project. The message means Windows does not know the publisher, not that it found
+   something harmful. [You can check the file first.](docs/INSTALL.md#check-the-download)
 
-| System | File | Get it |
-|---|---|---|
-| Windows 10 or 11, 64-bit | `Uttered_..._x64-setup.exe` | [Latest release](https://github.com/aashwatSingh/uttered/releases/latest) |
-| Linux | AppImage, deb or rpm, when a release has them | Same page. Not tested on real desktops |
+   <img src="docs/images/smartscreen.svg" width="600" alt="Drawing: first click More info, then Run anyway">
+3. **Choose a folder** (the one offered is fine), click **Install**, then **Finish**.
+4. **Uttered opens and greets you.** It checks your microphone, downloads a speech model
+   (about 500 MB, once), and lets you try your first sentence.
 
-The installer is for your own user account and needs no administrator rights.
+After that it waits in the system tray, next to the clock. Speech recognition runs on your
+own computer.
 
-**Windows SmartScreen.** The installer is not signed, because a signing certificate costs
-money and this is a free project. Windows may therefore say "Windows protected your PC".
-That message means Windows does not know the publisher. It does not mean that something
-harmful was found. To go on, click **More info**, then **Run anyway**. If you want to check
-the file first, see [installing](docs/INSTALL.md).
-
-## First run
-
-1. Uttered asks to hear your microphone and shows that it can.
-2. It downloads a speech model (about 500 MB, once). The installer itself is small.
-3. You try the shortcut in a practice box.
-
-After that it waits in the system tray, next to the clock.
+Mac: not yet. Linux packages, when a release has them, are on the
+[releases page](https://github.com/aashwatSingh/uttered/releases/latest) and have not been
+tried on real desktops.
 
 ## Shortcuts
 
@@ -41,27 +46,25 @@ After that it waits in the system tray, next to the clock.
 |---|---|
 | Hold `Ctrl` + `Windows`, talk, let go | Dictate |
 | Double tap `Ctrl` + `Windows`, or press `Ctrl` + `Windows` + `Space` | Talk hands-free. Press `Ctrl` + `Windows` again to finish |
-| Hold `Ctrl` + `Alt` + `Windows` | Command: speak an instruction about the selected text (needs AI polish set up) |
+| Hold `Ctrl` + `Alt` + `Windows` | Speak an instruction about the selected text (needs AI polish set up) |
 | `Alt` + `Shift` + `V` | Paste the last dictation again |
 | `Esc` while dictating | Cancel |
 
 You can change them in Settings.
 
-## What stays on your computer
+![The bar that shows while you talk](docs/images/bar.jpg)
 
-Your voice does. Audio is turned into text on your machine and is never sent anywhere.
-History, dictionary, snippets and notes are stored on your computer, and you can turn
-history off or delete it.
+## Privacy
 
-Uttered uses the network for:
+Your audio is turned into text on your machine and is never sent anywhere. There are no
+accounts and no telemetry. History, dictionary, snippets and notes stay on your computer,
+and you can turn history off or delete it.
 
-- downloading speech models from GitHub;
-- one request a day to GitHub to see whether there is a new version. You can turn this off;
-- AI polish and command mode, only if you set them up. They send the transcript, the
-  selected text, the kind of app and your dictionary words to the service you chose. With a
-  local Ollama, that also stays on your computer.
-
-There are no accounts and no telemetry.
+Uttered uses the network to download speech models from GitHub, to ask GitHub once a day
+whether there is a new version (you can turn this off), and, only if you set them up, for
+AI polish and command mode. Those send the transcript, the selected text, the kind of app
+and your dictionary words to the service you chose. With a local Ollama, that also stays
+on your computer.
 
 ## Languages and speech models
 
@@ -71,41 +74,34 @@ There are no accounts and no telemetry.
 | Parakeet Multilingual (Parakeet Ultra) | 25 European languages, detected as you speak | about 490 MB |
 | Parakeet Small | English, for older computers | about 110 MB |
 | Whisper Turbo | many more, including Chinese, Japanese, Hindi and Arabic. Slow without a fast computer | about 560 MB |
-| Whisper Base | English, an older model for computers that cannot run the others | about 210 MB |
+| Whisper Base | English, for computers that cannot run the others | about 210 MB |
 
-Uttered suggests Parakeet English or Parakeet Multilingual from your language. You can
-change the model in Settings. Clean-up rules such as removing "um" are written for
-English; other languages are left as recognised.
+Uttered suggests one from your language; you can change it in Settings. Clean-up rules
+such as removing "um" are written for English.
 
-## Styles
-
-Pick how formal the writing is for each kind of app.
-
-![The styles page](docs/images/styles.jpg)
-
-It also has a dark theme.
-
-![The home page in the dark theme](docs/images/home-dark.jpg)
-
-## Limits
+## Good to know
 
 - A dictation can be up to 20 minutes long.
-- It does not type into password fields.
-- A normal app cannot type into an app that runs as administrator. The text is offered to
-  copy instead.
+- It does not type into password fields, or into apps that run as administrator. There the
+  text is offered to copy.
 - Speed depends on your processor.
-- There is no automatic update. Download the new installer and run it over the old one.
+- To update, download again and run it over the old one.
+- To remove it: Windows Settings, Apps, Installed apps, Uttered, Uninstall.
 
-## Uninstall
+## Find your way around
 
-Windows Settings, Apps, Installed apps, Uttered, Uninstall. Your history, settings and
-models are kept unless you tick the box to delete them.
+| Folder | What is in it |
+|---|---|
+| [`docs/`](docs) | [Installing](docs/INSTALL.md), [building](docs/BUILDING.md), [what it should do](docs/BEHAVIOUR.md), [licences](docs/THIRD-PARTY.md) |
+| [`src/`](src) | The windows you see (React and TypeScript) |
+| [`src-tauri/`](src-tauri) | The Windows app around them (Rust, Tauri) |
+| [`crates/`](crates) | Speech recognition and text clean-up |
+| [`scripts/`](scripts) | The installer and the tests that run on Windows |
+| [`public/`](public) | Fonts and the app's mark |
 
-## Building from source
+## About
 
-See [building](docs/BUILDING.md).
-
-## Licence
-
-The code is under the [MIT licence](LICENSE). Speech models, libraries and fonts have
-their own licences, listed in [third-party notices](docs/THIRD-PARTY.md).
+Uttered is an independent project, inspired by dictation apps such as Wispr Flow. It is
+not affiliated with or endorsed by them. The code is under the [MIT licence](LICENSE).
+Speech models, libraries and fonts have their own licences, listed in
+[third-party notices](docs/THIRD-PARTY.md).

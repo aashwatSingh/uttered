@@ -28,6 +28,9 @@ node scripts/make-notices.mjs      # the licences that ship with the app
 npm run tauri build -- --bundles nsis --config scripts/windows/tauri.windows-release.json --config scripts/tauri.notices.json
 ```
 
+The setup program's pictures are in `scripts/windows/installer`. Draw them again with
+`node scripts/windows/make-installer-images.mjs` after changing the mark or the water.
+
 ## Tests
 
 ```sh
