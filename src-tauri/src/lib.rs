@@ -188,7 +188,8 @@ fn main_window(app: &AppHandle, show: bool, theme: Theme) -> tauri::Result<()> {
     let theme = window_theme(theme);
     // Until the window exists, nobody knows what the system prefers.
     let first = theme.unwrap_or(tauri::Theme::Light);
-    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
+    let window = for_tests(window)
         .title("Uttered")
         .inner_size(1080.0, 740.0)
         .min_inner_size(720.0, 520.0)
@@ -215,6 +216,25 @@ fn main_window(app: &AppHandle, show: bool, theme: Theme) -> tauri::Result<()> {
         });
     }
     Ok(())
+}
+
+/// Lets the end-to-end driver on Windows talk to the pages. Both windows need
+/// the same arguments, or WebView2 refuses the second one.
+#[cfg(all(target_os = "windows", feature = "e2e"))]
+pub(crate) fn for_tests<'a, M: Manager<tauri::Wry>>(
+    window: WebviewWindowBuilder<'a, tauri::Wry, M>,
+) -> WebviewWindowBuilder<'a, tauri::Wry, M> {
+    // Setting any argument replaces the ones the window library uses itself.
+    const USUAL: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+    match std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
+        Ok(more) => window.additional_browser_args(&format!("{USUAL} {more}")),
+        Err(_) => window,
+    }
+}
+
+#[cfg(not(all(target_os = "windows", feature = "e2e")))]
+pub(crate) fn for_tests<T>(window: T) -> T {
+    window
 }
 
 fn window_theme(t: Theme) -> Option<tauri::Theme> {

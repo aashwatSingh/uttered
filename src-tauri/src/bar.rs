@@ -32,7 +32,8 @@ impl Default for Bar {
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    let window = WebviewWindowBuilder::new(app, "bar", WebviewUrl::App("bar.html".into()))
+    let window = WebviewWindowBuilder::new(app, "bar", WebviewUrl::App("bar.html".into()));
+    let window = crate::for_tests(window)
         .title("Uttered bar")
         .inner_size(120.0, 40.0)
         .decorations(false)

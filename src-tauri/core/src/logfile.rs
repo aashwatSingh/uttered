@@ -73,7 +73,7 @@ impl Log for LogFile {
         } else {
             format!("{} {:5} from {}\n", stamp(), r.level(), r.target())
         };
-        if cfg!(debug_assertions) {
+        if cfg!(any(debug_assertions, feature = "e2e")) {
             eprint!("{line}");
         }
         self.write(&line);
