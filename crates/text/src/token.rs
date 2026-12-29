@@ -151,7 +151,7 @@ fn is_closer(c: char) -> bool {
 fn is_abbreviation(s: &str) -> bool {
     let b = s.as_bytes();
     // p.m. U.S. e.g.
-    if b.len() >= 4 && b.len() % 2 == 0 && b.chunks(2).all(|p| p[0].is_ascii_alphabetic() && p[1] == b'.') {
+    if b.len() >= 4 && b.len().is_multiple_of(2) && b.chunks(2).all(|p| p[0].is_ascii_alphabetic() && p[1] == b'.') {
         return true;
     }
     matches!(

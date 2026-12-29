@@ -408,7 +408,7 @@ fn replace(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, n: usize, force
         // Across a full stop, or after a plain "no", only "the blue folder" for "the green folder".
         let strict = closed || force == Force::Weak;
         let force = if strict { Force::Mild } else { force };
-        if !strict || last.breaks() && (det(v.w(after)) || !subject(v.w(after)) && !aux(v.w(after)) && v.ends(after + 1)) {
+        if !strict || last.breaks() && (det(v.w(after)) || prep(v.w(after)) || !subject(v.w(after)) && !aux(v.w(after)) && v.ends(after + 1)) {
             if let Some(k) = align(out, v, after, s, force, cased) {
                 for t in &v.0[i..after] {
                     doc.cut(t, Backtrack);
@@ -719,7 +719,7 @@ fn align(out: &[Tok], v: View, after: usize, s: usize, force: Force, cased: bool
         return None;
     }
     // "day two, sorry, day three": same words, same kinds of value.
-    if old <= 4 && old >= 2 && after + old - 1 <= e && n < old && settles(v, after + old - 1, Kind::Number) {
+    if (2..=4).contains(&old) && after + old - 1 <= e && n < old && settles(v, after + old - 1, Kind::Number) {
         let kind = |w: View, j: usize| span(w, j, cased).map(|s| s.kind);
         if (n..old).all(|j| o.w(k + j) == v.w(after + j) || kind(o, k + j).is_some() && kind(o, k + j) == kind(v, after + j)) {
             return Some(k);
@@ -730,6 +730,10 @@ fn align(out: &[Tok], v: View, after: usize, s: usize, force: Force, cased: bool
         // Same shape: "the red car" for "the blue car".
         // "the red box, sorry, the blue box on top": same length, same last word.
         if old >= 3 && after + old - 1 <= e && v.w(after + old - 1) == o.w(out.len() - 1) && old <= 5 && force >= Force::Mild {
+            return Some(k);
+        }
+        // "under the mat, no, under the pot"
+        if n >= 2 && old == new && old <= 5 && force >= Force::Mild {
             return Some(k);
         }
         // "the best of the lot, or rather the least bad": which "the"?

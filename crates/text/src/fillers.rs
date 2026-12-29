@@ -32,7 +32,7 @@ pub fn heal(out: &mut [Tok], last: &Tok, next: Option<&mut Tok>, keep_comma: boo
             p.post.push_str(&close);
         }
     }
-    if let Some(n) = next.as_deref_mut() {
+    if let Some(n) = next {
         n.flags |= CUT;
         if last.gap > n.gap {
             n.gap = last.gap;
@@ -300,12 +300,12 @@ fn never_doubled(v: View, i: usize) -> bool {
         // "What it is is a problem", "the way he was was"
         "is" | "was" | "are" | "were" => !subject(prev) && !matches!(prev, "it" | "who" | "what" | "where"),
         "have" | "has" => next != "been" && !subject(prev) || matches!(next, "to"),
-        // "log in in the morning", "move on on Monday"
-        "in" | "on" | "by" => !matches!(prev, "log" | "sign" | "check" | "come" | "go" | "get" | "move" | "turn" | "hold" | "carry" | "be" | "went" | "came" | "logged" | "signed" | "checked" | "stay" | "drop" | "stop" | "coming" | "going" | "moving" | "keep" | "it" | "them"),
+        // "log in in the morning", "walked in in a red coat": too often right, so only with a pause.
+        "in" | "on" | "by" => v.at_start(i) || !v.0[i].post.is_empty(),
         // "I told you you should"
         "you" => i == 0 || matches!(prev, "and" | "but" | "so" | "if" | "when" | "because" | "can" | "do" | "are" | "will" | "would" | "could" | "should") || v.at_start(i),
         "it" => v.at_start(i) || matches!(prev, "and" | "but" | "so" | "because" | "that"),
-        "can" => !det(prev) && (subject(prev) || subject(next)),
+        "can" => (v.at_start(i) || matches!(prev, "how" | "what" | "where" | "when")) && subject(next),
         _ => false,
     }
 }

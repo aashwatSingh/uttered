@@ -308,7 +308,7 @@ pub fn grouped(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (k, c) in s.chars().enumerate() {
-        if k > 0 && (s.len() - k) % 3 == 0 {
+        if k > 0 && (s.len() - k).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -322,7 +322,7 @@ fn count(n: u64, code: bool) -> String {
         return n.to_string();
     }
     for (s, name) in [(1_000_000_000_000u64, "trillion"), (1_000_000_000, "billion"), (1_000_000, "million")] {
-        if n >= s && n % (s / 10) == 0 {
+        if n >= s && n.is_multiple_of(s / 10) {
             let (a, b) = (n / s, n % s / (s / 10));
             return if b == 0 { format!("{a} {name}") } else { format!("{a}.{b} {name}") };
         }

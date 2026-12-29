@@ -164,7 +164,7 @@ fn local(v: View, at: usize, floor: usize, sure: bool) -> Option<(usize, String,
     // A number at the end: "john ninety nine at".
     let mut num = None;
     for n in (1..=2).rev() {
-        if at >= floor + n + 1 && v.run(at - n, n) {
+        if at > floor + n && v.run(at - n, n) {
             if let Some(c) = cardinal(v, at - n).filter(|c| c.len == n && (c.val >= 10 || c.digits)) {
                 num = Some((n, c.val));
                 break;
@@ -297,7 +297,8 @@ fn spoken_host(v: View, d: usize, floor: usize) -> Option<(usize, usize, String)
             let mail = mail_host(&h.text);
             if let Some((from, l, strong)) = local(v, at, floor, mail || mail_talk(v, at)) {
                 let role = matches!(l.as_str(), "info" | "support" | "hello" | "contact" | "sales" | "admin" | "team" | "jobs" | "careers" | "help" | "billing" | "press" | "office" | "legal" | "finance" | "hr" | "accounts" | "security" | "feedback" | "orders" | "bookings" | "marketing" | "service" | "enquiries" | "inquiries" | "media" | "partners");
-                let person = proper(&l).is_some() || matches!(v.back(from, 1), "contact" | "cc" | "message" | "ping" | "write" | "bcc");
+                let person = proper(&l).is_some() || matches!(v.back(from, 1), "contact" | "cc" | "message" | "ping" | "write" | "bcc")
+                    || v.back(from, 1) == "to" && (2..=6).any(|k| matches!(v.back(from, k), "send" | "sent" | "forward" | "reply" | "write" | "copy"));
                 if strong || mail || sign || role || mail_talk(v, from) || person {
                     return Some((from, h.to, format!("{l}@{}", h.text)));
                 }

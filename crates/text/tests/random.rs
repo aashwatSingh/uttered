@@ -150,8 +150,7 @@ proptest! {
     #[test]
     fn edits_replay(words in prop::collection::vec(prop::sample::select(&WORDS[..120]), 1..30)) {
         let raw = words.join(" ");
-        let mut o = CleanOptions::default();
-        o.language = "en".into();
+        let o = CleanOptions { language: "en".into(), ..CleanOptions::default() };
         let r = clean(&raw, &o);
         let (a, b) = (even(&replay(&raw, &r.edits)), even(&r.text));
         prop_assert_eq!(a.trim(), b.trim(), "{:?} {:?}", raw, r.edits);
