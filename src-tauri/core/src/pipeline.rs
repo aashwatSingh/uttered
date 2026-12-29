@@ -322,6 +322,7 @@ impl Core {
                 notice.action = Some(NoticeAction::Retry);
             }
             notice.entry_id = Some(id);
+            self.ui.history_changed();
         }
         self.session().send(Event::Failed { tag, notice });
     }
@@ -481,6 +482,7 @@ impl Core {
             log::info!("inserted {} ms after the keys were let go", released.elapsed().as_millis());
         }
         let after = self.records.with(id, |r| std::mem::take(&mut r.after)).unwrap_or_default();
+        self.ui.history_changed();
         self.session().send(Event::Delivered { tag, outcome, after });
     }
 
@@ -627,7 +629,9 @@ impl Core {
         }
     }
 
-    /// Writes the session to history. Returns the id of the entry, or an empty
+    /// Writes the session to history. The caller tells the windows, and only
+    /// after pasting: Uttered's own page may replace the box the text goes to.
+    /// Returns the id of the entry, or an empty
     /// string if nothing is kept.
     fn save(&self, id: u64, status: Status, app: Option<String>, error: Option<&str>) -> String {
         let settings = self.settings();
@@ -670,7 +674,6 @@ impl Core {
         match store.put_history(&mut entry, audio.as_deref()) {
             Ok(()) => {
                 self.records.with(id, |r| r.audio_kept = audio.is_some());
-                self.ui.history_changed();
                 entry.id
             }
             Err(_) => {
@@ -697,7 +700,9 @@ impl Core {
     }
 
     fn save_cancelled(&self, id: u64) {
-        self.save(id, Status::Cancelled, None, None);
+        if !self.save(id, Status::Cancelled, None, None).is_empty() {
+            self.ui.history_changed();
+        }
     }
 
     fn abandon(&self, tag: Tag, failed: bool) {

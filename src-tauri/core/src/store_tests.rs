@@ -116,6 +116,20 @@ fn deleting_and_tidying_remove_the_audio_too() {
 }
 
 #[test]
+fn without_audio_only_failed_recordings_stay_for_a_retry() {
+    let (d, s) = store();
+    let mut files = vec![];
+    for status in [Status::Ok, Status::Cancelled, Status::Failed] {
+        let p = d.path().join(format!("{status:?}.wav"));
+        std::fs::write(&p, b"x").unwrap();
+        s.put_history(&mut HistoryEntry { status, ..heard("x") }, Some(&p)).unwrap();
+        files.push(p);
+    }
+    s.tidy(Keep::Forever, false).unwrap();
+    assert_eq!(files.iter().map(|f| f.exists()).collect::<Vec<_>>(), [false, false, true]);
+}
+
+#[test]
 fn a_damaged_file_is_kept_aside_and_replaced() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("uttered.db");

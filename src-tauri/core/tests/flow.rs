@@ -94,15 +94,23 @@ impl Desktop for Room {
 }
 
 #[derive(Default)]
-struct Seen(Mutex<Vec<SessionState>>);
+struct Seen {
+    states: Mutex<Vec<SessionState>>,
+    room: OnceLock<Arc<Room>>,
+    /// How many texts were pasted each time history was announced.
+    told: Mutex<Vec<usize>>,
+}
 
 impl Ui for Seen {
     fn session(&self, s: &SessionState) {
-        self.0.lock().push(s.clone());
+        self.states.lock().push(s.clone());
     }
     fn level(&self, _: &uttered_engine::Level) {}
     fn partial(&self, _: &str) {}
-    fn history_changed(&self) {}
+    fn history_changed(&self) {
+        let pasted = self.room.get().map_or(0, |r| r.pasted.lock().len());
+        self.told.lock().push(pasted);
+    }
     fn settings_changed(&self, _: &Settings) {}
     fn shortcut_captured(&self, _: &str) {}
 }
@@ -138,6 +146,7 @@ fn stage_with(prepare: impl FnOnce(&Path)) -> Stage {
         keyboard: false,
     };
     let core = Core::start(Paths::in_folder(dir.path()), seen.clone(), options).unwrap();
+    let _ = seen.room.set(room.clone());
     let _ = room.session.set(core.session().clone());
     core.models.preload(Transcriber::new(Box::new(Says(says.clone()))).unwrap());
     core.update_settings(&serde_json::json!({ "sounds": false })).unwrap();
@@ -160,7 +169,7 @@ impl Stage {
     fn wait(&self, what: &str, f: impl Fn(&SessionState) -> bool) -> SessionState {
         let end = Instant::now() + Duration::from_secs(20);
         while Instant::now() < end {
-            if let Some(s) = self.seen.0.lock().iter().find(|s| f(s)) {
+            if let Some(s) = self.seen.states.lock().iter().find(|s| f(s)) {
                 return s.clone();
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -169,12 +178,12 @@ impl Stage {
     }
 
     fn labels(&self) -> Vec<String> {
-        self.seen.0.lock().iter().map(SessionState::label).collect()
+        self.seen.states.lock().iter().map(SessionState::label).collect()
     }
 
     /// Holds the key, "says" `text`, lets go, and returns how it ended.
     fn dictate(&self, text: &str) -> SessionState {
-        self.seen.0.lock().clear();
+        self.seen.states.lock().clear();
         *self.says.lock() = text.into();
         self.send(Event::Press(Slot::Hold));
         self.wait("listening", |s| matches!(s, SessionState::Listening { .. }));
@@ -216,6 +225,8 @@ fn speech_becomes_text_in_the_app_and_an_entry_in_history() {
     assert!(s.sounds()[0].starts_with(s.dir.path().join("audio")));
     assert!(s.core.store().unwrap().stats().unwrap().words_today >= 6);
     s.wait("idle again", |x| *x == SessionState::Idle);
+    // Uttered's own page replaces its practice box when the first entry comes.
+    assert_eq!(*s.seen.told.lock(), [1], "announced once, after pasting");
 }
 
 #[test]
@@ -368,7 +379,7 @@ impl Stage {
 
     /// Holds the command keys, says `what`, lets go.
     fn command(&self, what: &str) {
-        self.seen.0.lock().clear();
+        self.seen.states.lock().clear();
         *self.says.lock() = what.into();
         self.send(Event::Press(Slot::Command));
         self.wait("listening", |s| matches!(s, SessionState::Listening { mode: Mode::Command, .. }));
@@ -474,7 +485,7 @@ fn a_second_dictation_during_the_first_arrives_after_it() {
     std::thread::sleep(Duration::from_millis(800));
     s.send(Event::Release(Slot::Hold));
     s.wait("polishing", |x| matches!(x, SessionState::Polishing { .. }));
-    s.seen.0.lock().clear();
+    s.seen.states.lock().clear();
     *s.says.lock() = "the second one".into();
     s.send(Event::Press(Slot::Hold));
     s.wait("listening again", |x| matches!(x, SessionState::Listening { .. }));
@@ -498,7 +509,7 @@ fn pasting_never_ends_a_recording_that_has_just_begun() {
     s.send(Event::Release(Slot::Hold));
     until("pasting", || s.room.gate.lock().is_none());
 
-    s.seen.0.lock().clear();
+    s.seen.states.lock().clear();
     *s.says.lock() = "the second text".into();
     s.room.keys_down.store(true, SeqCst);
     s.send(Event::Press(Slot::Hold));
@@ -527,7 +538,7 @@ fn paste_last_and_commands_wait_for_a_recording_too() {
     *s.room.gate.lock() = Some(gate);
     s.send(Event::Press(Slot::PasteLast));
     until("pasting", || s.room.gate.lock().is_none());
-    s.seen.0.lock().clear();
+    s.seen.states.lock().clear();
     s.room.keys_down.store(true, SeqCst);
     s.send(Event::Press(Slot::Hold));
     s.wait("listening", |x| matches!(x, SessionState::Listening { .. }));
@@ -543,7 +554,7 @@ fn paste_last_and_commands_wait_for_a_recording_too() {
     // A command's answer arrives while the person already dictates again.
     s.command("write a greeting");
     s.wait("polishing", |x| matches!(x, SessionState::Polishing { .. }));
-    s.seen.0.lock().clear();
+    s.seen.states.lock().clear();
     s.room.keys_down.store(true, SeqCst);
     s.send(Event::Press(Slot::Hold));
     std::thread::sleep(Duration::from_millis(1_700));

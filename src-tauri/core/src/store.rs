@@ -221,7 +221,7 @@ impl Store {
 
     pub fn clear_history(&self) -> Result<()> {
         let db = self.db.lock();
-        drop_audio(&db, "1=1", []).map_err(fail)?;
+        drop_audio(&db, "1=1", &[]).map_err(fail)?;
         db.execute("DELETE FROM history", []).map_err(fail)?;
         // Text also lingers in the write-ahead log until it is emptied.
         let _ = db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
@@ -237,9 +237,16 @@ impl Store {
             Keep::Hours24 => now() - DAY_MS,
             Keep::Never => i64::MAX,
         };
-        let audio_oldest = if keep_audio { now() - AUDIO_DAYS * DAY_MS } else { i64::MAX };
+        let audio_oldest = now() - AUDIO_DAYS * DAY_MS;
         let db = self.db.lock();
-        drop_audio(&db, "created_at < ?1", [oldest.max(audio_oldest)]).map_err(fail)?;
+        // A recording that never became text is all there is of it, so it stays
+        // for the two weeks even if audio is not kept otherwise.
+        drop_audio(
+            &db,
+            "(created_at < ?1 OR (?2 AND status <> 'failed'))",
+            params![oldest.max(audio_oldest), !keep_audio],
+        )
+        .map_err(fail)?;
         let gone = db.execute("DELETE FROM history WHERE created_at < ?1", [oldest]).map_err(fail)?;
 
         let mut stmt = db
@@ -527,9 +534,9 @@ fn duplicate(e: rusqlite::Error, message: &str) -> AppError {
 }
 
 /// Deletes the recordings of the entries that match and forgets them.
-fn drop_audio(db: &Connection, filter: &str, params: impl rusqlite::Params + Clone) -> rusqlite::Result<()> {
+fn drop_audio(db: &Connection, filter: &str, params: &[&dyn rusqlite::ToSql]) -> rusqlite::Result<()> {
     let mut stmt = db.prepare(&format!("SELECT audio FROM history WHERE audio IS NOT NULL AND {filter}"))?;
-    let paths: Vec<String> = stmt.query_map(params.clone(), |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let paths: Vec<String> = stmt.query_map(params, |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
     for path in &paths {
         if let Err(e) = std::fs::remove_file(path) {
             if e.kind() != std::io::ErrorKind::NotFound {
