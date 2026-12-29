@@ -311,13 +311,19 @@ impl Core {
         self.settings.lock().history_paused()
     }
 
+    /// How long history may be kept, or `None` while nobody knows. A pause and
+    /// what the settings say meanwhile ("never") are read under one lock, so
+    /// one can never be seen without the other, whatever is called when.
+    fn retention(&self) -> Option<(Keep, bool)> {
+        let s = self.settings.lock();
+        (!s.history_paused()).then(|| (s.get().history.keep, s.get().history.keep_audio))
+    }
+
+    /// The only place that deletes entries because of their age.
     pub(crate) fn tidy(&self) {
-        if self.history_paused() {
-            return;
-        }
-        let s = self.settings();
+        let Some((keep, keep_audio)) = self.retention() else { return };
         if let Some(store) = self.store() {
-            if store.tidy(s.history.keep, s.history.keep_audio).unwrap_or(false) {
+            if store.tidy(keep, keep_audio).unwrap_or(false) {
                 self.ui.history_changed();
             }
         }

@@ -929,6 +929,42 @@ fn r4_key_follows_the_provider() {
     assert!(!seen.lock().is_empty() && !seen.lock().iter().any(|r| r.contains("REVIEW")));
 }
 
+/// While history is paused the settings read "never". Nothing that happens in
+/// that time may take this for the person's choice.
+#[test]
+fn a_pause_is_never_taken_for_the_choice_to_keep_nothing() {
+    let sound = |dir: &Path| dir.join("audio/old.wav");
+    let s = stage_with(|dir| {
+        std::fs::create_dir_all(dir.join("audio")).unwrap();
+        std::fs::write(sound(dir), b"x").unwrap();
+        let (store, _) = uttered_core::store::Store::open(&dir.join("uttered.db")).unwrap();
+        let yesterday = uttered_core::session::runner::unix_ms() as i64 - 30 * 3_600_000;
+        for (id, at, audio) in [("recent", yesterday, true), ("ancient", 1_600_000_000_000, false)] {
+            let mut e: HistoryEntry = serde_json::from_value(serde_json::json!({
+                "id": id, "createdAt": at, "raw": id, "text": id, "app": null, "category": "other", "mode": "hold",
+                "durationMs": 1000, "words": 1, "modelId": "m", "polished": false, "status": "ok", "error": null,
+                "hasAudio": audio, "edits": [] })).unwrap();
+            store.put_history(&mut e, audio.then(|| sound(dir)).as_deref()).unwrap();
+        }
+        std::fs::write(dir.join("settings.json"), "{\"history\":{\"ke").unwrap();
+    });
+    let left = || (s.history().len(), sound(s.dir.path()).exists());
+    assert_eq!(left(), (2, true), "after the start");
+    for patch in [
+        serde_json::json!({ "theme": "dark" }),
+        serde_json::json!({ "history": { "keepAudio": false } }),
+        serde_json::json!({ "history": { "keepAudio": true } }),
+    ] {
+        s.core.update_settings(&patch).unwrap();
+        s.core.recover();
+        s.dictate("said during the pause");
+        assert_eq!(left(), (2, true), "after {patch}");
+    }
+    // A real choice counts at once.
+    s.core.update_settings(&serde_json::json!({ "history": { "keep": "24h" } })).unwrap();
+    assert_eq!(left(), (0, false));
+}
+
 /// U7: what was in History stays, and nothing new goes in without a choice.
 #[test]
 fn a_damaged_settings_file_pauses_history_and_erases_nothing() {
