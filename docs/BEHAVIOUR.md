@@ -153,7 +153,7 @@ Level `none` inserts the recogniser's words with no rule changes (dictionary and
 
 ## 12. Onboarding, updates, models
 
-- U1 [0.1] First run: welcome, permissions, microphone test with live bars, model download, shortcut practice in a text box inside Uttered. After the welcome it offers an account (section 14), which can be skipped. Each step can be revisited.
+- U1 [0.1] First run: welcome, permissions, microphone test with live bars, model download, shortcut practice in a text box inside Uttered. No account and no sign-in, ever. Each step can be revisited.
 - U2 [0.1] Model download shows progress and speed, resumes after quit or lost network, verifies SHA-256, checks free disk first, and can be cancelled.
 - U3 [0.1] Dictating without a ready model gives `modelMissing` with a button to Models.
 - U4 [0.1] A corrupt model is detected at load, marked `broken`, and can be downloaded again.
@@ -164,7 +164,7 @@ Level `none` inserts the recogniser's words with no rule changes (dictionary and
 
 ## 13. Privacy
 
-- V1 [0.1] Audio never leaves the computer. Network use is: model downloads from the listed release host, the AI endpoint only if the user turned polish on or used command mode, and one update check a day against the GitHub releases API, which sends nothing about the user and can be turned off (`checkForUpdates`). If the person chooses to sign in, also the sign-in service (section 14), which never gets audio or text.
+- V1 [0.1] Audio never leaves the computer. Network use is: model downloads from the listed release host, the AI endpoint only if the user turned polish on or used command mode, and one update check a day against the GitHub releases API, which sends nothing about the user and can be turned off (`checkForUpdates`).
 - V2 [0.1] Turning polish on says exactly what is sent (transcript, selection, app category, dictionary words) and to where.
 - V3 [0.1] No telemetry, no screenshots, no reading of window contents beyond the text around the cursor or the selection, and none from password fields.
 - V4 [0.1] Logs never contain transcripts, audio, clipboard contents or keys.
@@ -172,14 +172,8 @@ Level `none` inserts the recogniser's words with no rule changes (dictionary and
 - V5 [0.1] API keys live in the OS keychain; never in settings, logs or export files.
 - V6 [0.1] Data files are readable only by the user.
 
-## 14. Getting Uttered, and an account
+## 14. Getting Uttered
 
 - G1 [0.1] The README starts with one Windows download button. It downloads the newest setup file directly, by a link that never changes: `https://github.com/aashwatSingh/uttered/releases/latest/download/Uttered-Setup.exe`. The file's checksum is beside it.
 - G2 [0.1] Setup needs no administrator, shows Uttered's name and look, lets the person choose the folder and shows the space needed. A folder that cannot be written to is refused with a reason. Its last page starts Uttered.
-- G3 [0.1] On the first start after setup, Uttered greets the person before anything else. After signing in it greets them by name.
-- K1 [0.1] An account is optional. Everything works without one, offline, and when the sign-in service is down. "Not now" is as easy to reach as the sign-in buttons, and an account can be added later in Settings.
-- K2 [0.1] Sign in or sign up with GitHub or Google, in the person's own browser, never in a window of ours. The two are one step: a first sign-in creates the account.
-- K3 [0.1] A 6 digit code is then sent to the address the provider gave. It works for 10 minutes, once, for at most 5 tries. A new code can be asked for after 60 seconds and ends the old one. The person is signed in only after the right code.
-- K4 [0.1] The service knows name, address, provider and dates, and nothing else. Audio, text, history, dictionary, settings and usage are never sent.
-- K5 [0.1] Sign-in tokens live in the OS keychain, never in files, logs or exports. Signing out removes them. The person can delete the account from Settings.
-- K6 [0.1] Without its settings at build time the account part is not shown at all, so a build never offers a sign-in that cannot work.
+- G3 [0.1] On the first start after setup, Uttered greets the person before anything else.
