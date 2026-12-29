@@ -3,10 +3,12 @@ use crate::model::*;
 use parking_lot::{Condvar, Mutex};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use uttered_engine as engine;
-use uttered_engine::{CancelToken, EngineError, ErrorKind, ModelStore, Transcriber};
+use uttered_engine::{
+    CancelToken, EngineError, ErrorKind, Health, InstalledModel, ModelStore, Transcriber, COULD_NOT_OPEN,
+};
 
 enum Loaded {
     Nothing,
@@ -15,8 +17,29 @@ enum Loaded {
     Failed(String, EngineError),
 }
 
+type Open = dyn Fn(&InstalledModel) -> Result<Transcriber, EngineError> + Send + Sync;
+
+/// The slow, outside parts, which tests replace.
+struct Hooks {
+    open: Box<Open>,
+    /// Runs before each block a file check reads.
+    reading: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Default for Hooks {
+    fn default() -> Self {
+        Self {
+            open: Box::new(|m| engine::load(m).and_then(Transcriber::new)),
+            reading: Box::new(|| {}),
+        }
+    }
+}
+
 struct Inner {
     store: ModelStore,
+    hooks: Hooks,
+    /// Told when a check changed what can be said about a model.
+    health_changed: OnceLock<Box<dyn Fn() + Send + Sync>>,
     loaded: Mutex<Loaded>,
     changed: Condvar,
     downloads: Mutex<HashMap<String, CancelToken>>,
@@ -27,12 +50,71 @@ pub struct Models(Arc<Inner>);
 
 impl Models {
     pub fn open(dir: &Path) -> Result<Self> {
-        Ok(Self(Arc::new(Inner {
-            store: ModelStore::open(dir)?,
+        Ok(Self::with(ModelStore::open(dir)?, Hooks::default()))
+    }
+
+    fn with(store: ModelStore, hooks: Hooks) -> Self {
+        Self(Arc::new(Inner {
+            store,
+            hooks,
+            health_changed: OnceLock::new(),
             loaded: Mutex::new(Loaded::Nothing),
             changed: Condvar::new(),
             downloads: Mutex::default(),
-        })))
+        }))
+    }
+
+    /// Calls `then` whenever a check of a model's files has finished with an
+    /// answer, from the thread that ran it. Set once.
+    pub fn on_health_change(&self, then: impl Fn() + Send + Sync + 'static) {
+        let _ = self.0.health_changed.set(Box::new(then));
+    }
+
+    /// Looks again, in the background, at models marked broken without proof
+    /// (version 0.1.0 did that after any failed load). `recovered` runs for
+    /// each one whose files turn out to be fine.
+    pub fn recheck_marked(&self, first: &str, recovered: impl Fn(&str) + Send + 'static) {
+        let mut ids = self.0.store.unconfirmed_marks();
+        if ids.is_empty() {
+            return;
+        }
+        ids.sort_by_key(|id| *id != first);
+        let me = self.clone();
+        let _ = std::thread::Builder::new().name("model-check".into()).spawn(move || {
+            for id in ids {
+                let health = me.check(id);
+                if health == Health::Intact {
+                    log::info!("model: {id} was marked broken but its files are fine");
+                    recovered(id);
+                }
+            }
+        });
+    }
+
+    /// Whether this model's files are being looked at right now.
+    pub fn checking(&self, id: &str) -> bool {
+        self.0.store.checking(id)
+    }
+
+    fn check(&self, id: &str) -> Health {
+        let health = self.0.store.check_with(id, &self.0.hooks.reading);
+        log::info!("model: {id} checked: {health:?}");
+        {
+            let mut l = self.0.loaded.lock();
+            if let Loaded::Failed(i, e) = &mut *l {
+                if i == id && health == Health::Damaged {
+                    if let Err(damaged) = self.0.store.installed(id) {
+                        *e = damaged;
+                    }
+                }
+            }
+        }
+        if health != Health::Unknown {
+            if let Some(then) = self.0.health_changed.get() {
+                then();
+            }
+        }
+        health
     }
 
     /// Uses this recogniser instead of a downloaded model.
@@ -66,27 +148,35 @@ impl Models {
         let (me, id) = (self.clone(), id.to_string());
         let _ = std::thread::Builder::new().name("model".into()).spawn(move || {
             let started = std::time::Instant::now();
-            let result = me.0.store.installed(&id).and_then(|m| engine::load(&m)).and_then(Transcriber::new);
+            let result = me.0.store.installed(&id).and_then(|m| (me.0.hooks.open)(&m));
             let mut l = me.0.loaded.lock();
             // Another model may have been chosen meanwhile.
             if !matches!(&*l, Loaded::Loading(i) if *i == id) {
                 return;
             }
+            let mut suspect = false;
             *l = match result {
                 Ok(t) => {
                     t.warm_up();
                     log::info!("model: {id} loaded in {} ms", started.elapsed().as_millis());
-                    Loaded::Ready(id, t)
+                    Loaded::Ready(id.clone(), t)
                 }
-                Err(e) => {
+                Err(mut e) => {
                     log::error!("model: {id} did not load: {:?}", e.kind());
-                    if e.kind() == ErrorKind::ModelFailed {
-                        me.0.store.mark_broken(&id);
+                    suspect = e.kind() == ErrorKind::ModelFailed;
+                    // Do not ask for a download that the files do not call for.
+                    if ModelStore::says_damaged(&e) && me.0.store.installed(&id).is_ok() {
+                        e = EngineError::new(ErrorKind::ModelFailed, COULD_NOT_OPEN);
                     }
-                    Loaded::Failed(id, e)
+                    Loaded::Failed(id.clone(), e)
                 }
             };
             me.0.changed.notify_all();
+            drop(l);
+            // Nobody waits for this: they have their answer already.
+            if suspect {
+                me.check(&id);
+            }
         });
     }
 
@@ -198,4 +288,208 @@ fn system_language() -> Option<String> {
     let lang = std::env::var("LC_ALL").or_else(|_| std::env::var("LANG")).ok()?;
     let code = lang.split(['.', '@']).next()?.replace('_', "-");
     (code.len() >= 2 && code != "POSIX").then_some(code).filter(|c| c != "C")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use std::fs;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+    use std::sync::mpsc;
+    use uttered_engine::{Hints, ModelState, Recognizer, Transcript};
+
+    const WAIT: Duration = Duration::from_secs(20);
+    const WEIGHTS: &[u8] = b"weights as published";
+
+    struct Silent;
+    impl Recognizer for Silent {
+        fn transcribe(&mut self, _: &[f32], _: &Hints) -> Result<Transcript, EngineError> {
+            Ok(Transcript::default())
+        }
+    }
+
+    /// Models with one made-up model on disk, a recogniser that fails on
+    /// demand, and a file check that says what it is doing.
+    struct Room {
+        models: Models,
+        dir: tempfile::TempDir,
+        fails: Arc<AtomicBool>,
+        blocks: Arc<AtomicU32>,
+        /// Hears of every finished check that had an answer.
+        checked: mpsc::Receiver<()>,
+        /// While this is held, a check stops before its next block.
+        hold: Arc<Mutex<()>>,
+    }
+
+    fn room() -> Room {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("tiny")).unwrap();
+        fs::write(dir.path().join("tiny/weights.bin"), WEIGHTS).unwrap();
+        let hash: String = Sha256::digest(WEIGHTS).iter().map(|b| format!("{b:02x}")).collect();
+        let store = engine::test_model(
+            dir.path(),
+            &[("weights.bin", WEIGHTS.len() as u64, Box::leak(hash.into_boxed_str()))],
+        )
+        .unwrap();
+        let (fails, blocks, hold) =
+            (Arc::new(AtomicBool::new(true)), Arc::new(AtomicU32::new(0)), Arc::new(Mutex::new(())));
+        let (failing, counting, held) = (fails.clone(), blocks.clone(), hold.clone());
+        let hooks = Hooks {
+            open: Box::new(move |_| {
+                if failing.load(SeqCst) {
+                    Err(EngineError::new(ErrorKind::ModelFailed, COULD_NOT_OPEN))
+                } else {
+                    Transcriber::new(Box::new(Silent))
+                }
+            }),
+            reading: Box::new(move || {
+                counting.fetch_add(1, SeqCst);
+                drop(held.lock());
+            }),
+        };
+        let models = Models::with(store, hooks);
+        let (tell, checked) = mpsc::channel();
+        models.on_health_change(move || {
+            let _ = tell.send(());
+        });
+        Room { models, dir, fails, blocks, checked, hold }
+    }
+
+    impl Room {
+        fn state(&self) -> ModelState {
+            self.models.list("tiny", "en")[0].state
+        }
+        fn file(&self, name: &str) -> std::path::PathBuf {
+            self.dir.path().join("tiny").join(name)
+        }
+        fn fail_to_load(&self) -> EngineError {
+            self.models.load("tiny");
+            self.models.get(WAIT).err().expect("the load fails")
+        }
+        fn wait_until(&self, what: &str, done: impl Fn() -> bool) {
+            let end = std::time::Instant::now() + WAIT;
+            while !done() {
+                assert!(std::time::Instant::now() < end, "never {what}");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+
+    #[test]
+    fn a_passing_failure_leaves_a_good_model_ready() {
+        let room = room();
+        assert_eq!(room.fail_to_load().message(), COULD_NOT_OPEN);
+        room.checked.recv_timeout(WAIT).unwrap();
+        assert_eq!(room.state(), ModelState::Ready);
+        assert!(room.models.has("tiny"));
+        room.fails.store(false, SeqCst);
+        room.models.load("tiny");
+        assert!(room.models.get(WAIT).is_ok(), "the next try works");
+    }
+
+    #[test]
+    fn a_damaged_file_makes_the_model_broken() {
+        let room = room();
+        fs::write(room.file("weights.bin"), b"weights as tampered!").unwrap();
+        room.fail_to_load();
+        room.checked.recv_timeout(WAIT).unwrap();
+        assert_eq!(room.state(), ModelState::Broken);
+        assert!(!room.models.has("tiny"));
+        assert!(ModelStore::says_damaged(&room.models.get(WAIT).err().unwrap()));
+    }
+
+    #[test]
+    fn a_missing_file_makes_the_model_broken() {
+        let room = room();
+        fs::remove_file(room.file("weights.bin")).unwrap();
+        assert!(ModelStore::says_damaged(&room.fail_to_load()));
+        room.checked.recv_timeout(WAIT).unwrap();
+        assert_eq!(room.state(), ModelState::Broken);
+    }
+
+    #[test]
+    fn two_failures_in_a_row_hash_the_files_once() {
+        let room = room();
+        room.fail_to_load();
+        room.checked.recv_timeout(WAIT).unwrap();
+        let once = room.blocks.load(SeqCst);
+        assert!(once > 0);
+        assert_eq!(room.fail_to_load().message(), COULD_NOT_OPEN);
+        room.checked.recv_timeout(WAIT).unwrap();
+        assert_eq!(room.blocks.load(SeqCst), once);
+        assert_eq!(room.state(), ModelState::Ready);
+    }
+
+    #[test]
+    fn nobody_waits_for_the_check() {
+        let room = room();
+        let held = room.hold.lock();
+        // Both answer while the check is stuck.
+        room.fail_to_load();
+        room.wait_until("checking", || room.models.checking("tiny"));
+        assert!(room.models.has("tiny"));
+        assert_eq!(room.fail_to_load().message(), COULD_NOT_OPEN);
+        drop(held);
+        room.checked.recv_timeout(WAIT).unwrap();
+    }
+
+    #[test]
+    fn deleting_during_the_check_stops_it() {
+        let room = room();
+        let held = room.hold.lock();
+        room.fail_to_load();
+        room.wait_until("reading", || room.blocks.load(SeqCst) == 1);
+        room.models.delete("tiny").unwrap();
+        drop(held);
+        assert!(room.checked.recv_timeout(Duration::from_millis(200)).is_err());
+        assert_eq!(room.blocks.load(SeqCst), 1);
+        assert_eq!(room.state(), ModelState::Absent);
+        assert!(!room.dir.path().join("tiny").exists());
+    }
+
+    #[test]
+    fn downloading_during_the_check_stops_it() {
+        let room = room();
+        let held = room.hold.lock();
+        room.fail_to_load();
+        room.wait_until("reading", || room.blocks.load(SeqCst) == 1);
+        let (done, finished) = mpsc::channel();
+        let ended = move |ok| {
+            let _ = done.send(ok);
+        };
+        room.models.download("tiny", |_| {}, ended).unwrap();
+        assert!(finished.recv_timeout(WAIT).unwrap(), "the files are there already");
+        drop(held);
+        assert!(room.checked.recv_timeout(Duration::from_millis(200)).is_err());
+        assert_eq!(room.state(), ModelState::Ready);
+    }
+
+    fn recheck(room: &Room) -> mpsc::Receiver<String> {
+        let (tell, recovered) = mpsc::channel();
+        room.models.recheck_marked("tiny", move |id| drop(tell.send(id.to_string())));
+        recovered
+    }
+
+    #[test]
+    fn an_old_mistaken_mark_recovers_by_itself() {
+        let room = room();
+        fs::write(room.file(".broken"), b"").unwrap();
+        assert_eq!(room.state(), ModelState::Broken);
+        assert_eq!(recheck(&room).recv_timeout(WAIT).unwrap(), "tiny");
+        assert_eq!(room.state(), ModelState::Ready);
+    }
+
+    #[test]
+    fn a_real_mark_stays_and_is_looked_at_once() {
+        let room = room();
+        fs::write(room.file("weights.bin"), b"weights as tampered!").unwrap();
+        fs::write(room.file(".broken"), b"").unwrap();
+        // The sender is dropped without a word once the check is over.
+        assert!(recheck(&room).recv_timeout(WAIT).is_err());
+        assert_eq!(room.state(), ModelState::Broken);
+        let read = room.blocks.load(SeqCst);
+        assert!(recheck(&room).recv_timeout(WAIT).is_err());
+        assert_eq!(room.blocks.load(SeqCst), read);
+    }
 }

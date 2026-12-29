@@ -9,15 +9,16 @@
 use crate::catalogue::{self, ModelSpec, MODELS};
 use crate::download::{self, Fetch};
 use crate::files::{remove_dir_patiently, remove_file_patiently, rename_patiently};
-use crate::unpack::hash_file;
+use crate::unpack::{hash_file, hash_file_unless};
 use crate::{EngineError, ErrorKind, Result};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::SystemTime;
 
 /// A model as the settings page shows it. Mirrors `ModelInfo` in the contract.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -95,10 +96,33 @@ impl CancelToken {
     }
 }
 
+/// What a full look at a model's files found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Health {
+    /// Every file matches its pinned hash.
+    Intact,
+    /// A file is missing or is not what was published.
+    Damaged,
+    /// Nothing was learned: a file could not be read, the check was stopped, or
+    /// one is running already. Nothing on disk was changed.
+    Unknown,
+}
+
+/// What to tell a person whose model did not load for a passing reason.
+pub const COULD_NOT_OPEN: &str = "The speech model could not be opened this time. Try again.";
+const DAMAGED: &str = "The files of this speech model are damaged. Download it again in settings.";
+
+/// Size and time of each file, to tell whether anything changed.
+type Fingerprint = Vec<(u64, SystemTime)>;
+
 /// Room left on the disk after an installation.
 const SPARE_BYTES: u64 = 100_000_000;
 /// Written next to damaged files, and while a model is being opened.
+///
+/// Version 0.1.0 wrote an empty mark after any failed load. Such a mark is
+/// checked once: it is removed, or gets [`CONFIRMED`] written into it.
 const BROKEN_MARK: &str = ".broken";
+const CONFIRMED: &[u8] = b"files checked: damaged\n";
 const OPENING_MARK: &str = ".opening";
 
 /// Knows which models exist, downloads them and keeps them healthy. Clones
@@ -113,6 +137,11 @@ struct Inner {
     models: &'static [ModelSpec],
     downloading: Mutex<HashSet<&'static str>>,
     patience: download::Patience,
+    /// Checks that are running. Held while their outcome is written, so that
+    /// nothing is written after a check was stopped.
+    checks: Mutex<HashMap<&'static str, CancelToken>>,
+    /// Models that matched their hashes since the app started.
+    verified: Mutex<HashMap<&'static str, Fingerprint>>,
 }
 
 impl ModelStore {
@@ -135,7 +164,14 @@ impl ModelStore {
                 let _ = fs::remove_dir_all(entry.path());
             }
         }
-        let inner = Inner { dir, models, downloading: Mutex::default(), patience };
+        let inner = Inner {
+            dir,
+            models,
+            downloading: Mutex::default(),
+            patience,
+            checks: Mutex::default(),
+            verified: Mutex::default(),
+        };
         Ok(Self { inner: Arc::new(inner) })
     }
 
@@ -203,12 +239,119 @@ impl ModelStore {
         Ok(InstalledModel { id: spec.id.into(), dir })
     }
 
-    /// Remembers that a model could not be loaded, so that it shows as broken
-    /// and can be downloaded again.
+    /// Remembers that a model's files are damaged, so that it shows as broken
+    /// and can be downloaded again. A failed load is no proof of that: use
+    /// [`ModelStore::check`].
     pub fn mark_broken(&self, id: &str) {
         if let Ok(spec) = self.find(id) {
-            let _ = fs::write(self.model_dir(spec).join(BROKEN_MARK), b"");
+            let _ = fs::write(self.model_dir(spec).join(BROKEN_MARK), CONFIRMED);
         }
+    }
+
+    /// Compares every file with its pinned hash. A model found intact loses its
+    /// broken mark, a damaged one gets it. Blocks for as long as it takes to
+    /// read the model, so run it in the background. [`ModelStore::delete`] and
+    /// [`ModelStore::download`] stop it.
+    pub fn check(&self, id: &str) -> Health {
+        self.check_with(id, &|| {})
+    }
+
+    /// [`ModelStore::check`], calling `between` before each block that is read.
+    #[doc(hidden)]
+    pub fn check_with(&self, id: &str, between: &dyn Fn()) -> Health {
+        let Ok(spec) = self.find(id) else { return Health::Unknown };
+        let cancel = CancelToken::new();
+        {
+            let mut checks = self.checks();
+            if checks.contains_key(spec.id) || self.downloading().contains(spec.id) {
+                return Health::Unknown;
+            }
+            checks.insert(spec.id, cancel.clone());
+        }
+        let dir = self.model_dir(spec);
+        let health = self.inspect(spec, &dir, &cancel, between);
+        let mut checks = self.checks();
+        // A stopped check has been taken off the list already.
+        if cancel.is_cancelled() {
+            return Health::Unknown;
+        }
+        checks.remove(spec.id);
+        match health {
+            Health::Intact => drop(fs::remove_file(dir.join(BROKEN_MARK))),
+            Health::Damaged => drop(fs::write(dir.join(BROKEN_MARK), CONFIRMED)),
+            Health::Unknown => {}
+        }
+        health
+    }
+
+    /// Whether [`ModelStore::check`] is at work on this model.
+    pub fn checking(&self, id: &str) -> bool {
+        self.checks().contains_key(id)
+    }
+
+    /// Models with a broken mark that nothing has confirmed.
+    pub fn unconfirmed_marks(&self) -> Vec<&'static str> {
+        let empty = |spec: &&ModelSpec| {
+            fs::metadata(self.model_dir(spec).join(BROKEN_MARK)).is_ok_and(|m| m.len() == 0)
+        };
+        self.inner.models.iter().filter(empty).map(|spec| spec.id).collect()
+    }
+
+    /// Whether an error asks the person to download the model again because
+    /// files looked wrong.
+    pub fn says_damaged(error: &EngineError) -> bool {
+        error.message() == DAMAGED
+    }
+
+    fn inspect(
+        &self,
+        spec: &'static ModelSpec,
+        dir: &Path,
+        cancel: &CancelToken,
+        between: &dyn Fn(),
+    ) -> Health {
+        let gone = |e: &io::Error| e.kind() == io::ErrorKind::NotFound;
+        let mut unreadable = false;
+        let mut print = Fingerprint::new();
+        for file in spec.files {
+            match fs::metadata(dir.join(file.name)) {
+                Ok(meta) if meta.is_file() && meta.len() == file.bytes => {
+                    print.extend(meta.modified().map(|time| (meta.len(), time)));
+                }
+                Ok(_) => return Health::Damaged,
+                Err(e) if gone(&e) => return Health::Damaged,
+                Err(_) => unreadable = true,
+            }
+        }
+        // Hashed once already and untouched since. Never trusted over a mark.
+        let whole = print.len() == spec.files.len();
+        if whole && !dir.join(BROKEN_MARK).exists() && self.verified().get(spec.id) == Some(&print) {
+            return Health::Intact;
+        }
+        for file in spec.files {
+            match hash_file_unless(&dir.join(file.name), cancel, between) {
+                Ok(Some(hash)) if hash == file.sha256 => {}
+                Ok(Some(_)) => return Health::Damaged,
+                Ok(None) => return Health::Unknown,
+                Err(e) if gone(&e) => return Health::Damaged,
+                Err(_) => unreadable = true,
+            }
+        }
+        if unreadable {
+            return Health::Unknown;
+        }
+        if whole {
+            self.verified().insert(spec.id, print);
+        }
+        Health::Intact
+    }
+
+    fn checks(&self) -> MutexGuard<'_, HashMap<&'static str, CancelToken>> {
+        self.inner.checks.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn verified(&self) -> MutexGuard<'_, HashMap<&'static str, Fingerprint>> {
+        self.inner.verified.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Downloads, checks and unpacks a model. Blocks until done, on any thread.
@@ -227,6 +370,9 @@ impl ModelStore {
                 return Err(EngineError::new(ErrorKind::Busy, "This model is already being downloaded."));
             }
             let _busy = Busy(self, spec.id);
+            if let Some(check) = self.checks().remove(spec.id) {
+                check.cancel();
+            }
             self.install(spec, cancel, progress)
         });
         // A second request for a running download must not end the first one's bar.
@@ -257,6 +403,24 @@ impl ModelStore {
         let target = self.model_dir(spec);
         if check_files(spec, &target).is_ok() {
             return Ok(InstalledModel { id: spec.id.into(), dir: target });
+        }
+        // Marked, but nothing wrong with it: no need to fetch it again.
+        let mark = target.join(BROKEN_MARK);
+        if mark.exists() {
+            progress(DownloadProgress {
+                id: spec.id.into(),
+                received_bytes: 0,
+                total_bytes: spec.archive_bytes,
+                phase: Phase::Verifying,
+                error: None,
+            });
+            let health = self.inspect(spec, &target, cancel, &|| {});
+            if cancel.is_cancelled() {
+                return Err(EngineError::new(ErrorKind::Cancelled, "Cancelled."));
+            }
+            if health == Health::Intact && remove_file_patiently(&mark).is_ok() {
+                return Ok(InstalledModel { id: spec.id.into(), dir: target });
+            }
         }
         let downloads = self.inner.dir.join(".downloads");
         fs::create_dir_all(&downloads).map_err(|e| disk_error(&e))?;
@@ -329,6 +493,11 @@ impl ModelStore {
             )
             .with_detail(e)
         };
+        // A check holds files open. It is stopped, and none starts meanwhile.
+        let mut checks = self.checks();
+        if let Some(check) = checks.remove(spec.id) {
+            check.cancel();
+        }
         remove_file_patiently(&self.partial(spec)).map_err(in_use)?;
         remove_dir_patiently(&self.model_dir(spec)).map_err(in_use)
     }
@@ -381,11 +550,7 @@ impl Drop for Busy<'_> {
 }
 
 fn damaged(detail: impl std::fmt::Display) -> EngineError {
-    EngineError::new(
-        ErrorKind::ModelFailed,
-        "The files of this speech model are damaged. Download it again in settings.",
-    )
-    .with_detail(detail)
+    EngineError::new(ErrorKind::ModelFailed, DAMAGED).with_detail(detail)
 }
 
 /// Quick check: every file is there, with the right size.
@@ -420,7 +585,7 @@ impl Opening {
             for file in spec.files {
                 let hash = hash_file(&dir.join(file.name)).map_err(|e| damaged(e))?;
                 if hash != file.sha256 {
-                    let _ = fs::write(dir.join(BROKEN_MARK), b"");
+                    let _ = fs::write(dir.join(BROKEN_MARK), CONFIRMED);
                     let _ = fs::remove_file(&mark);
                     return Err(damaged(format!("{} changed", file.name)));
                 }
@@ -453,4 +618,30 @@ fn human_bytes(bytes: u64) -> String {
     } else {
         format!("{} MB", bytes.div_ceil(1_000_000))
     }
+}
+
+/// A store whose only model, `tiny`, is made of `files`.
+#[cfg(feature = "test-catalogue")]
+#[doc(hidden)]
+pub fn test_model(dir: &Path, files: &[(&'static str, u64, &'static str)]) -> Result<ModelStore> {
+    use crate::catalogue::{FileSpec, Kind};
+    let files: Vec<_> =
+        files.iter().map(|&(name, bytes, sha256)| FileSpec { name, bytes, sha256 }).collect();
+    let spec = ModelSpec {
+        id: "tiny",
+        name: "Tiny",
+        description: "",
+        languages: &["en"],
+        urls: &[],
+        archive_bytes: 1,
+        archive_sha256: "000000000000",
+        root: "tiny",
+        files: Box::leak(files.into_boxed_slice()),
+        kind: Kind::Parakeet { hotwords: false },
+        max_seconds: 20.0,
+        speed: 1,
+        accuracy: 1,
+        credit: "",
+    };
+    ModelStore::with_catalogue(dir.into(), Box::leak(Box::new([spec])), Default::default())
 }

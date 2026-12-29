@@ -236,6 +236,12 @@ impl Core {
         let refuse = |notice| self.session().send(Event::MicFailed { id, notice });
         let settings = self.settings();
         if !self.models.has(&settings.model_id) {
+            if self.models.checking(&settings.model_id) {
+                return refuse(Notice::new(
+                    NoticeCode::ModelFailed,
+                    "Uttered is checking the speech model. Try again in a moment.",
+                ));
+            }
             return refuse(
                 Notice::new(NoticeCode::ModelMissing, "Uttered needs a speech model first. Download one, it takes a few minutes.")
                     .action(NoticeAction::OpenModels),

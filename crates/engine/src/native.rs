@@ -169,11 +169,8 @@ impl NativeRecognizer {
             uttered_recognizer_create(&config, error.as_mut_ptr().cast(), ERROR_CAPACITY as i32)
         };
         if ptr.is_null() {
-            return Err(EngineError::new(
-                ErrorKind::ModelFailed,
-                "The speech model could not be opened. Download it again in settings.",
-            )
-            .with_detail(read_error(&error)));
+            return Err(EngineError::new(ErrorKind::ModelFailed, crate::COULD_NOT_OPEN)
+                .with_detail(read_error(&error)));
         }
         Ok(Self { ptr, hotwords: model.hotwords })
     }

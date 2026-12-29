@@ -230,6 +230,19 @@ impl Core {
         if core.models.has(&s.model_id) {
             core.models.load(&s.model_id);
         }
+        let to = Arc::downgrade(&core);
+        core.models.on_health_change(move || {
+            // The windows read the list of models again when settings arrive.
+            if let Some(core) = to.upgrade() {
+                core.ui.settings_changed(&core.settings());
+            }
+        });
+        let to = Arc::downgrade(&core);
+        core.models.recheck_marked(&s.model_id, move |id| {
+            if let Some(core) = to.upgrade().filter(|c| c.settings().model_id == id) {
+                core.models.load(id);
+            }
+        });
         for n in start_notices {
             core.session().send(Event::Say(n));
         }

@@ -118,7 +118,11 @@ function Ready({ boot, children }: { boot: Boot; children: ReactNode }) {
   // Which model is recommended depends on the language.
   useEffect(reloadModels, [reloadModels, saved.language]);
 
-  useEvent("settingsChanged", setSaved);
+  useEvent("settingsChanged", (next) => {
+    setSaved(next);
+    // Also sent when a check of a model's files changed its state.
+    reloadModels();
+  });
   useEvent("permissionsChanged", setPermissions);
   useEvent("session", setSession);
   useEvent("updateAvailable", (info) => {

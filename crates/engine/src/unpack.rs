@@ -4,6 +4,7 @@
 //! and each must have the size and SHA-256 we expect. An archive that holds
 //! links, device files or paths that point elsewhere is refused as a whole.
 
+use crate::store::CancelToken;
 use crate::catalogue::ModelSpec;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
@@ -235,12 +236,27 @@ fn escapes(path: &str) -> bool {
 }
 
 pub(crate) fn hash_file(path: &Path) -> io::Result<String> {
+    let hash = hash_file_unless(path, &CancelToken::new(), &|| {})?;
+    hash.ok_or_else(|| io::ErrorKind::Interrupted.into())
+}
+
+/// Like [`hash_file`], but gives up with `None` as soon as `cancel` says so.
+/// `between` runs before each block, so that tests can step in.
+pub(crate) fn hash_file_unless(
+    path: &Path,
+    cancel: &CancelToken,
+    between: &dyn Fn(),
+) -> io::Result<Option<String>> {
     let mut file = File::open(path)?;
     let mut hash = Sha256::new();
     let mut buffer = vec![0u8; BLOCK];
     loop {
+        between();
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
         match file.read(&mut buffer)? {
-            0 => return Ok(hex(&hash.finalize())),
+            0 => return Ok(Some(hex(&hash.finalize()))),
             read => hash.update(&buffer[..read]),
         }
     }

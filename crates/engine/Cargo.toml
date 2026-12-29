@@ -8,6 +8,8 @@ description = "From microphone to raw text: recording, speech detection, recogni
 [features]
 # Link the speech library as DLLs instead of building it in. Only for tests.
 shared = ["sherpa-onnx-sys/shared"]
+# A store with a made-up model, for tests of the crates that use this one.
+test-catalogue = []
 
 [dependencies]
 bzip2 = "0.6"

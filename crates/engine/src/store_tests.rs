@@ -2,7 +2,7 @@
 
 use crate::catalogue::{FileSpec, Kind, ModelSpec};
 use crate::download::Patience;
-use crate::store::{CancelToken, DownloadProgress, ModelState, ModelStore, Phase};
+use crate::store::{CancelToken, DownloadProgress, Health, ModelState, ModelStore, Phase};
 use crate::unpack::hex;
 use crate::{EngineError, ErrorKind};
 use sha2::{Digest, Sha256};
@@ -613,4 +613,153 @@ fn unknown_models_are_errors_everywhere() {
     assert!(list.iter().all(|m| m.state == ModelState::Absent));
     assert_eq!(list.iter().filter(|m| m.recommended).count(), 1);
     assert_eq!(list.iter().filter(|m| m.active).count(), 1);
+}
+
+/// A store with the model `tiny` put on disk by hand.
+fn on_disk() -> (ModelStore, tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ModelStore::with_catalogue(dir.path().into(), catalogue(b"", &[]), FAST).unwrap();
+    let model = dir.path().join("tiny");
+    fs::create_dir(&model).unwrap();
+    fs::write(model.join("weights.bin"), noise(300_000, 1)).unwrap();
+    fs::write(model.join("tokens.txt"), b"a 0\nb 1\n").unwrap();
+    (store, dir, model)
+}
+
+fn flip(model: &Path) {
+    let mut weights = noise(300_000, 1);
+    weights[200_000] ^= 1;
+    fs::write(model.join("weights.bin"), weights).unwrap();
+}
+
+#[test]
+fn a_check_tells_good_damaged_and_missing_files_apart() {
+    let (store, _dir, model) = on_disk();
+    assert_eq!(store.check("tiny"), Health::Intact);
+    assert!(!model.join(".broken").exists());
+
+    flip(&model);
+    assert_eq!(store.check("tiny"), Health::Damaged, "same size, other bytes");
+    assert_eq!(store.list(None, None)[0].state, ModelState::Broken);
+
+    let (store, _dir, model) = on_disk();
+    fs::remove_file(model.join("tokens.txt")).unwrap();
+    assert_eq!(store.check("tiny"), Health::Damaged);
+    assert!(model.join(".broken").exists());
+}
+
+#[test]
+fn an_old_mistaken_mark_is_cleared_and_a_real_one_stays() {
+    let (store, _dir, model) = on_disk();
+    // What version 0.1.0 wrote after any failed load.
+    fs::write(model.join(".broken"), b"").unwrap();
+    assert_eq!(store.unconfirmed_marks(), ["tiny"]);
+    assert_eq!(store.list(None, None)[0].state, ModelState::Broken);
+    assert_eq!(store.check("tiny"), Health::Intact);
+    assert_eq!(store.list(None, None)[0].state, ModelState::Ready);
+    assert!(store.unconfirmed_marks().is_empty());
+
+    flip(&model);
+    fs::write(model.join(".broken"), b"").unwrap();
+    assert_eq!(store.check("tiny"), Health::Damaged);
+    assert_eq!(store.list(None, None)[0].state, ModelState::Broken);
+    assert!(store.unconfirmed_marks().is_empty(), "looked at once, not at every start");
+}
+
+#[test]
+fn a_file_that_crashed_the_library_stays_refused() {
+    let (store, _dir, model) = on_disk();
+    let spec = &catalogue(b"", &[])[0];
+    flip(&model);
+    std::mem::forget(crate::store::Opening::begin(spec, &model).unwrap());
+    assert!(crate::store::Opening::begin(spec, &model).is_err());
+    assert!(store.unconfirmed_marks().is_empty());
+    assert_eq!(store.check("tiny"), Health::Damaged);
+    assert_eq!(store.installed("tiny").unwrap_err().kind(), ErrorKind::ModelFailed);
+}
+
+#[test]
+fn unchanged_files_are_hashed_only_once() {
+    let (store, _dir, model) = on_disk();
+    let blocks = std::cell::Cell::new(0);
+    let count = || blocks.set(blocks.get() + 1);
+    assert_eq!(store.check_with("tiny", &count), Health::Intact);
+    let first = blocks.replace(0);
+    assert!(first > 0);
+    assert_eq!(store.check_with("tiny", &count), Health::Intact);
+    assert_eq!(blocks.get(), 0);
+    fs::write(model.join("tokens.txt"), b"a 0\nb 2\n").unwrap();
+    let time = std::time::SystemTime::now() + Duration::from_secs(5);
+    fs::File::options().write(true).open(model.join("tokens.txt")).unwrap().set_modified(time).unwrap();
+    assert_eq!(store.check_with("tiny", &count), Health::Damaged);
+}
+
+#[test]
+fn only_one_check_runs_at_a_time() {
+    let (store, _dir, _model) = on_disk();
+    let inner = std::cell::Cell::new(None);
+    store.check_with("tiny", &|| {
+        assert!(store.checking("tiny"));
+        inner.set(Some(store.check("tiny")));
+    });
+    assert_eq!(inner.get(), Some(Health::Unknown));
+    assert!(!store.checking("tiny"));
+}
+
+#[test]
+fn deleting_stops_a_check_and_nothing_is_written_after() {
+    let (store, _dir, model) = on_disk();
+    flip(&model);
+    let blocks = std::cell::Cell::new(0);
+    let health = store.check_with("tiny", &|| {
+        blocks.set(blocks.get() + 1);
+        if blocks.get() == 1 {
+            store.delete("tiny").unwrap();
+        }
+    });
+    assert_eq!(health, Health::Unknown);
+    assert_eq!(blocks.get(), 1, "gave up at once");
+    assert!(!model.exists());
+}
+
+#[test]
+fn downloading_again_stops_a_check() {
+    let archive = compress(&good_entries());
+    let data = archive.clone();
+    let (url, _) = serve(move |_, range, c| send(c, &data, range, usize::MAX));
+    let run = run(catalogue(&archive, &[url]));
+    let dir = run.store.installed("tiny").unwrap().dir;
+    // Right sizes, wrong bytes: the check has to read to find out.
+    flip(&dir);
+    let started = std::cell::Cell::new(false);
+    let health = run.store.check_with("tiny", &|| {
+        if !started.replace(true) {
+            run.store.mark_broken("tiny");
+            run.store.download("tiny", &CancelToken::new(), &|_| {}).unwrap();
+        }
+    });
+    assert_eq!(health, Health::Unknown);
+    assert!(!dir.join(".broken").exists(), "the old check must not mark the new files");
+    assert_eq!(fs::read(dir.join("weights.bin")).unwrap(), noise(300_000, 1));
+}
+
+#[test]
+fn a_marked_model_that_is_fine_is_not_fetched_again() {
+    let (store, _dir, model) = on_disk();
+    fs::write(model.join(".broken"), b"").unwrap();
+    // This catalogue has no address to download from.
+    store.download("tiny", &CancelToken::new(), &|_| {}).unwrap();
+    assert_eq!(store.list(None, None)[0].state, ModelState::Ready);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_read_proves_nothing() {
+    let (store, _dir, model) = on_disk();
+    let tokens = model.join("tokens.txt");
+    fs::remove_file(&tokens).unwrap();
+    // A link to itself: opening fails, and not with "not found".
+    std::os::unix::fs::symlink(&tokens, &tokens).unwrap();
+    assert_eq!(store.check("tiny"), Health::Unknown);
+    assert!(!model.join(".broken").exists());
 }

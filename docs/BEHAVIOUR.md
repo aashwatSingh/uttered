@@ -161,7 +161,7 @@ Level `none` inserts the recogniser's words with no rule changes (dictionary and
 - U1 [0.1] First run: welcome, permissions, microphone test with live bars, model download, shortcut practice in a text box inside Uttered. No account and no sign-in, ever. Each step can be revisited.
 - U2 [0.1] Model download shows progress and speed, resumes after quit or lost network, verifies SHA-256, checks free disk first, and can be cancelled.
 - U3 [0.1] Dictating without a ready model gives `modelMissing` with a button to Models.
-- U4 [0.1] A corrupt model is detected at load, marked `broken`, and can be downloaded again.
+- U4 [0.1] A corrupt model is detected at load, marked `broken`, and can be downloaded again. Only missing files, or files that do not match their pinned hashes, make a model `broken`. After a failed load the files are checked in the background; if they are fine the model stays `ready`, the notice says it could not be opened this time, and the next dictation tries again. A mark left without that proof (version 0.1.0) is checked once at start and removed if the files are fine.
 - U5 [0.1] Closing the main window leaves Uttered in the tray; Quit is in the tray menu. Only one instance runs; a second launch opens the window.
 - U6 [0.1] Settings, history and models survive an update; database changes migrate forward.
 - U7 [0.1] A damaged settings file is set aside and defaults are used, with a notice.

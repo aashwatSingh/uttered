@@ -39,8 +39,8 @@ pub trait Recognizer: Send {
 
 /// Loads a model into memory. Blocks for one to a few seconds.
 ///
-/// Fails with `ModelFailed` when files are damaged. Tell the store with
-/// [`crate::ModelStore::mark_broken`], so that settings offers a new download.
+/// Fails with `ModelFailed` when files are damaged, but also for passing
+/// reasons such as low memory. [`crate::ModelStore::check`] tells them apart.
 pub fn load(model: &InstalledModel) -> Result<Box<dyn Recognizer>, EngineError> {
     load_with(model, &LoadOptions::default())
 }

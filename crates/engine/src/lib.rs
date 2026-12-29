@@ -89,6 +89,8 @@ mod transcriber;
 mod transcriber_tests;
 mod unpack;
 
+#[cfg(feature = "test-catalogue")]
+pub use store::test_model;
 pub use devices::{list_microphones, Microphone};
 pub use error::{EngineError, ErrorKind, Result};
 pub use gate::{SpeechGate, SpeechSpan};
@@ -99,7 +101,8 @@ pub use recorder::{
 pub use source::{AudioSource, Opened, SourceReporter, SourceSink, WavSource};
 pub use spool::{read_wav, recover_recordings, RecoveredRecording};
 pub use store::{
-    CancelToken, DownloadProgress, InstalledModel, ModelInfo, ModelState, ModelStore, Phase,
+    CancelToken, DownloadProgress, Health, InstalledModel, ModelInfo, ModelState, ModelStore, Phase,
+    COULD_NOT_OPEN,
 };
 pub use system::{microphone_access, MicrophoneAccess};
 pub use transcriber::{Live, Transcriber};
