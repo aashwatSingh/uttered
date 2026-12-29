@@ -158,6 +158,125 @@ fn a_file_with_a_broken_page_is_noticed() {
     assert!(matches!(Store::open(&path).unwrap().1, Opened::Damaged(_)));
 }
 
+/// The names in a folder, without the ones SQLite needs while it runs.
+fn names(dir: &Path) -> Vec<String> {
+    let mut all: Vec<String> =
+        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    all.retain(|n| n != "uttered.db-wal" && n != "uttered.db-shm");
+    all.sort();
+    all
+}
+
+/// A good database with one entry in it, closed again.
+fn with_one_entry(path: &Path) {
+    let (s, _) = Store::open(path).unwrap();
+    s.put_history(&mut heard("keep me"), None).unwrap();
+}
+
+fn texts(s: &Store) -> Vec<String> {
+    s.list_history("", None, 50).unwrap().entries.into_iter().map(|e| e.text).collect()
+}
+
+/// A scanner, a permission or a full disk stops SQLite in the same place.
+#[test]
+fn a_blocked_file_is_never_taken_for_a_damaged_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("uttered.db");
+    with_one_entry(&path);
+    let in_the_way = dir.path().join("uttered.db-wal");
+    std::fs::create_dir(&in_the_way).unwrap();
+    let before = std::fs::read(&path).unwrap();
+
+    assert_eq!(Store::open(&path).err().map(|e| e.code).as_deref(), Some("storage"));
+    assert_eq!(names(dir.path()), ["uttered.db"], "nothing was set aside");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    std::fs::remove_dir(&in_the_way).unwrap();
+    let (s, opened) = Store::open(&path).unwrap();
+    assert_eq!((opened, texts(&s)), (Opened::Fine, vec!["keep me".to_string()]));
+}
+
+#[test]
+fn only_damage_counts_as_damage() {
+    let failure = |code: i32| rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None);
+    use rusqlite::ffi::*;
+    for code in [SQLITE_CORRUPT, SQLITE_CORRUPT_INDEX, SQLITE_NOTADB] {
+        assert!(is_damage(&failure(code)), "{code}");
+    }
+    for code in [
+        SQLITE_FULL, SQLITE_IOERR, SQLITE_IOERR_SHMOPEN, SQLITE_IOERR_WRITE, SQLITE_CANTOPEN, SQLITE_PERM, SQLITE_READONLY,
+        SQLITE_AUTH, SQLITE_BUSY, SQLITE_LOCKED, SQLITE_NOMEM, SQLITE_PROTOCOL, SQLITE_ERROR,
+    ] {
+        assert!(!is_damage(&failure(code)), "{code}");
+    }
+    assert!(!is_damage(&rusqlite::Error::QueryReturnedNoRows));
+    // The check itself reports pages that it could not read as if they were bad.
+    assert!(is_damage(&check_failed("Tree 3 page 7: btreeInitPage() returns error code 11")));
+    assert!(is_damage(&check_failed("Tree 3 page 7: unable to get the page. error code=11")));
+    assert!(!is_damage(&check_failed("Tree 3 page 7: unable to get the page. error code=266")));
+    assert!(!is_damage(&check_failed("Tree 3 page 7: unable to get the page. error code=10")));
+}
+
+#[test]
+fn if_no_new_file_can_be_made_the_old_one_goes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("uttered.db");
+    std::fs::write(&path, b"damaged").unwrap();
+    std::fs::write(dir.path().join("uttered.db-wal"), b"its log").unwrap();
+    let full = Store::start_again(&path, |p| {
+        assert!(!p.exists() && !dir.path().join("uttered.db-wal").exists(), "both were moved");
+        std::fs::write(p, b"half a file").unwrap();
+        std::fs::write(dir.path().join("uttered.db-wal"), b"new").unwrap();
+        Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None))
+    });
+    assert_eq!(full.err().map(|e| e.code).as_deref(), Some("storage"));
+    assert_eq!(names(dir.path()), ["uttered.db"]);
+    assert_eq!(std::fs::read(&path).unwrap(), b"damaged");
+    assert_eq!(std::fs::read(dir.path().join("uttered.db-wal")).unwrap(), b"its log");
+}
+
+/// What earlier builds left behind after a start on a full disk.
+#[test]
+fn a_good_file_that_was_set_aside_by_mistake_comes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("uttered.db");
+    let aside = |n: &str| dir.path().join(n);
+    {
+        let (s, _) = Store::open(&path).unwrap();
+        s.put_history(&mut heard("in the file"), None).unwrap();
+        s.db.lock().execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+        s.put_history(&mut heard("only in the log"), None).unwrap();
+        // As after a crash: the log has not been written back.
+        std::fs::copy(&path, aside("uttered.db.damaged-1000")).unwrap();
+        std::fs::copy(aside("uttered.db-wal"), aside("uttered.db-wal.damaged-1003")).unwrap();
+    }
+    for tail in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(aside(&format!("uttered.db{tail}")));
+    }
+    // The disk was still full at the next two starts.
+    std::fs::write(aside("uttered.db.damaged-2000"), b"").unwrap();
+    std::fs::write(&path, b"").unwrap();
+
+    let (s, opened) = Store::open(&path).unwrap();
+    assert_eq!(opened, Opened::Fine);
+    assert_eq!(texts(&s), ["only in the log", "in the file"]);
+    assert!(!aside("uttered.db.damaged-1000").exists());
+}
+
+#[test]
+fn a_file_in_use_is_not_replaced_by_an_older_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("uttered.db");
+    with_one_entry(&path);
+    std::fs::copy(&path, dir.path().join("uttered.db.damaged-1000")).unwrap();
+    let (s, _) = Store::open(&path).unwrap();
+    s.put_history(&mut heard("newer"), None).unwrap();
+    drop(s);
+    let (s, _) = Store::open(&path).unwrap();
+    assert_eq!(texts(&s), ["newer", "keep me"]);
+    assert!(dir.path().join("uttered.db.damaged-1000").exists());
+}
+
 #[test]
 fn an_empty_database_from_an_older_version_moves_forward() {
     let dir = tempfile::tempdir().unwrap();

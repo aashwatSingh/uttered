@@ -85,24 +85,46 @@ fn name_from<T: serde::de::DeserializeOwned>(s: String, or: T) -> T {
 }
 
 impl Store {
-    /// Opens the file, repairing what can be repaired.
+    /// Opens the file. Only real damage makes it start a new one: a full disk
+    /// or a scanner in the way is an error, and the file stays where it is.
     pub fn open(path: &Path) -> Result<(Self, Opened)> {
-        match Self::connect(path) {
-            Ok(db) => Ok((Self { db: Mutex::new(db) }, Opened::Fine)),
-            Err(e) if is_locked(&e) => Err(fail(e)),
-            Err(e) => {
-                log::error!("store: starting a new file: {}", redact(&e));
-                let kept = files::set_aside(path).map_err(|e| {
-                    log::error!("store: {e}");
-                    AppError::new("storage", "Uttered could not open its data folder.")
-                })?;
-                for tail in ["-wal", "-shm"] {
-                    let mut name = path.as_os_str().to_os_string();
-                    name.push(tail);
-                    let _ = files::set_aside(Path::new(&name));
+        bring_back(path);
+        let mut waits = [50, 150, 300, 500].into_iter();
+        loop {
+            match Self::connect(path) {
+                Ok(db) => return Ok((Self { db: Mutex::new(db) }, Opened::Fine)),
+                Err(e) if is_damage(&e) => {
+                    log::error!("store: starting a new file: {}", redact(&e));
+                    return Self::start_again(path, Self::connect);
                 }
-                let db = Self::connect(path).map_err(fail)?;
-                Ok((Self { db: Mutex::new(db) }, Opened::Damaged(kept)))
+                // SQLite has already waited for a lock. Others may let go soon.
+                Err(e) => match waits.next().filter(|_| !is_locked(&e)) {
+                    Some(ms) => std::thread::sleep(std::time::Duration::from_millis(ms)),
+                    None => return Err(fail(e)),
+                },
+            }
+        }
+    }
+
+    /// Sets a damaged file aside and starts a new one, or changes nothing.
+    fn start_again(
+        path: &Path,
+        make: impl FnOnce(&Path) -> rusqlite::Result<Connection>,
+    ) -> Result<(Self, Opened)> {
+        let kept = part(path, &format!("{ASIDE}{}", now()));
+        move_all(path, &kept).map_err(|e| {
+            log::error!("store: could not set the file aside: {e}");
+            AppError::new("storage", "Uttered could not open its data folder.")
+        })?;
+        match make(path) {
+            Ok(db) => Ok((Self { db: Mutex::new(db) }, Opened::Damaged(kept))),
+            Err(e) => {
+                // Nothing has been saved in the new one yet.
+                remove_all(path);
+                if let Err(e) = move_all(&kept, path) {
+                    log::error!("store: could not put the file back: {e}");
+                }
+                Err(fail(e))
             }
         }
     }
@@ -117,7 +139,7 @@ impl Store {
         db.pragma_update(None, "secure_delete", "on")?;
         let healthy: String = db.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
         if healthy != "ok" {
-            return Err(rusqlite::Error::InvalidQuery);
+            return Err(check_failed(&healthy));
         }
         let version: usize = db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
         for (i, sql) in MIGRATIONS.iter().enumerate().skip(version) {
@@ -516,6 +538,92 @@ impl Store {
             "history": history,
         }))
     }
+}
+
+/// The files that make up one database.
+const PARTS: [&str; 4] = ["", "-wal", "-shm", "-journal"];
+const ASIDE: &str = ".damaged-";
+
+fn part(path: &Path, tail: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(tail);
+    name.into()
+}
+
+/// Moves a database with all its parts, or nothing.
+fn move_all(from: &Path, to: &Path) -> std::io::Result<()> {
+    for (i, tail) in PARTS.iter().enumerate() {
+        match std::fs::rename(part(from, tail), part(to, tail)) {
+            Err(e) if i == 0 || e.kind() != std::io::ErrorKind::NotFound => {
+                for tail in &PARTS[..i] {
+                    let _ = std::fs::rename(part(to, tail), part(from, tail));
+                }
+                return Err(e);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn remove_all(path: &Path) {
+    for tail in PARTS {
+        let _ = std::fs::remove_file(part(path, tail));
+    }
+}
+
+/// Early builds took a full disk for damage. They set the good database aside
+/// and left an empty file in its place.
+fn bring_back(path: &Path) {
+    let empty = match std::fs::metadata(path) {
+        Ok(m) => m.len() == 0,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    };
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name().map(|n| n.to_string_lossy().into_owned())) else {
+        return;
+    };
+    let Some(files) = empty.then(|| std::fs::read_dir(folder).ok()).flatten() else { return };
+    let (mut kept, mut logs) = (Vec::new(), Vec::new());
+    for file in files.flatten() {
+        let theirs = file.file_name().to_string_lossy().into_owned();
+        let stamp = |start: String| theirs.strip_prefix(&start)?.parse::<i64>().ok();
+        if file.metadata().is_ok_and(|m| m.len() > 0) {
+            kept.extend(stamp(format!("{name}{ASIDE}")).map(|t| (t, file.path())));
+            logs.extend(stamp(format!("{name}-wal{ASIDE}")).map(|t| (t, file.path())));
+        }
+    }
+    let Some((when, kept)) = kept.into_iter().max() else { return };
+    // They gave the log a name of its own, a few milliseconds later.
+    if let Some((_, log)) = logs.into_iter().filter(|(t, _)| (when..when + 2_000).contains(t)).min() {
+        if let Err(e) = std::fs::rename(log, part(&kept, "-wal")) {
+            return log::error!("store: could not bring the file back: {e}");
+        }
+    }
+    remove_all(path);
+    match move_all(&kept, path) {
+        Ok(()) => log::info!("store: brought back the file that was set aside"),
+        Err(e) => log::error!("store: could not bring the file back: {e}"),
+    }
+}
+
+/// The file itself is bad, as opposed to: it cannot be used right now.
+fn is_damage(e: &rusqlite::Error) -> bool {
+    matches!(
+        e.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+    )
+}
+
+/// What a failed check means. A page that the disk did not give is in the
+/// report as well, and says nothing about the file.
+fn check_failed(report: &str) -> rusqlite::Error {
+    use rusqlite::ffi;
+    let code = match report.split_once("unable to get the page. error code=") {
+        Some((_, code)) => code.trim().parse().unwrap_or(ffi::SQLITE_IOERR),
+        None if report.contains("failed to get page") => ffi::SQLITE_IOERR,
+        None => ffi::SQLITE_CORRUPT,
+    };
+    rusqlite::Error::SqliteFailure(ffi::Error::new(code), None)
 }
 
 fn is_locked(e: &rusqlite::Error) -> bool {
