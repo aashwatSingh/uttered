@@ -1,4 +1,5 @@
 use super::*;
+const DAY: Duration = Duration::from_secs(24 * 3600);
 
 fn store() -> (tempfile::TempDir, Store) {
     let dir = tempfile::tempdir().unwrap();
@@ -133,6 +134,119 @@ fn without_audio_only_what_became_text_loses_its_recording() {
     for (id, file) in &all {
         assert_eq!(s.history_entry(id).unwrap().unwrap().0.has_audio, file.exists());
     }
+}
+
+/// Everything on the disk that belongs to the database.
+fn on_disk(dir: &Path, text: &str) -> bool {
+    std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().is_file()).any(|f| {
+        std::fs::read(f.path()).unwrap().windows(text.len()).any(|w| w == text.as_bytes())
+    })
+}
+
+#[test]
+fn deleted_text_is_gone_from_the_disk() {
+    let (d, s) = store();
+    let mut old = HistoryEntry { created_at: now() - 2 * DAY_MS, ..heard("Marmalade") };
+    s.put_history(&mut old, None).unwrap();
+    s.tidy(Keep::Hours24, true).unwrap();
+    assert!(!on_disk(d.path(), "Marmalade") && !on_disk(d.path(), "marmalade"), "too old");
+
+    let mut e = heard("Tangerine");
+    s.put_history(&mut e, None).unwrap();
+    assert!(on_disk(d.path(), "Tangerine"));
+    s.delete_history(&[e.id]).unwrap();
+    assert!(!on_disk(d.path(), "Tangerine"), "deleted from history");
+
+    let n = Note { id: "".into(), title: "Clementine".into(), body: "".into(), updated_at: 0, pinned: false };
+    let n = s.save_note(n).unwrap().remove(0);
+    s.delete_note(&n.id).unwrap();
+    let w = s.save_dictionary(word("Mandarin")).unwrap().remove(0);
+    s.delete_dictionary(&w.id).unwrap();
+    let t = Snippet { id: "".into(), trigger: "Satsuma".into(), expansion: "Kumquat".into(), created_at: 0 };
+    let t = s.save_snippet(t).unwrap().remove(0);
+    s.delete_snippet(&t.id).unwrap();
+    for text in ["Clementine", "Mandarin", "Satsuma", "Kumquat"] {
+        assert!(!on_disk(d.path(), text), "{text}");
+    }
+}
+
+/// On Windows a file that is being played cannot be deleted.
+#[test]
+fn a_recording_that_cannot_be_deleted_now_is_not_forgotten() {
+    let (d, s) = store();
+    let audio = d.path().join("busy.wav");
+    std::fs::create_dir(&audio).unwrap();
+    let mut e = heard("x");
+    s.put_history(&mut e, Some(&audio)).unwrap();
+    s.tidy(Keep::Forever, false).unwrap();
+    assert_eq!(s.history_entry(&e.id).unwrap().unwrap().1.as_deref(), Some(&*audio));
+    std::fs::remove_dir(&audio).unwrap();
+    std::fs::write(&audio, b"x").unwrap();
+    s.tidy(Keep::Forever, false).unwrap();
+    assert!(!audio.exists() && s.history_entry(&e.id).unwrap().unwrap().1.is_none());
+}
+
+/// A page can still save what was deleted a moment ago.
+#[test]
+fn a_late_save_does_not_bring_back_what_was_deleted() {
+    let (_d, s) = store();
+    let n = Note { id: "".into(), title: "a".into(), body: "b".into(), updated_at: 0, pinned: false };
+    let n = s.save_note(n).unwrap().remove(0);
+    s.delete_note(&n.id).unwrap();
+    assert!(s.save_note(n).unwrap().is_empty());
+    let w = s.save_dictionary(word("Uttered")).unwrap().remove(0);
+    s.delete_dictionary(&w.id).unwrap();
+    assert_eq!(s.save_dictionary(w).unwrap_err().code, "notFound");
+    let t = Snippet { id: "".into(), trigger: "sig".into(), expansion: "Me".into(), created_at: 0 };
+    let t = s.save_snippet(t).unwrap().remove(0);
+    s.delete_snippet(&t.id).unwrap();
+    assert_eq!(s.save_snippet(t).unwrap_err().code, "notFound");
+    assert!(s.dictionary().unwrap().is_empty() && s.snippets().unwrap().is_empty());
+}
+
+#[test]
+fn an_update_changes_what_is_there_and_nothing_else() {
+    let (d, s) = store();
+    let audio = d.path().join("a.wav");
+    std::fs::write(&audio, b"x").unwrap();
+    let mut e = HistoryEntry { status: Status::Failed, text: "".into(), ..heard("x") };
+    s.put_history(&mut e, Some(&audio)).unwrap();
+
+    (e.text, e.status) = ("Retried.".into(), Status::Ok);
+    assert!(s.update_history(&mut e, true).unwrap() && e.has_audio);
+    assert_eq!(s.history_entry(&e.id).unwrap().unwrap(), (e.clone(), Some(audio)));
+    assert!(s.update_history(&mut e, false).unwrap() && !e.has_audio);
+    assert!(s.update_history(&mut e, true).unwrap() && !e.has_audio, "a recording that is gone stays gone");
+    assert_eq!(s.history_entry(&e.id).unwrap().unwrap(), (e.clone(), None));
+
+    s.delete_history(std::slice::from_ref(&e.id)).unwrap();
+    assert!(!s.update_history(&mut e, true).unwrap());
+    assert!(texts(&s).is_empty(), "deleted while Retry ran");
+}
+
+#[test]
+fn recordings_without_an_entry_are_found() {
+    let (d, s) = store();
+    let folder = d.path().join("audio");
+    std::fs::create_dir(&folder).unwrap();
+    let file = |name: &str, days: u32| {
+        let f = std::fs::File::create(folder.join(name)).unwrap();
+        f.set_modified(std::time::SystemTime::now() - DAY * days).unwrap();
+        folder.join(name)
+    };
+    let (named, new, old) = (file("named.wav", 20), file("new.wav", 1), file("old.wav", 20));
+    file("notes.txt", 20);
+    // The same file under another spelling of the folder.
+    s.put_history(&mut heard("x"), Some(&d.path().join("./audio/named.wav"))).unwrap();
+    let find = |age| {
+        let mut all = s.unnamed_audio(&folder, age).unwrap();
+        all.sort();
+        all
+    };
+    assert_eq!(find(Duration::ZERO), [new, old.clone()]);
+    assert_eq!(find(AUDIO_AGE), [old]);
+    assert!(named.exists());
+    assert!(s.unnamed_audio(&d.path().join("missing"), Duration::ZERO).unwrap().is_empty());
 }
 
 #[test]

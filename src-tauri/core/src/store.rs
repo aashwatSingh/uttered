@@ -4,6 +4,7 @@ use crate::model::*;
 use parking_lot::Mutex;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Each entry brings the file one version further. Never change one that shipped.
 const MIGRATIONS: &[&str] = &["
@@ -33,6 +34,8 @@ pub const MAX_FIELD: usize = 60;
 pub const MAX_EXPANSION: usize = 4_000;
 const TYPING_WPM: f64 = 40.0;
 const AUDIO_DAYS: i64 = 14;
+/// How long recordings are kept at most (H5).
+pub const AUDIO_AGE: Duration = Duration::from_secs(AUDIO_DAYS as u64 * 24 * 3600);
 const AUDIO_BYTES: u64 = 500 * 1024 * 1024;
 const DAY_MS: i64 = 86_400_000;
 
@@ -99,7 +102,7 @@ impl Store {
                 }
                 // SQLite has already waited for a lock. Others may let go soon.
                 Err(e) => match waits.next().filter(|_| !is_locked(&e)) {
-                    Some(ms) => std::thread::sleep(std::time::Duration::from_millis(ms)),
+                    Some(ms) => std::thread::sleep(Duration::from_millis(ms)),
                     None => return Err(fail(e)),
                 },
             }
@@ -133,7 +136,7 @@ impl Store {
         // Create it with the right permissions before SQLite does.
         let _ = files::open_append(path);
         let mut db = Connection::open(path)?;
-        db.busy_timeout(std::time::Duration::from_secs(3))?;
+        db.busy_timeout(Duration::from_secs(3))?;
         db.pragma_update(None, "journal_mode", "wal")?;
         db.pragma_update(None, "synchronous", "normal")?;
         db.pragma_update(None, "secure_delete", "on")?;
@@ -189,6 +192,56 @@ impl Store {
         Ok(())
     }
 
+    /// Changes an entry that is still there. Returns false, and writes nothing,
+    /// if it was deleted in the meantime. A recording can be let go of here,
+    /// but one that is gone does not come back.
+    pub fn update_history(&self, e: &mut HistoryEntry, keep_audio: bool) -> Result<bool> {
+        let has_audio = self
+            .db
+            .lock()
+            .query_row(
+                "UPDATE history SET raw=?2,text=?3,app=?4,category=?5,mode=?6,duration_ms=?7,words=?8,model_id=?9,
+                   polished=?10,status=?11,error=?12,edits=?13,audio=CASE WHEN ?14 THEN audio END
+                 WHERE id=?1 RETURNING audio IS NOT NULL",
+                params![
+                    e.id, e.raw, e.text, e.app, text_of(e.category), text_of(e.mode), e.duration_ms, e.words, e.model_id,
+                    e.polished, text_of(e.status), e.error, serde_json::to_string(&e.edits).unwrap_or_else(|_| "[]".into()),
+                    keep_audio,
+                ],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(fail)?;
+        e.has_audio = has_audio.unwrap_or(false);
+        Ok(has_audio.is_some())
+    }
+
+    /// Recordings in `folder` that no entry names and that are older than `age`.
+    /// Nobody can reach them from History, so nothing else ever deletes them.
+    ///
+    /// After a damaged file was replaced this is true of all recordings, and
+    /// the old file may still be saved. So give [`AUDIO_AGE`], unless the person
+    /// has just asked for everything to go.
+    pub fn unnamed_audio(&self, folder: &Path, age: Duration) -> Result<Vec<PathBuf>> {
+        // The files first: an entry is always written before its file arrives.
+        let Ok(files) = std::fs::read_dir(folder) else { return Ok(vec![]) };
+        let mut found: Vec<PathBuf> = files
+            .flatten()
+            .filter(|f| {
+                let old = |m: std::fs::Metadata| m.is_file() && m.modified().is_ok_and(|t| t.elapsed().unwrap_or_default() >= age);
+                f.metadata().is_ok_and(old)
+            })
+            .map(|f| f.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "wav"))
+            .collect();
+        // By name alone, because the same folder can be written in many ways.
+        let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+        let named: std::collections::HashSet<_> =
+            audio_of(&self.db.lock(), "1=1", &[]).map_err(fail)?.iter().map(|(_, p)| name(p)).collect();
+        found.retain(|p| !named.contains(&name(p)));
+        Ok(found)
+    }
+
     pub fn list_history(&self, query: &str, before: Option<i64>, limit: u32) -> Result<HistoryPage> {
         let limit = limit.clamp(1, 500);
         let like = format!("%{}%", escape_like(query.trim()));
@@ -234,19 +287,27 @@ impl Store {
     pub fn delete_history(&self, ids: &[String]) -> Result<()> {
         let mut db = self.db.lock();
         let tx = db.transaction().map_err(fail)?;
+        let mut audio = vec![];
         for id in ids {
-            drop_audio(&tx, "id=?1", params![id]).map_err(fail)?;
-            tx.execute("DELETE FROM history WHERE id=?1", [id]).map_err(fail)?;
+            audio.extend(delete_entries(&tx, "id=?1", params![id]).map_err(fail)?);
         }
-        tx.commit().map_err(fail)
+        tx.commit().map_err(fail)?;
+        for (_, path) in &audio {
+            remove(path);
+        }
+        empty_log(&db);
+        Ok(())
     }
 
     pub fn clear_history(&self) -> Result<()> {
-        let db = self.db.lock();
-        drop_audio(&db, "1=1", &[]).map_err(fail)?;
-        db.execute("DELETE FROM history", []).map_err(fail)?;
-        // Text also lingers in the write-ahead log until it is emptied.
-        let _ = db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
+        let mut db = self.db.lock();
+        let tx = db.transaction().map_err(fail)?;
+        let audio = delete_entries(&tx, "1=1", &[]).map_err(fail)?;
+        tx.commit().map_err(fail)?;
+        for (_, path) in &audio {
+            remove(path);
+        }
+        empty_log(&db);
         Ok(())
     }
 
@@ -259,33 +320,34 @@ impl Store {
             Keep::Hours24 => now() - DAY_MS,
             Keep::Never => i64::MAX,
         };
-        let audio_oldest = now() - AUDIO_DAYS * DAY_MS;
-        let db = self.db.lock();
+        let mut db = self.db.lock();
+        let tx = db.transaction().map_err(fail)?;
+        let audio = delete_entries(&tx, "created_at < ?1", params![oldest]).map_err(fail)?;
+        let gone = tx.changes() > 0;
+        tx.commit().map_err(fail)?;
+        for (_, path) in &audio {
+            remove(path);
+        }
+        if gone {
+            empty_log(&db);
+        }
+
         // A recording that did not become text is all there is of it, so it
         // stays for the two weeks even if recordings are not kept otherwise.
-        drop_audio(
-            &db,
-            "(created_at < ?1 OR (?2 AND status = 'ok'))",
-            params![oldest.max(audio_oldest), !keep_audio],
-        )
-        .map_err(fail)?;
-        let gone = db.execute("DELETE FROM history WHERE created_at < ?1", [oldest]).map_err(fail)?;
-
-        let mut stmt = db
-            .prepare("SELECT id, audio FROM history WHERE audio IS NOT NULL ORDER BY created_at DESC")
-            .map_err(fail)?;
-        let rows: Vec<(String, String)> = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-            .and_then(|r| r.collect())
-            .map_err(fail)?;
+        let filter = "(created_at < ?1 OR (?2 AND status = 'ok'))";
+        let mut audio = audio_of(&db, filter, params![now() - AUDIO_DAYS * DAY_MS, !keep_audio]).map_err(fail)?;
         let mut total = 0;
-        for (id, audio) in rows {
-            total += std::fs::metadata(&audio).map_or(0, |m| m.len());
+        for (id, path) in audio_of(&db, "1=1 ORDER BY created_at DESC", &[]).map_err(fail)? {
+            total += std::fs::metadata(&path).map_or(0, |m| m.len());
             if total > AUDIO_BYTES {
-                drop_audio(&db, "id=?1", params![id]).map_err(fail)?;
+                audio.push((id, path));
             }
         }
-        Ok(gone > 0)
+        // One that cannot be deleted now keeps its place, and its turn comes again.
+        for (id, _) in audio.iter().filter(|(_, p)| remove(p)) {
+            db.execute("UPDATE history SET audio=NULL WHERE id=?1", [id]).map_err(fail)?;
+        }
+        Ok(gone)
     }
 
     // --- totals ---------------------------------------------------------
@@ -346,6 +408,13 @@ impl Store {
         })
     }
 
+    fn delete_from(&self, table: &str, id: &str) -> Result<()> {
+        let db = self.db.lock();
+        db.execute(&format!("DELETE FROM {table} WHERE id=?1"), [id]).map_err(fail)?;
+        empty_log(&db);
+        Ok(())
+    }
+
     // --- dictionary -----------------------------------------------------
 
     pub fn dictionary(&self) -> Result<Vec<DictionaryEntry>> {
@@ -378,23 +447,24 @@ impl Store {
             check_field(&s, "spoken form")?;
             seen.push(s);
         }
-        if e.id.is_empty() {
-            e.id = new_id();
-            e.created_at = now();
+        let list = serde_json::to_string(&seen).unwrap_or_default();
+        let db = self.db.lock();
+        // With an id it was there before, so if it is missing it was deleted.
+        let done = if e.id.is_empty() {
+            let new = params![new_id(), e.word, list, e.starred, text_of(e.source), now()];
+            db.execute("INSERT INTO dictionary VALUES (?1,?2,?3,?4,?5,?6)", new)
+        } else {
+            db.execute("UPDATE dictionary SET word=?2, sounds_like=?3, starred=?4 WHERE id=?1", params![e.id, e.word, list, e.starred])
+        };
+        if done.map_err(|err| duplicate(err, &format!("\"{}\" is already in your dictionary.", e.word)))? == 0 {
+            return Err(deleted("word"));
         }
-        self.db
-            .lock()
-            .execute(
-                "INSERT INTO dictionary VALUES (?1,?2,?3,?4,?5,?6)
-                 ON CONFLICT(id) DO UPDATE SET word=?2, sounds_like=?3, starred=?4",
-                params![e.id, e.word, serde_json::to_string(&seen).unwrap_or_default(), e.starred, text_of(e.source), e.created_at],
-            )
-            .map_err(|err| duplicate(err, &format!("\"{}\" is already in your dictionary.", e.word)))?;
+        drop(db);
         self.dictionary()
     }
 
     pub fn delete_dictionary(&self, id: &str) -> Result<Vec<DictionaryEntry>> {
-        self.db.lock().execute("DELETE FROM dictionary WHERE id=?1", [id]).map_err(fail)?;
+        self.delete_from("dictionary", id)?;
         self.dictionary()
     }
 
@@ -467,22 +537,21 @@ impl Store {
         if s.expansion.chars().count() > MAX_EXPANSION {
             return Err(AppError::new("invalid", "Snippets can have up to 4,000 characters."));
         }
-        if s.id.is_empty() {
-            s.id = new_id();
-            s.created_at = now();
+        let db = self.db.lock();
+        let done = if s.id.is_empty() {
+            db.execute("INSERT INTO snippets VALUES (?1,?2,?3,?4)", params![new_id(), s.trigger, s.expansion, now()])
+        } else {
+            db.execute("UPDATE snippets SET trigger=?2, expansion=?3 WHERE id=?1", params![s.id, s.trigger, s.expansion])
+        };
+        if done.map_err(|e| duplicate(e, &format!("You already have a snippet for \"{}\".", s.trigger)))? == 0 {
+            return Err(deleted("snippet"));
         }
-        self.db
-            .lock()
-            .execute(
-                "INSERT INTO snippets VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET trigger=?2, expansion=?3",
-                params![s.id, s.trigger, s.expansion, s.created_at],
-            )
-            .map_err(|e| duplicate(e, &format!("You already have a snippet for \"{}\".", s.trigger)))?;
+        drop(db);
         self.snippets()
     }
 
     pub fn delete_snippet(&self, id: &str) -> Result<Vec<Snippet>> {
-        self.db.lock().execute("DELETE FROM snippets WHERE id=?1", [id]).map_err(fail)?;
+        self.delete_from("snippets", id)?;
         self.snippets()
     }
 
@@ -497,26 +566,27 @@ impl Store {
         rows.and_then(|r| r.collect()).map_err(fail)
     }
 
-    pub fn save_note(&self, mut n: Note) -> Result<Vec<Note>> {
+    /// A page saves as the person types, so a save can arrive after the note was
+    /// deleted. It stays deleted then.
+    pub fn save_note(&self, n: Note) -> Result<Vec<Note>> {
         if n.title.len() + n.body.len() > 4_000_000 {
             return Err(AppError::new("invalid", "This note is too long to save. Split it into two."));
         }
-        if n.id.is_empty() {
-            n.id = new_id();
-        }
-        self.db
-            .lock()
-            .execute(
-                "INSERT INTO notes VALUES (?1,?2,?3,?4,?5)
-                 ON CONFLICT(id) DO UPDATE SET title=?2, body=?3, updated_at=CASE WHEN title=?2 AND body=?3 THEN updated_at ELSE ?4 END, pinned=?5",
-                params![n.id, n.title, n.body, now(), n.pinned],
+        let (sql, id) = if n.id.is_empty() {
+            ("INSERT INTO notes VALUES (?1,?2,?3,?4,?5)", new_id())
+        } else {
+            (
+                "UPDATE notes SET title=?2, body=?3, updated_at=CASE WHEN title=?2 AND body=?3 THEN updated_at ELSE ?4 END, pinned=?5
+                 WHERE id=?1",
+                n.id,
             )
-            .map_err(fail)?;
+        };
+        self.db.lock().execute(sql, params![id, n.title, n.body, now(), n.pinned]).map_err(fail)?;
         self.notes()
     }
 
     pub fn delete_note(&self, id: &str) -> Result<Vec<Note>> {
-        self.db.lock().execute("DELETE FROM notes WHERE id=?1", [id]).map_err(fail)?;
+        self.delete_from("notes", id)?;
         self.notes()
     }
 
@@ -641,21 +711,41 @@ fn duplicate(e: rusqlite::Error, message: &str) -> AppError {
     }
 }
 
-/// Deletes the recordings of the entries that match and forgets them.
-fn drop_audio(db: &Connection, filter: &str, params: &[&dyn rusqlite::ToSql]) -> rusqlite::Result<()> {
-    let mut stmt = db.prepare(&format!("SELECT audio FROM history WHERE audio IS NOT NULL AND {filter}"))?;
-    let paths: Vec<String> = stmt.query_map(params, |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-    for path in &paths {
-        if let Err(e) = std::fs::remove_file(path) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                log::warn!("store: could not delete a recording: {e}");
-            }
+/// The ids and recordings of the entries that match.
+fn audio_of(db: &Connection, filter: &str, params: &[&dyn rusqlite::ToSql]) -> rusqlite::Result<Vec<(String, PathBuf)>> {
+    let mut stmt = db.prepare(&format!("SELECT id, audio FROM history WHERE audio IS NOT NULL AND {filter}"))?;
+    let rows = stmt.query_map(params, |r| Ok((r.get(0)?, r.get::<_, String>(1)?.into())))?;
+    rows.collect()
+}
+
+/// Deletes entries and returns their recordings, to be removed once the
+/// entries are really gone.
+fn delete_entries(db: &Connection, filter: &str, params: &[&dyn rusqlite::ToSql]) -> rusqlite::Result<Vec<(String, PathBuf)>> {
+    let audio = audio_of(db, filter, params)?;
+    db.execute(&format!("DELETE FROM history WHERE {filter}"), params)?;
+    Ok(audio)
+}
+
+/// Returns true if the file is gone.
+fn remove(path: &Path) -> bool {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            log::warn!("store: could not delete a recording: {e}");
+            false
         }
+        _ => true,
     }
-    if !paths.is_empty() {
-        db.execute(&format!("UPDATE history SET audio=NULL WHERE {filter}"), params)?;
+}
+
+/// Deleted text stays readable in the write-ahead log until that is emptied.
+fn empty_log(db: &Connection) {
+    if let Err(e) = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())) {
+        log::warn!("store: could not empty the log: {}", redact(&e));
     }
-    Ok(())
+}
+
+fn deleted(what: &str) -> AppError {
+    AppError::new("notFound", format!("This {what} was deleted in the meantime."))
 }
 
 fn entry(r: &Row<'_>) -> rusqlite::Result<HistoryEntry> {
