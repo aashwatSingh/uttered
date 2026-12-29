@@ -51,6 +51,20 @@ p { margin: 0; }
 .live-line { width: 150px; height: 30px; display: grid; place-items: center; }
 .live-line canvas { display: block; }
 .calm-label { font-style: italic; }
+/* A microphone that is slow to open: a word and a turning ring where the line will be. The ring is
+   round and the line is long, and only the line has a colour, so the two cannot be mixed up.
+   When it listens the word is gone before the line opens, and all of it takes 150 ms. */
+.starting { display: flex; align-items: center; gap: 8px; font-style: italic; color: var(--pill-muted); white-space: nowrap; transition: transform var(--glide), opacity 0.05s linear, visibility 0.05s; }
+.wait { flex: none; color: var(--pill-ink); animation: turn 1.8s linear infinite paused; }
+.wait circle { stroke: var(--ring); }
+@keyframes turn { to { transform: rotate(1turn); } }
+.live-line { transition: transform var(--glide), opacity 0.1s linear 0.05s, visibility 0.1s linear 0.05s; }
+.live-line canvas { transition: transform 0.1s ease-out 0.05s; }
+.live-view[data-kind="listening"] .live-side { transition: transform var(--glide), opacity 0.1s linear 0.05s, visibility 0.1s linear 0.05s; }
+[data-slow] .starting { transition: transform var(--glide), opacity 0.14s linear 0.06s, visibility 0.14s linear 0.06s; }
+[data-slow] .wait { animation-play-state: running; }
+[data-slow] .live-line { transition: transform var(--glide), opacity 0.1s linear, visibility 0.1s; }
+[data-slow] .live-line canvas { transform: scaleX(0.1); transition: transform 0.1s ease-in; }
 .mono[data-warn] { color: var(--pill-ink); font-weight: 500; }
 .round { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; color: var(--pill-ink); background: var(--pill-2); transition: background-color 0.25s, color 0.25s; }
 .round:hover { background: var(--ring); }
@@ -80,13 +94,15 @@ p { margin: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; transition-delay: 0s !important; }
+  .wait { animation: none; }
 }
 @media (forced-colors: active) {
   :root { --line-said: CanvasText; --line-written: CanvasText; --line-rest: CanvasText; }
   .bar-ring > i { forced-color-adjust: none; background: CanvasText; }
   .bar-pill { forced-color-adjust: none; background: Canvas; color: CanvasText; }
   .rest-line { background: CanvasText; }
-  .mono, .idle-or, .done svg { color: CanvasText; }
+  .mono, .idle-or, .starting, .wait, .done svg { color: CanvasText; }
+  .wait circle { stroke: CanvasText; stroke-opacity: 0.35; }
   .round, .act, .key { background: Canvas; color: CanvasText; border: 1px solid CanvasText; }
   .act { line-height: 26px; }
   .round:hover, .act:hover, .round-solid, .act-solid { background: Highlight; color: HighlightText; }

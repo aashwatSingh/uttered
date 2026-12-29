@@ -149,3 +149,138 @@ test("with reduced motion there is no moving canvas, and words say the state", a
   await expect(page.getByText("Listening").first()).toBeVisible();
   await expect(page.locator("canvas")).toHaveCount(0);
 });
+
+// Words said before the microphone is open are lost, so the bar must not look ready before it is.
+
+/** What can be seen of the word, the line and the clock right now, and what was announced. */
+const look = () => {
+  const seen = (selector: string) => {
+    const el = document.querySelector<HTMLElement>(`.scene[data-here] ${selector}`);
+    return el && getComputedStyle(el).visibility === "visible" && Number(getComputedStyle(el).opacity) > 0.01 ? el.textContent! || "yes" : "";
+  };
+  return { word: seen(".starting"), line: seen(".live-line") && "yes", clock: seen(".live-side").replace("yes", ""), said: document.querySelector("[role=status]")!.textContent };
+};
+const STARTING = { word: "Starting", line: "", clock: "", said: "Starting" };
+
+/** Starts a dictation and keeps every different look of the bar, frame by frame, with its time. */
+const film = (page: Page, mode: "hold" | "handsFree", ms: number) =>
+  page.evaluate(
+    async ([source, mode, ms]) => {
+      const look = new Function(`return (${source})()`) as () => unknown;
+      const seen: { at: number; look: string }[] = [];
+      const start = performance.now();
+      void window.__utteredMock!.startSession(mode);
+      while (performance.now() - start < ms) {
+        const now = JSON.stringify(look());
+        if (seen.at(-1)?.look !== now) seen.push({ at: performance.now() - start, look: now });
+        await new Promise(requestAnimationFrame);
+      }
+      return seen.map((s) => ({ at: s.at, ...(JSON.parse(s.look) as { word: string; line: string; clock: string; said: string }) }));
+    },
+    [String(look), mode, ms] as const,
+  );
+
+test("a normal microphone never makes the bar say Starting", async ({ page }) => {
+  for (const reducedMotion of ["no-preference", "reduce"] as const) {
+    await page.emulateMedia({ reducedMotion });
+    await open(page, "/bar.html");
+    const seen = await film(page, "handsFree", 900);
+    expect(seen.map((s) => s.word).join("")).toBe("");
+    expect([...new Set(seen.map((s) => s.said))]).toEqual(["", "Listening"]);
+    expect(seen.at(-1)).toMatchObject({ line: "yes", clock: "0:00" });
+  }
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test.describe(`a slow microphone, ${colorScheme}`, () => {
+    test.use({ colorScheme });
+
+    test("the bar says Starting with no line and no clock, then listens", async ({ page }) => {
+      const bar = await open(page, "/bar.html?mock=slowMic");
+      const seen = await film(page, "handsFree", 3200);
+      expect([...new Set(seen.map((s) => s.said))]).toEqual(["", "Starting", "Listening"]);
+      const word = seen.find((s) => s.word)!;
+      expect(word.at).toBeGreaterThan(400);
+      expect(seen.filter((s) => s.said !== "Listening").map((s) => s.clock).join(""), "no clock before it listens").toBe("");
+      expect(seen.filter((s) => s.said === "Starting").at(-1)).toMatchObject(STARTING);
+      expect(seen.at(-1)).toMatchObject({ word: "", line: "yes", said: "Listening" });
+      expect(seen.at(-1)!.clock).toMatch(/^0:0\d$/);
+      expect(await page.evaluate(() => window.__utteredMock!.barSizes.at(-1)), "the size of the live bar").toEqual([340, 52]);
+      bar.quiet();
+    });
+
+    test("the ring turns, and the change to listening takes 150 ms", async ({ page }) => {
+      await open(page, "/bar.html");
+      await set(page, { kind: "arming", mode: "handsFree" });
+      await expect(page.locator(".starting")).toBeVisible();
+      await page.waitForTimeout(600);
+      const running = () => page.evaluate(() => document.getAnimations().filter((a) => a.playState === "running").map((a) => (a as CSSAnimation).animationName));
+      expect(await running()).toEqual(["turn"]);
+      const change = await page.evaluate(async () => {
+        const list: { what: string; end: number }[] = [];
+        document.addEventListener("transitionrun", (ev) => {
+          const on = (ev.target as Element).getAnimations() as CSSTransition[];
+          for (const a of on) if (a.transitionProperty === ev.propertyName) list.push({ what: ev.propertyName, end: Number(a.effect!.getComputedTiming().endTime) });
+        });
+        window.__utteredMock!.setSession({ kind: "listening", mode: "handsFree", startedAt: Date.now(), warnLimit: false });
+        await new Promise((r) => setTimeout(r, 400));
+        return list;
+      });
+      expect(change.map((c) => c.what)).toContain("opacity");
+      expect(Math.round(Math.max(...change.map((c) => c.end)))).toBeLessThanOrEqual(150);
+      expect(await page.evaluate(look)).toMatchObject({ word: "", line: "yes", clock: "0:00" });
+      expect(await running(), "the ring rests").toEqual([]);
+    });
+
+    test("with reduced motion the words are the same and nothing moves", async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await open(page, "/bar.html?mock=slowMic");
+      const seen = await film(page, "handsFree", 1500);
+      expect([...new Set(seen.map((s) => s.said))]).toEqual(["", "Starting"]);
+      expect(seen.at(-1)).toMatchObject(STARTING);
+      expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+      const ring = () => page.locator(".wait").screenshot();
+      const before = await ring();
+      await page.waitForTimeout(250);
+      expect((await ring()).equals(before)).toBe(true);
+      await expect(page.locator(".calm-label")).toHaveText("Listening");
+      expect(await page.evaluate(look)).toMatchObject({ word: "", said: "Listening" });
+    });
+  });
+}
+
+test("Cancel, Escape and Finish work while the microphone is starting, and the next dictation starts clean", async ({ page }) => {
+  const bar = await open(page, "/bar.html?mock=slowMic");
+  const start = async () => {
+    const seen = await film(page, "handsFree", 700);
+    // By 100 ms the last fade is over, and until 400 ms there is only the line.
+    for (const at of [100, 390]) expect(seen.filter((s) => s.at <= at).at(-1), `${at} ms`).toMatchObject({ word: "", line: "yes", clock: "", said: "" });
+    await expect(page.getByRole("status")).toHaveText("Starting");
+  };
+  await start();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("status")).toHaveText("Cancelled");
+  await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await start();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("status")).toHaveText("Cancelled");
+  await start();
+  await page.getByRole("button", { name: "Finish and write it" }).click();
+  await expect(page.locator(".told")).toContainText("The microphone was still starting");
+  await start();
+  await expect(page.getByText("0:01")).toBeVisible();
+  await expect(page.locator(".starting")).toBeHidden();
+  bar.quiet();
+});
+
+test("hold can turn into hands-free while the microphone is starting", async ({ page }) => {
+  await open(page, "/bar.html?mock=slowMic");
+  await page.keyboard.down("F8");
+  await expect(page.getByRole("status")).toHaveText("Starting");
+  await expect(page.getByRole("button", { name: "Cancel" })).toHaveCount(0);
+  await page.keyboard.press("F9");
+  await page.keyboard.up("F8");
+  await expect(page.getByRole("button", { name: "Cancel" })).toBeVisible();
+  await expect.poll(() => page.evaluate(look)).toEqual(STARTING);
+  await expect(page.getByText("0:01")).toBeVisible();
+});

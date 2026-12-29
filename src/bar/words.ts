@@ -1,5 +1,6 @@
-import type { CopiedReason, NoticeAction, Platform, SessionState } from "../lib/types";
+import type { CopiedReason, NoticeAction, Platform } from "../lib/types";
 import { plural } from "../lib/format";
+import type { Shown } from "./presenter";
 
 const paste = (platform: Platform) => (platform === "macos" ? "⌘V" : "Ctrl+V");
 
@@ -27,11 +28,12 @@ export const ACTIONS: Record<NoticeAction, { label: string; page: string | null 
 };
 
 /** What a screen reader says for each state. */
-export function spoken(state: SessionState, platform: Platform): string {
+export function spoken(state: Shown, platform: Platform): string {
   switch (state.kind) {
     case "idle":
-    case "arming":
       return "";
+    case "arming":
+      return state.slow ? "Starting" : "";
     case "listening":
       return state.warnLimit ? "One minute left" : state.mode === "command" ? "Listening for a command" : "Listening";
     case "transcribing":

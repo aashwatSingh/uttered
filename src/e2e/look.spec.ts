@@ -40,6 +40,7 @@ for (const theme of ["light", "dark"] as const) {
     test("every bar state is accessible", async ({ page }) => {
       await open(page, "/bar.html");
       const states = [
+        { kind: "arming", mode: "handsFree" }, // long enough for the bar to say Starting
         { kind: "listening", mode: "handsFree", startedAt: Date.now(), warnLimit: false },
         { kind: "transcribing", mode: "hold" },
         { kind: "inserted", words: 4, entryId: "a" },

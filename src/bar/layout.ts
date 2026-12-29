@@ -1,4 +1,4 @@
-import type { SessionState } from "../lib/types";
+import type { Shown } from "./presenter";
 
 export interface Size {
   w: number;
@@ -18,18 +18,21 @@ export interface SessionLook {
   size: Size;
   /** Offsets of each piece from the middle of the pill, and whether it is there at all. */
   cancel: { x: number; on: boolean };
-  line: { x: number };
+  line: { x: number; on: boolean };
+  /** The word that stands in for the line and the clock while a slow microphone opens. */
+  starting: { x: number; on: boolean };
   tag: { x: number; on: boolean };
   side: { x: number; on: boolean; w: number };
   finish: { x: number; on: boolean };
 }
 
-export type Live = Extract<SessionState, { kind: "arming" | "listening" | "transcribing" | "polishing" }>;
-export const isLive = (s: SessionState): s is Live => s.kind === "arming" || s.kind === "listening" || s.kind === "transcribing" || s.kind === "polishing";
+export type Live = Extract<Shown, { kind: "arming" | "listening" | "transcribing" | "polishing" }>;
+export const isLive = (s: Shown): s is Live => s.kind === "arming" || s.kind === "listening" || s.kind === "transcribing" || s.kind === "polishing";
 
 /** Lays the pieces of a session out by arithmetic, so a change of state never measures the page. */
 export function sessionLook(state: Live, clock: string): SessionLook {
   const listening = state.kind === "listening" || state.kind === "arming";
+  const slow = state.kind === "arming" && Boolean(state.slow);
   const free = state.mode === "handsFree";
   const cancel = !listening || free;
   const finish = listening && free;
@@ -57,12 +60,15 @@ export function sessionLook(state: Live, clock: string): SessionLook {
   }
   const lineX = x.get("line")!;
   const edge = lineX + LINE.w / 2;
+  const sideX = x.get("side") ?? edge;
   return {
     size: { w: Math.round(width), h: HEIGHT },
     cancel: { x: x.get("cancel") ?? lineX - LINE.w / 2, on: cancel },
     tag: { x: x.get("tag") ?? lineX - LINE.w / 2, on: tag },
-    line: { x: lineX },
-    side: { x: x.get("side") ?? edge, on: sideWidth > 0, w: sideWidth },
+    line: { x: lineX, on: !slow },
+    // In the middle of the room the line and the clock will take, so the pill keeps its size.
+    starting: { x: (lineX - LINE.w / 2 + sideX + sideWidth / 2) / 2, on: slow },
+    side: { x: sideX, on: sideWidth > 0 && !slow, w: sideWidth },
     finish: { x: x.get("finish") ?? edge, on: finish },
   };
 }

@@ -42,6 +42,7 @@ Words used here: **tap** = key released less than 300 ms after it went down. **S
 - F9 [0.1] Transparent parts of the bar window pass clicks through to the app underneath.
 - F10 [0.1] Reduced-motion and high-contrast settings are honoured; state is never shown by colour alone.
 - F11 [later] The bar can be dragged and remembers its place per screen.
+- F12 [0.1] When `arming` lasts more than 400 ms, the bar says Starting beside a turning ring, with no line and no clock, and screen readers hear it. When `listening` begins, the word goes and the live line (and the hands-free clock) are there within 150 ms. A microphone that opens sooner shows none of this. The pill keeps its size. With reduced motion the ring stands still.
 
 ## 3. Inserting text
 

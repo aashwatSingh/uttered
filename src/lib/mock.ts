@@ -88,6 +88,7 @@ const FLAGS = [
   "selectionChanged",
   "noPasteTool",
   "nearLimit", // listening starts at 19 minutes
+  "slowMic", // the microphone takes 2.5 s to open, as a Bluetooth headset does
   "noMics",
 ] as const;
 type Flag = (typeof FLAGS)[number];
@@ -186,6 +187,7 @@ export class MockApi implements Api {
   private stats: Stats;
   private session: SessionState = { kind: "idle" };
   private run = 0;
+  private armedAt = 0;
   private levels: ReturnType<typeof setInterval> | undefined;
   private spoken = 0;
   private capturing = false;
@@ -474,8 +476,8 @@ export class MockApi implements Api {
     this.emit("session", copy(state));
   }
 
-  private notice(code: NoticeCode) {
-    this.setSession({ kind: "notice", code, ...NOTICES[code], entryId: "h5" });
+  private notice(code: NoticeCode, message = NOTICES[code].message) {
+    this.setSession({ kind: "notice", code, ...NOTICES[code], message, entryId: "h5" });
     this.idleAfter(6000);
   }
 
@@ -491,11 +493,13 @@ export class MockApi implements Api {
     const run = ++this.run;
     const early = BEFORE_LISTENING.find((code) => this.has(code));
     if (early) return this.notice(early);
+    this.armedAt = Date.now();
     this.setSession({ kind: "arming", mode });
-    await wait(130);
-    if (run !== this.run) return;
+    await wait(this.has("slowMic") ? 2500 : 130);
+    const now = this.session as SessionState;
+    if (run !== this.run || now.kind !== "arming") return;
     const minutes = this.has("nearLimit") ? 19 : 0;
-    this.setSession({ kind: "listening", mode, startedAt: Date.now() - minutes * 60_000, warnLimit: minutes > 0 });
+    this.setSession({ kind: "listening", mode: now.mode, startedAt: Date.now() - minutes * 60_000, warnLimit: minutes > 0 });
     this.startLevels();
   };
 
@@ -507,11 +511,12 @@ export class MockApi implements Api {
   finishSession = async () => {
     if (this.session.kind !== "listening" && this.session.kind !== "arming") return;
     const run = ++this.run;
-    const { mode } = this.session;
-    const startedAt = this.session.kind === "listening" ? this.session.startedAt : Date.now();
+    const { mode, kind } = this.session;
+    const startedAt = this.session.kind === "listening" ? this.session.startedAt : this.armedAt;
     this.stopLevels();
     const tapped = mode === "hold" && Date.now() - startedAt < 300;
     if (tapped || this.has("tooShort")) return this.notice("tooShort");
+    if (kind === "arming") return this.notice("tooShort", "The microphone was still starting, so nothing was recorded. Speak once the bar shows it is listening.");
     this.setSession({ kind: "transcribing", mode });
     await wait(520);
     if (run !== this.run) return;
@@ -567,7 +572,7 @@ export class MockApi implements Api {
     if (!["listening", "arming", "transcribing", "polishing"].includes(this.session.kind)) return;
     ++this.run;
     this.stopLevels();
-    this.setSession({ kind: "cancelled", canUndo: true });
+    this.setSession({ kind: "cancelled", canUndo: this.session.kind !== "arming" });
     this.idleAfter(4000);
   };
 
@@ -810,7 +815,7 @@ export class MockApi implements Api {
         } else if (part === "F9" || matches("handsFree")) {
           ev.preventDefault();
           if (live && this.session.kind === "listening" && this.session.mode === "handsFree") void this.finishSession();
-          else if (live && this.session.kind === "listening") this.setSession({ ...this.session, mode: "handsFree" });
+          else if (this.session.kind === "listening" || this.session.kind === "arming") this.setSession({ ...this.session, mode: "handsFree" });
           else void this.startSession("handsFree");
         } else if (part === "F8" || matches("hold")) {
           void this.startSession("hold");

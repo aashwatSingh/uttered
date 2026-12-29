@@ -6,7 +6,7 @@ import type { Platform, SessionState, Settings } from "../lib/types";
 import { CheckIcon, CloseIcon, MicIcon, StopIcon } from "../ui/Icons";
 import { Keys } from "../ui/controls";
 import { clip, clockText, isLive, LINE, REST, SESSION_WINDOW, sessionLook, STAGE, windowFor, type Live, type Size } from "./layout";
-import { Presenter } from "./presenter";
+import { Presenter, type Shown } from "./presenter";
 import { ACTIONS, copiedLine, spoken } from "./words";
 
 const MORPH_MS = 420;
@@ -42,10 +42,10 @@ const platformOf = (settings: Settings | null): Platform => {
 };
 
 type SceneKey = "idle" | "live" | "inserted" | "copied" | "cancelled" | "notice";
-const sceneOf = (state: SessionState): SceneKey => (isLive(state) ? "live" : state.kind);
+const sceneOf = (state: Shown): SceneKey => (isLive(state) ? "live" : state.kind);
 
 export function Bar() {
-  const [state, setState] = useState<SessionState>({ kind: "idle" });
+  const [state, setState] = useState<Shown>({ kind: "idle" });
   const [settings, setSettings] = useState<Settings | null>(null);
   const [near, setNear] = useState(false);
   const [presenter] = useState(() => new Presenter(setState));
@@ -161,8 +161,8 @@ export function Bar() {
 }
 
 /** Keeps the scene that is leaving on the page just long enough to fade. */
-function useScenes(scene: SceneKey, state: SessionState) {
-  const [list, setList] = useState<{ key: SceneKey; state: SessionState }[]>([{ key: scene, state }]);
+function useScenes(scene: SceneKey, state: Shown) {
+  const [list, setList] = useState<{ key: SceneKey; state: Shown }[]>([{ key: scene, state }]);
   const others = list.filter((s) => s.key !== scene);
   const now = [...others, { key: scene, state }];
   useEffect(() => {
@@ -231,6 +231,7 @@ function LiveView({ state, here, fit, onCancel, onFinish }: { state: Live; here:
   const clock = useClock(startedAt, warn);
   const look = sessionLook(state, clock);
   const { w, h } = look.size;
+  const slow = look.starting.on;
 
   useLayoutEffect(() => {
     if (here) fit({ w, h }, SESSION_WINDOW);
@@ -252,25 +253,34 @@ function LiveView({ state, here, fit, onCancel, onFinish }: { state: Live; here:
     };
   }, [calm]);
   useEffect(() => {
-    line.current?.set(!here ? "rest" : state.kind === "arming" ? "arming" : state.kind === "listening" ? "voice" : state.kind === "transcribing" ? "writing" : "polishing");
-  }, [state.kind, here, calm]);
+    line.current?.set(!here || slow ? "rest" : state.kind === "arming" ? "arming" : state.kind === "listening" ? "voice" : state.kind === "transcribing" ? "writing" : "polishing");
+  }, [state.kind, slow, here, calm]);
 
-  const listening = state.kind === "listening" || state.kind === "arming";
+  const arming = state.kind === "arming";
+  const listening = state.kind === "listening" || arming;
   // Keep the last words in place while they fade out.
   const side = useLast(look.side.on ? (listening ? clock : state.kind === "transcribing" ? "Writing" : "Polishing") : "");
   return (
-    <div className="live-view" data-kind={state.kind}>
+    <div className="live-view" data-kind={state.kind} data-slow={slow || undefined}>
       <button type="button" className="round live-piece" style={at(look.cancel.x, look.cancel.on)} aria-label="Cancel" title="Cancel" onClick={onCancel}>
         <CloseIcon />
       </button>
       <span className="live-piece mono" style={at(look.tag.x, look.tag.on)}>
         Command
       </span>
-      <span className="live-piece live-line" style={at(look.line.x)}>
-        {calm ? <span className="calm-label">{state.kind === "arming" ? "Starting" : listening ? "Listening" : state.kind === "transcribing" ? "Writing" : "Polishing"}</span> : <canvas ref={canvas} aria-hidden="true" />}
+      <span className="live-piece starting" style={at(look.starting.x, slow)}>
+        <svg className="wait" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="6" />
+          <path d="M8 2a6 6 0 0 1 6 6" />
+        </svg>
+        Starting
       </span>
-      <span className="live-piece mono" data-warn={warn || undefined} style={at(look.side.x, look.side.on && !(calm && !listening))}>
-        {side}
+      <span className="live-piece live-line" style={at(look.line.x, look.line.on)}>
+        {calm ? <span className="calm-label">{arming ? "" : listening ? "Listening" : state.kind === "transcribing" ? "Writing" : "Polishing"}</span> : <canvas ref={canvas} aria-hidden="true" />}
+      </span>
+      <span className="live-piece live-side mono" data-warn={warn || undefined} style={at(look.side.x, look.side.on && !(calm && !listening))}>
+        {/* No time has passed yet, so no clock. */}
+        {arming ? "" : side}
       </span>
       <button type="button" className="round round-solid live-piece" style={at(look.finish.x, look.finish.on)} aria-label="Finish and write it" title="Finish" onClick={onFinish}>
         <StopIcon />
