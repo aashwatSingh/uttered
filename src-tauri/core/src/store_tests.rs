@@ -115,18 +115,24 @@ fn deleting_and_tidying_remove_the_audio_too() {
     assert!(s.list_history("", None, 10).unwrap().entries.is_empty());
 }
 
+/// With recordings not kept, only those whose words are safe in the text go.
 #[test]
-fn without_audio_only_failed_recordings_stay_for_a_retry() {
+fn without_audio_only_what_became_text_loses_its_recording() {
     let (d, s) = store();
-    let mut files = vec![];
-    for status in [Status::Ok, Status::Cancelled, Status::Failed] {
-        let p = d.path().join(format!("{status:?}.wav"));
+    let mut all = vec![];
+    for (status, days) in [Status::Ok, Status::Cancelled, Status::Failed].into_iter().flat_map(|s| [(s, 0), (s, 15)]) {
+        let p = d.path().join(format!("{status:?}-{days}.wav"));
         std::fs::write(&p, b"x").unwrap();
-        s.put_history(&mut HistoryEntry { status, ..heard("x") }, Some(&p)).unwrap();
-        files.push(p);
+        let mut e = HistoryEntry { status, created_at: now() - days * DAY_MS, ..heard("x") };
+        s.put_history(&mut e, Some(&p)).unwrap();
+        all.push((e.id, p));
     }
     s.tidy(Keep::Forever, false).unwrap();
-    assert_eq!(files.iter().map(|f| f.exists()).collect::<Vec<_>>(), [false, false, true]);
+    let left: Vec<_> = all.iter().filter(|(_, f)| f.exists()).map(|(_, f)| f.file_name().unwrap().to_str().unwrap()).collect();
+    assert_eq!(left, ["Cancelled-0.wav", "Failed-0.wav"], "and those only for 14 days");
+    for (id, file) in &all {
+        assert_eq!(s.history_entry(id).unwrap().unwrap().0.has_audio, file.exists());
+    }
 }
 
 #[test]

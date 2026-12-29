@@ -261,11 +261,11 @@ impl Store {
         };
         let audio_oldest = now() - AUDIO_DAYS * DAY_MS;
         let db = self.db.lock();
-        // A recording that never became text is all there is of it, so it stays
-        // for the two weeks even if audio is not kept otherwise.
+        // A recording that did not become text is all there is of it, so it
+        // stays for the two weeks even if recordings are not kept otherwise.
         drop_audio(
             &db,
-            "(created_at < ?1 OR (?2 AND status <> 'failed'))",
+            "(created_at < ?1 OR (?2 AND status = 'ok'))",
             params![oldest.max(audio_oldest), !keep_audio],
         )
         .map_err(fail)?;
