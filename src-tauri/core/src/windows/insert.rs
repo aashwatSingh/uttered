@@ -39,7 +39,6 @@ const TYPE_LIMIT: usize = 2_000;
 pub struct WindowsDesktop {
     clipboard: Clipboard,
     uia: Uia,
-    elevated: bool,
     busy: Mutex<()>,
 }
 
@@ -52,7 +51,6 @@ impl WindowsDesktop {
         Self {
             clipboard: Clipboard::new(),
             uia: Uia::default(),
-            elevated: unsafe { is_elevated(GetCurrentProcess()) }.unwrap_or(false),
             busy: Mutex::new(()),
         }
     }
@@ -142,14 +140,14 @@ impl Desktop for WindowsDesktop {
             }
             let mut title = [0u16; 512];
             let n = GetWindowTextW(window, &mut title).max(0) as usize;
-            let (path, elevated) = about(pid);
+            let (path, _) = about(pid);
             let exe = path.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase();
             Some(FrontApp {
                 id: exe.strip_suffix(".exe").unwrap_or(&exe).to_string(),
                 title: String::from_utf16_lossy(&title[..n]),
                 pid,
                 window: window.0 as usize,
-                elevated: elevated && !self.elevated,
+                elevated: is_above_us(window),
                 shell: matches!(
                     class.as_str(),
                     "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NotifyIconOverflowWindow"
@@ -299,4 +297,13 @@ unsafe fn is_elevated(process: HANDLE) -> windows::core::Result<bool> {
     );
     let _ = CloseHandle(token);
     result.map(|()| info.TokenIsElevated != 0)
+}
+
+pub fn is_above_us(window: HWND) -> bool {
+    use std::sync::OnceLock;
+    static OURS: OnceLock<bool> = OnceLock::new();
+    unsafe {
+        let ours = *OURS.get_or_init(|| is_elevated(GetCurrentProcess()).unwrap_or(false));
+        !ours && !window.is_invalid() && about(process_of(window)).1
+    }
 }

@@ -90,11 +90,13 @@ impl Ports for Pipeline {
             Effect::Retarget { id, mode } => {
                 core.records.with(id, |r| r.mode = Some(mode));
                 if mode == Mode::Command {
-                    if let Some(notice) = core.command_problem() {
-                        core.mic.discard(id);
-                        core.records.0.lock().remove(&id);
-                        core.session().send(Event::MicFailed { id, notice });
-                    }
+                    spawn("command check", move || {
+                        if let Some(notice) = core.command_problem() {
+                            core.mic.discard(id);
+                            core.records.0.lock().remove(&id);
+                            core.session().send(Event::MicFailed { id, notice });
+                        }
+                    });
                 }
             }
             Effect::Stop { id } => {
@@ -107,8 +109,8 @@ impl Ports for Pipeline {
                 core.mic.stop(id);
             }
             Effect::Discard { id } => {
-                core.mic.discard(id);
                 core.records.0.lock().remove(&id);
+                core.mic.discard(id);
             }
             Effect::Process { tag, mode } => spawn("transcribe", move || core.process(tag, mode)),
             Effect::Abandon { tag, failed } => spawn("abandon", move || core.abandon(tag, failed)),
@@ -138,11 +140,6 @@ impl Core {
 
     fn open(self: &Arc<Self>, id: u64, mode: Mode) {
         let refuse = |notice| self.session().send(Event::MicFailed { id, notice });
-        if mode == Mode::Command {
-            if let Some(notice) = self.command_problem() {
-                return refuse(notice);
-            }
-        }
         let settings = self.settings();
         if !self.models.has(&settings.model_id) {
             return refuse(
@@ -163,7 +160,20 @@ impl Core {
                 ..Default::default()
             },
         );
-        self.mic.start(id, tap);
+        if mode == Mode::Command {
+            // M3: said before recording, not after. The check may take a moment.
+            let core = self.clone();
+            spawn("command check", move || match core.command_problem() {
+                Some(notice) => {
+                    core.records.0.lock().remove(&id);
+                    core.session().send(Event::MicFailed { id, notice });
+                }
+                // Not if the keys were let go meanwhile.
+                None => drop(core.records.with(id, |_| core.mic.start(id, tap))),
+            });
+        } else {
+            self.mic.start(id, tap);
+        }
         let core = self.clone();
         spawn("front app", move || {
             let front = core.desktop.front();
@@ -388,7 +398,6 @@ impl Core {
 
     // --- commands -------------------------------------------------------
 
-    /// M3: said before recording, not after.
     fn command_problem(&self) -> Option<Notice> {
         (!polish::is_set_up(&self.provided(&self.settings()))).then(|| {
             Notice::new(NoticeCode::PolishNotSetUp, "Commands need an AI provider. Set one up in settings first.")

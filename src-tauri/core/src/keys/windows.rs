@@ -237,6 +237,15 @@ unsafe fn hook_thread(shared: Arc<Shared>, news: Sender<News>, ready: Sender<()>
     }
     let window = watcher_window();
     let _ = SetWinEventHook(
+        EVENT_SYSTEM_FOREGROUND,
+        EVENT_SYSTEM_FOREGROUND,
+        None,
+        Some(front_changed),
+        0,
+        0,
+        WINEVENT_OUTOFCONTEXT,
+    );
+    let _ = SetWinEventHook(
         EVENT_DESKTOP_SWITCH,
         EVENT_DESKTOP_SWITCH,
         None,
@@ -334,6 +343,10 @@ impl Hook {
     fn key(&mut self, vk: u16, scan: u32, extended: bool, down: bool) -> bool {
         let Some(input) = meaning(vk, scan, extended) else { return false };
         self.matcher.set_session(self.shared.session.load(SeqCst));
+        if down && self.matcher.typing() {
+            // The low half of a code is the key's number for Windows.
+            self.matcher.drop_released(|code| is_down(code as u16));
+        }
         if down && !matches!(input, Input::Mod(_)) && !self.matcher.held().is_empty() {
             // A modifier whose key-up went to the lock screen or an elevated
             // window must not turn typing into a shortcut.
@@ -506,6 +519,22 @@ unsafe extern "system" fn watcher(
 fn back() {
     unsafe { install() };
     with_hook(Hook::forget_keys);
+}
+
+/// While an elevated window has the keyboard we are not told about any key, so
+/// whatever is held now counts as let go.
+unsafe extern "system" fn front_changed(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    window: HWND,
+    _object: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if crate::windows::hides_keys(window) {
+        with_hook(Hook::forget_keys);
+    }
 }
 
 /// The administrator prompt has its own desktop, where key-ups are lost.

@@ -2,7 +2,9 @@
 use crate::{bar, tray};
 use parking_lot::Mutex;
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, OnceLock};
+use tauri::window::Color;
 use tauri::{AppHandle, Emitter, Manager};
 use uttered_core::app::{Core, Ui};
 use uttered_core::model::*;
@@ -41,11 +43,28 @@ pub fn emit<T: Serialize + Clone>(app: &AppHandle, event: &str, payload: T) {
 /// Shows the main window, and `page` in it.
 pub fn show_main(app: &AppHandle, page: Option<&str>) {
     let Some(w) = app.get_webview_window("main") else { return };
+    if let Some(page) = page {
+        if PAGE_READY.load(SeqCst) {
+            let _ = app.emit_to("main", "navigate", Navigate { page: page.into() });
+        } else if let Ok(mut url) = w.url() {
+            // An event would be lost, so the page starts there instead.
+            url.set_fragment(Some(&format!("/{page}")));
+            let _ = w.navigate(url);
+        }
+    }
     let _ = w.show();
     let _ = w.unminimize();
     let _ = w.set_focus();
-    if let Some(page) = page {
-        let _ = app.emit_to("main", "navigate", Navigate { page: page.into() });
+}
+
+/// The main window's page has loaded and listens for events.
+pub static PAGE_READY: AtomicBool = AtomicBool::new(false);
+
+/// Colours of an empty page, so that the window does not flash white.
+pub fn background(theme: tauri::Theme) -> Color {
+    match theme {
+        tauri::Theme::Dark => Color(17, 14, 20, 255),
+        _ => Color(255, 255, 255, 255),
     }
 }
 

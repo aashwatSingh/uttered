@@ -131,6 +131,18 @@ impl Matcher {
         self.latched = Held::default();
     }
 
+    /// An app is in the middle of a key press, as far as we know.
+    pub fn typing(&self) -> bool {
+        self.down.iter().any(|d| !d.swallowed)
+    }
+
+    /// Drops keys that are up again although nobody told us: their key-up went
+    /// to an elevated window or another desktop. The system does not know about
+    /// the keys that we swallowed, so those stay; [`Matcher::reset`] is for them.
+    pub fn drop_released(&mut self, is_down: impl Fn(u32) -> bool) {
+        self.down.retain(|d| d.swallowed || is_down(d.code));
+    }
+
     /// Corrects the modifiers with what the system says is really down.
     pub fn resync(&mut self, really: Held, out: &mut impl FnMut(Out)) {
         if really == self.held {
@@ -166,8 +178,9 @@ impl Matcher {
             c.held = c.held.union(self.held);
             return Verdict { swallow: false, mask: true };
         }
-        // Keys typed before the modifiers belong to the app.
-        if !self.down.is_empty() {
+        // Keys typed before the modifiers belong to the app. Those we swallowed
+        // are our own, and their key-up may have been lost.
+        if self.typing() {
             return Verdict::default();
         }
         let all = self.held.union(self.latched);
@@ -246,7 +259,9 @@ impl Matcher {
         }
         // A key-up that was missed must not fill the list for ever.
         if self.down.len() >= 12 {
-            self.down.remove(0);
+            if let Some(slot) = self.down.remove(0).slot {
+                out(Out::Release(slot));
+            }
         }
         self.clean_tap = false;
         if let Some(c) = &mut self.capturing {
@@ -520,6 +535,32 @@ mod tests {
     }
 
     #[test]
+    fn a_swallowed_key_whose_release_was_lost_does_not_block_the_shortcut() {
+        let mut b = Board::new();
+        b.m(CTRL, true);
+        b.m(META, true);
+        b.k("Space", true);
+        // The administrator prompt takes the keyboard; Space comes up there.
+        b.m(META, false);
+        b.m(CTRL, false);
+        b.take();
+        b.m(CTRL, true);
+        b.m(META, true);
+        assert_eq!(b.take(), [Out::Press(Slot::Hold)]);
+    }
+
+    #[test]
+    fn making_room_for_new_keys_still_reports_the_release() {
+        let mut b = Board::with(Shortcuts { hold: "F8".into(), ..Shortcuts::default() });
+        b.k("F8", true);
+        for k in ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"] {
+            b.k(k, true);
+        }
+        let out = b.take();
+        assert!(out.contains(&Out::Release(Slot::Hold)), "{out:?}");
+    }
+
+    #[test]
     fn sticky_keys_make_the_shortcut_a_switch() {
         let mut b = Board::new();
         b.m.set_sticky(true);
@@ -546,41 +587,61 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig { cases: 2_000, ..Default::default() })]
 
-        /// Whatever is pressed: every press is released once all keys are up,
-        /// and an app never sees half of a key press.
+        /// Whatever is pressed, and whichever key-ups are lost: every press is
+        /// released in the end, an app never sees half of a key press, and the
+        /// shortcut still works afterwards.
         #[test]
         fn presses_and_releases_pair_up(
-            steps in prop::collection::vec((0usize..10, any::<bool>()), 0..80),
+            steps in prop::collection::vec((0usize..10, 0u8..5), 0..80),
             session in any::<bool>(),
         ) {
             let mods = [CTRL, META, ALT, ALT_R, SHIFT];
-            let keys = ["Space", "V", "Escape", "ArrowLeft", "A"];
+            let names = ["Space", "V", "Escape", "ArrowLeft", "A"];
+            let code = |i: usize| u32::from(Key::from_name(names[i - 5]).unwrap().vk());
             let mut b = Board::new();
             b.m.set_session(session);
-            let mut seen_down = [None::<bool>; 5];
-            let mut all = vec![];
-            let go = |b: &mut Board, i: usize, down: bool, seen: &mut [Option<bool>; 5]| {
-                if i < 5 {
+            // What the person really holds, and what we did with each key.
+            let mut real = [false; 10];
+            let mut seen = [None::<bool>; 10];
+            let last = (0..10).map(|i| (i, 0));
+            for (i, act) in steps.into_iter().chain(last) {
+                let down = act >= 2;
+                let lost = act == 1;
+                if !down && !real[i] {
+                    continue;
+                }
+                real[i] = down;
+                if lost {
+                    // What the hook does about it: ask the system, and start
+                    // over if it cannot know.
+                    let mut held = Held::default();
+                    for (m, _) in mods.iter().zip(real).filter(|(_, d)| *d) {
+                        held.insert(*m);
+                    }
+                    let still = |c: u32| (5..10).any(|k| real[k] && code(k) == c);
+                    let ours = seen[i] == Some(true);
+                    let out = &mut b.out;
+                    if ours {
+                        b.m.reset(&mut |o| out.push(o));
+                    } else {
+                        b.m.resync(held, &mut |o| out.push(o));
+                        b.m.drop_released(still);
+                    }
+                    seen[i] = None;
+                    if ours {
+                        seen = [None; 10];
+                    }
+                } else if i < 5 {
                     b.m(mods[i], down);
                 } else {
-                    let was = seen[i - 5];
-                    if !down && was.is_none() { return Ok(()); }
-                    let v = b.k(keys[i - 5], down);
-                    if let Some(swallowed) = was {
-                        prop_assert_eq!(v.swallow, swallowed, "split press of {}", keys[i - 5]);
+                    let v = b.k(names[i - 5], down);
+                    if let Some(swallowed) = seen[i] {
+                        prop_assert_eq!(v.swallow, swallowed, "split press of {}", names[i - 5]);
                     }
-                    seen[i - 5] = down.then_some(v.swallow);
+                    seen[i] = down.then_some(v.swallow);
                 }
-                Ok(())
-            };
-            for (i, down) in steps {
-                go(&mut b, i, down, &mut seen_down)?;
-                all.extend(b.take());
             }
-            for i in 0..10 {
-                go(&mut b, i, false, &mut seen_down)?;
-                all.extend(b.take());
-            }
+            let all = b.take();
             for slot in [Slot::Hold, Slot::HandsFree, Slot::Command, Slot::PasteLast, Slot::Cancel] {
                 let mut open = false;
                 for o in &all {
@@ -589,6 +650,9 @@ mod tests {
                 }
                 prop_assert!(!open, "{:?} left pressed", slot);
             }
+            b.m(CTRL, true);
+            b.m(META, true);
+            prop_assert_eq!(b.take(), [Out::Press(Slot::Hold)], "the shortcut is dead");
         }
     }
 }

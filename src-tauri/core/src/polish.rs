@@ -23,16 +23,32 @@ impl PolishError {
     }
 }
 
-/// Enough is filled in to try a request.
+/// Enough is filled in to try a request, and Ollama is running if that is the
+/// choice. Asks nobody but this computer, and takes at most 250 ms.
 pub fn is_set_up(p: &Provided) -> bool {
     let s = &p.settings;
     let has_key = p.key.as_deref().is_some_and(|k| !k.is_empty());
     match s.provider {
-        Provider::Ollama => !s.model.is_empty(),
+        Provider::Ollama => !s.model.is_empty() && listens(&s.base_url),
         Provider::Openai => has_key && !s.model.is_empty(),
         Provider::Anthropic => has_key,
         Provider::Custom => !s.base_url.is_empty() && !s.model.is_empty(),
     }
+}
+
+fn listens(url: &str) -> bool {
+    use std::net::{TcpStream, ToSocketAddrs};
+    let Some((_, rest)) = url.split_once("://") else { return false };
+    let authority = rest.split('/').next().unwrap_or("");
+    let address = if authority.rsplit(']').next().unwrap_or("").contains(':') {
+        authority.to_string()
+    } else {
+        format!("{authority}:11434")
+    };
+    // "localhost" can be two addresses, and Ollama may listen on only one.
+    address.to_socket_addrs().is_ok_and(|all| {
+        all.into_iter().any(|a| TcpStream::connect_timeout(&a, Duration::from_millis(120)).is_ok())
+    })
 }
 
 pub struct Context<'a> {

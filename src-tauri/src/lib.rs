@@ -9,8 +9,10 @@ mod tray;
 use shell::{show_main, Shell, Windows};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::atomic::Ordering::SeqCst;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, DeviceEventFilter, Listener, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 use uttered_core::app::{Core, Options, Paths};
@@ -148,7 +150,7 @@ fn setup(app: &AppHandle, slot: Arc<OnceLock<Arc<Shell>>>) -> Result<(), Box<dyn
 
     let settings = shell.core.settings();
     let hidden = std::env::args().any(|a| a == HIDDEN) && settings.onboarded;
-    main_window(app, !hidden)?;
+    main_window(app, !hidden, settings.theme)?;
     bar::create(app)?;
     if let Err(e) = tray::create(&shell) {
         // Without a tray the window is the only way in, so it stays reachable
@@ -182,14 +184,27 @@ fn setup(app: &AppHandle, slot: Arc<OnceLock<Arc<Shell>>>) -> Result<(), Box<dyn
     Ok(())
 }
 
-fn main_window(app: &AppHandle, show: bool) -> tauri::Result<()> {
+fn main_window(app: &AppHandle, show: bool, theme: Theme) -> tauri::Result<()> {
+    let theme = window_theme(theme);
+    // Until the window exists, nobody knows what the system prefers.
+    let first = theme.unwrap_or(tauri::Theme::Light);
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Uttered")
         .inner_size(1080.0, 740.0)
         .min_inner_size(720.0, 520.0)
         .center()
+        .theme(theme)
+        .background_color(shell::background(first))
+        .on_page_load(|_, load| {
+            if load.event() == PageLoadEvent::Finished {
+                shell::PAGE_READY.store(true, SeqCst);
+            }
+        })
         .visible(false)
         .build()?;
+    if let Ok(real) = window.theme() {
+        let _ = window.set_background_color(Some(shell::background(real)));
+    }
     if show {
         let window = window.clone();
         // Give the page a moment to draw, so that no empty window flashes up.
@@ -202,14 +217,21 @@ fn main_window(app: &AppHandle, show: bool) -> tauri::Result<()> {
     Ok(())
 }
 
+fn window_theme(t: Theme) -> Option<tauri::Theme> {
+    match t {
+        Theme::System => None,
+        Theme::Light => Some(tauri::Theme::Light),
+        Theme::Dark => Some(tauri::Theme::Dark),
+    }
+}
+
 /// Applies what the settings say about windows, login and tray.
 pub(crate) fn follow_settings(shell: &Arc<Shell>, s: &Settings) {
     if let Some(w) = shell.app.get_webview_window("main") {
-        let _ = w.set_theme(match s.theme {
-            Theme::System => None,
-            Theme::Light => Some(tauri::Theme::Light),
-            Theme::Dark => Some(tauri::Theme::Dark),
-        });
+        let _ = w.set_theme(window_theme(s.theme));
+        if let Ok(real) = w.theme() {
+            let _ = w.set_background_color(Some(shell::background(real)));
+        }
     }
     // Test runs must not leave the app behind in the login items.
     if !TEST_BUILD {

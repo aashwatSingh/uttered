@@ -158,12 +158,21 @@ impl Core {
         let handle = session::runner::spawn(s.double_tap_hands_free, move |_| Pipeline(theirs));
         let _ = core.session.set(handle);
 
+        // Before anything can start a recording: a running one looks the same.
+        core.recover();
+
         if options.keyboard {
             let to = Arc::downgrade(&core);
             let sink: KeySink = Arc::new(move |news| {
                 let Some(core) = to.upgrade() else { return };
                 match news {
-                    KeyNews::Session(e) => core.session().send(e),
+                    KeyNews::Session(e) => {
+                        if e == Event::Away {
+                            // A8: a microphone kept ready is let go before sleep.
+                            core.mic.close();
+                        }
+                        core.session().send(e);
+                    }
                     KeyNews::Captured(s) => core.ui.shortcut_captured(&s),
                     KeyNews::Unavailable(why) => {
                         log::warn!("keys: not available");
@@ -188,12 +197,9 @@ impl Core {
         let later = core.clone();
         std::thread::Builder::new()
             .name("housekeeping".into())
-            .spawn(move || {
-                later.recover();
-                loop {
-                    later.tidy();
-                    std::thread::sleep(std::time::Duration::from_secs(24 * 3600));
-                }
+            .spawn(move || loop {
+                later.tidy();
+                std::thread::sleep(std::time::Duration::from_secs(24 * 3600));
             })
             .map_err(|_| AppError::new("internal", "Uttered could not start. Restart the computer."))?;
         Ok(core)

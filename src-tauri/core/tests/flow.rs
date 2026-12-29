@@ -241,6 +241,7 @@ fn history_never_means_never() {
 #[test]
 fn cancel_then_undo_inserts_that_recording() {
     let s = stage();
+    *s.says.lock() = "bring this one back please".into();
     s.send(Event::Start(Mode::HandsFree));
     s.wait("listening", |x| matches!(x, SessionState::Listening { .. }));
     std::thread::sleep(Duration::from_millis(1_000));
@@ -249,7 +250,6 @@ fn cancel_then_undo_inserts_that_recording() {
     until("in history", || !s.history().is_empty());
     assert_eq!(s.history()[0].status, Status::Cancelled);
     assert!(s.room.pasted.lock().is_empty());
-    *s.says.lock() = "bring this one back please".into();
     s.send(Event::Undo);
     s.wait("inserted", |x| matches!(x, SessionState::Inserted { .. }));
     let h = s.history();
@@ -327,7 +327,8 @@ fn a_recording_left_by_a_crash_can_be_retried() {
         // The process died before the sizes in the header were written.
         bytes[4..8].fill(0);
         bytes.truncate(bytes.len() - 1_001);
-        std::fs::write(dir.join("recordings/lost.wav"), bytes).unwrap();
+        let started = uttered_core::session::runner::unix_ms() - 60_000;
+        std::fs::write(dir.join(format!("recordings/rec-{started}-1.wav.part")), bytes).unwrap();
     });
     until("recovered", || !s.history().is_empty());
     let e = s.history().remove(0);
