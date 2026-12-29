@@ -731,12 +731,23 @@ fn downloading_again_stops_a_check() {
     let dir = run.store.installed("tiny").unwrap().dir;
     // Right sizes, wrong bytes: the check has to read to find out.
     flip(&dir);
-    let started = std::cell::Cell::new(false);
-    let health = run.store.check_with("tiny", &|| {
-        if !started.replace(true) {
-            run.store.mark_broken("tiny");
-            run.store.download("tiny", &CancelToken::new(), &|_| {}).unwrap();
-        }
+    // As in the app, the check has a thread of its own. It holds its file open
+    // until the download has stopped it: Windows cannot replace the folder before.
+    let (reading, is_reading) = std::sync::mpsc::channel();
+    let health = std::thread::scope(|scope| {
+        let check = scope.spawn(|| {
+            run.store.check_with("tiny", &|| {
+                let _ = reading.send(());
+                let end = Instant::now() + Duration::from_secs(20);
+                while run.store.checking("tiny") && Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            })
+        });
+        is_reading.recv().unwrap();
+        run.store.mark_broken("tiny");
+        run.store.download("tiny", &CancelToken::new(), &|_| {}).unwrap();
+        check.join().unwrap()
     });
     assert_eq!(health, Health::Unknown);
     assert!(!dir.join(".broken").exists(), "the old check must not mark the new files");
