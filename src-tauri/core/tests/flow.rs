@@ -367,6 +367,143 @@ fn a_password_stays_one_when_the_focus_moves_on() {
     s.check_no_trace("moving on");
 }
 
+impl Stage {
+    /// Whatever is asked from now on gets no answer, as on the lock screen.
+    fn lock_the_screen(&self) {
+        *self.room.front.lock() = FrontApp { shell: true, ..Default::default() };
+        self.room.field.lock().kind = FieldKind::Editable;
+        self.send(Event::Away);
+    }
+}
+
+/// Second review, N2: the field counts at every moment of the recording, not
+/// only when it starts.
+#[test]
+fn a_password_box_entered_while_talking_leaves_no_trace_either() {
+    let ends: [(&str, fn(&Stage)); 6] = [
+        ("inserting", |s| s.send(Event::Release(Slot::Hold))),
+        ("Escape", |s| s.send(Event::Press(Slot::Cancel))),
+        ("a lost microphone", |s| s.send(Event::MicLost { id: 1 })),
+        ("a locked screen", Stage::lock_the_screen),
+        ("the limit", |s| s.core.session().skip_ahead(Duration::from_secs(20 * 60))),
+        ("a failure", |s| {
+            *s.says.lock() = String::new();
+            s.send(Event::Release(Slot::Hold));
+        }),
+    ];
+    for (name, end) in ends {
+        let s = stage();
+        s.talk(Slot::Hold, SECRET);
+        s.room.field.lock().kind = FieldKind::Password;
+        if name == "a locked screen" {
+            // Nobody can be asked any more once it is locked.
+            std::thread::sleep(Duration::from_millis(1_300));
+        }
+        end(&s);
+        until("it ended", || !s.core.session().state().label().contains("listening"));
+        std::thread::sleep(Duration::from_millis(600));
+        s.check_no_trace(name);
+    }
+}
+
+/// N2: there for a moment in the middle, and away again before the end.
+#[test]
+fn a_password_box_in_the_middle_of_a_recording_counts() {
+    let s = stage();
+    s.talk(Slot::HandsFree, SECRET);
+    s.room.field.lock().kind = FieldKind::Password;
+    std::thread::sleep(Duration::from_millis(1_300));
+    s.room.field.lock().kind = FieldKind::Editable;
+    s.send(Event::Finish);
+    s.wait("told", |x| matches!(x, SessionState::Copied { reason: CopiedReason::PasswordField, .. }));
+    s.check_no_trace("passing through");
+}
+
+/// N9: words that were said elsewhere are not a password.
+#[test]
+fn a_password_box_that_appears_after_talking_only_stops_the_paste() {
+    let s = stage();
+    s.slow.store(1_000, SeqCst);
+    s.talk(Slot::Hold, "two minutes of ordinary words for a letter");
+    s.send(Event::Release(Slot::Hold));
+    s.wait("transcribing", |x| matches!(x, SessionState::Transcribing { .. }));
+    std::thread::sleep(Duration::from_millis(400));
+    s.room.field.lock().kind = FieldKind::Password;
+    let SessionState::Copied { text, entry_id, reason } = s.ended() else { panic!("{:?}", s.labels()) };
+    assert_eq!(reason, CopiedReason::FocusChanged);
+    assert!(text.contains("ordinary words"));
+    assert!(s.room.pasted.lock().is_empty());
+    let h = s.history();
+    assert_eq!((h.len(), h[0].id == entry_id, h[0].status, h[0].has_audio), (1, true, Status::Ok, true));
+    assert_eq!(s.sounds().len(), 1);
+}
+
+/// N3: a password box in a program that hangs or that Windows hides from us
+/// would send the password to the provider.
+#[test]
+fn without_an_answer_about_the_field_nothing_goes_to_the_ai() {
+    let (url, seen) = provider("Please send the report to Anna tomorrow.", 0);
+    for (name, silent, elevated, asks_ai) in
+        [("a program that hangs", true, false, false), ("an elevated program", false, true, false), ("any other", false, false, true)]
+    {
+        let s = stage();
+        s.use_provider(&url);
+        s.core.update_settings(&serde_json::json!({ "polish": { "enabled": true } })).unwrap();
+        s.room.silent.store(if silent { u32::MAX } else { 0 }, SeqCst);
+        s.room.front.lock().elevated = elevated;
+        s.talk(Slot::Hold, "please send the report to anna tomorrow");
+        s.send(Event::Release(Slot::Hold));
+        let end = s.ended();
+        let sent = std::mem::take(&mut *seen.lock());
+        assert_eq!(sent.len(), usize::from(asks_ai), "{name}: {sent:?}");
+        // Apart from that it is an ordinary text.
+        assert_eq!(matches!(end, SessionState::Copied { reason: CopiedReason::ElevatedWindow, .. }), elevated, "{name}: {end:?}");
+        assert_eq!(matches!(end, SessionState::Inserted { .. }), !elevated, "{name}: {end:?}");
+        assert_eq!(s.history().len(), 1, "{name}");
+    }
+}
+
+/// An app that said nothing all the time and then says "password" most likely
+/// had the password box all the time.
+#[test]
+fn the_first_answer_counts_even_when_it_comes_after_the_recording() {
+    let s = stage();
+    s.room.field.lock().kind = FieldKind::Password;
+    s.slow.store(3_500, SeqCst);
+    s.room.silent.store(u32::MAX, SeqCst);
+    s.talk(Slot::Hold, SECRET);
+    s.send(Event::Release(Slot::Hold));
+    std::thread::sleep(Duration::from_millis(3_200));
+    s.room.silent.store(0, SeqCst);
+    s.wait("told", |x| matches!(x, SessionState::Copied { reason: CopiedReason::PasswordField, .. }));
+    s.check_no_trace("a late first answer");
+}
+
+/// Asking an app that hangs must not hold up the keys.
+#[test]
+fn questions_about_the_field_never_delay_the_keys() {
+    let s = stage();
+    s.room.silent.store(u32::MAX, SeqCst);
+    for _ in 0..2 {
+        s.seen.states.lock().clear();
+        let pressed = Instant::now();
+        s.send(Event::Press(Slot::Hold));
+        s.wait("arming", |x| matches!(x, SessionState::Arming { .. }));
+        assert!(pressed.elapsed() < Duration::from_millis(60), "{:?}", pressed.elapsed());
+        s.wait("listening", |x| matches!(x, SessionState::Listening { .. }));
+        assert!(pressed.elapsed() < Duration::from_millis(400), "{:?}", pressed.elapsed());
+        std::thread::sleep(Duration::from_millis(1_100));
+        *s.says.lock() = "please call me back".into();
+        let released = Instant::now();
+        s.send(Event::Release(Slot::Hold));
+        s.wait("transcribing", |x| matches!(x, SessionState::Transcribing { .. }));
+        assert!(released.elapsed() < Duration::from_millis(60), "{:?}", released.elapsed());
+        // And the wait for the last answer has an end.
+        s.ended();
+        assert!(released.elapsed() < Duration::from_secs(5), "{:?}", released.elapsed());
+    }
+}
+
 /// Finding 7: a browser needs time for its first answer.
 #[test]
 fn a_slow_answer_is_waited_for() {

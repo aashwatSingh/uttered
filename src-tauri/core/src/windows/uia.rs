@@ -88,7 +88,8 @@ fn start() -> Sender<Question> {
 
 unsafe fn field(uia: &IUIAutomation) -> windows::core::Result<Field> {
     let focus = uia.GetFocusedElement()?;
-    if focus.CurrentIsPassword().is_ok_and(|p| p.as_bool()) {
+    // An error here is not a "no": the question stays open.
+    if focus.CurrentIsPassword()?.as_bool() {
         return Ok(Field { kind: FieldKind::Password, ..Default::default() });
     }
     let control = focus.CurrentControlType()?;
@@ -150,7 +151,7 @@ fn tidy(s: &str) -> String {
 
 unsafe fn selection(uia: &IUIAutomation) -> windows::core::Result<Option<String>> {
     let focus = uia.GetFocusedElement()?;
-    if focus.CurrentIsPassword().is_ok_and(|p| p.as_bool()) {
+    if focus.CurrentIsPassword()?.as_bool() {
         return Ok(Some(String::new()));
     }
     let Ok(t) = focus.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) else {

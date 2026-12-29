@@ -30,15 +30,29 @@ const LATE: &str = "This took too long the first time. Retry to get the text.";
 /// How long to wait for an app to say what has the keyboard: first a little,
 /// then, if that was not enough, longer.
 const PATIENCE: [Duration; 2] = [Duration::from_millis(220), Duration::from_millis(1_200)];
+/// How often to ask that while recording.
+const LOOK_EVERY: Duration = Duration::from_secs(1);
+/// How long to wait for the last answers about a recording. Two questions can
+/// be under way at its end, one after the other.
+const VERDICT: Duration = Duration::from_secs(5);
 
 /// What is known about one session.
 #[derive(Default)]
 struct Record {
-    /// Some answer said that the words go into a password field (I9). Nothing
-    /// takes this back.
+    /// A password field had the keyboard at some moment of the recording (I9).
+    /// Nothing takes this back.
     secret: bool,
-    /// The app has been asked at least once.
+    /// The first question about that is over, answered or not.
     asked: bool,
+    /// An app has answered such a question.
+    answered: bool,
+    /// The window of a program that runs as administrator was in front, into
+    /// which Windows lets nobody look.
+    hidden: bool,
+    /// Questions under way.
+    looks: u32,
+    /// The recording is over, and nothing more is asked about it.
+    ended: bool,
     /// The sound file, while it is in the recordings folder.
     file: Option<PathBuf>,
     entry_id: String,
@@ -134,11 +148,13 @@ impl Ports for Pipeline {
             }
             Effect::Stop { id } => {
                 core.records.with(id, |r| r.released = Some(Instant::now()));
+                core.last_look(id);
                 core.mic.stop(id);
             }
             Effect::Shelve { id } => {
                 // Marked as cancelled in history once the file is closed.
                 core.shelved.lock().push(id);
+                core.last_look(id);
                 core.mic.stop(id);
             }
             Effect::Discard { id } => {
@@ -191,6 +207,7 @@ impl Core {
                 mode: Some(mode),
                 created_at: crate::session::runner::unix_ms() as i64,
                 live,
+                looks: 1,
                 ..Default::default()
             },
         );
@@ -212,42 +229,70 @@ impl Core {
         spawn("front app", move || {
             let front = core.desktop.front();
             core.records.with(id, |r| r.front = front);
-            core.look(id);
+            loop {
+                core.look(id);
+                std::thread::sleep(LOOK_EVERY);
+                let go_on = core.records.with(id, |r| {
+                    r.looks += u32::from(!r.ended);
+                    !r.ended
+                });
+                if go_on != Some(true) {
+                    return;
+                }
+            }
         });
     }
 
-    /// Asks what has the keyboard, and remembers for this session if it is a
-    /// password field.
-    fn look(&self, id: u64) -> Field {
-        let field = self.ask_field();
+    /// The recording ends now. Asks once more, on a thread of its own: neither
+    /// the session nor the microphone may wait for an app.
+    fn last_look(self: &Arc<Self>, id: u64) {
+        self.records.with(id, |r| {
+            r.ended = true;
+            r.looks += 1;
+        });
+        let core = self.clone();
+        spawn("last look", move || core.look(id));
+    }
+
+    /// Asks what has the keyboard while something is being recorded, and
+    /// remembers for this session if it is a password field. The caller has
+    /// counted the question in `looks`.
+    fn look(&self, id: u64) {
+        let front = self.desktop.front();
+        let field = self.ask(front.as_ref());
         let live = self.records.with(id, |r| {
-            r.secret |= field.kind == FieldKind::Password;
+            r.looks -= 1;
             r.asked = true;
+            r.answered |= field.is_some();
+            r.hidden |= front.is_some_and(|f| f.elevated);
+            r.secret |= field.is_some_and(|f| f.kind == FieldKind::Password);
             r.write_note();
             // No need to find out what the password is.
             r.live.take_if(|_| r.secret)
         });
         drop(live);
-        field
     }
 
-    fn ask_field(&self) -> Field {
-        // On the lock screen the answer would be about its own password field.
-        if self.desktop.front().is_none_or(|f| f.shell) {
-            return Field::default();
+    /// What has the keyboard, or `None` if the app does not say.
+    fn ask(&self, front: Option<&FrontApp>) -> Option<Field> {
+        let front = front?;
+        if front.shell {
+            // Nothing in front may be the lock screen, and the answer would be
+            // about its own password field. The desktop and the taskbar have none.
+            return (front.window != 0).then(Field::default);
         }
-        PATIENCE.iter().find_map(|p| self.desktop.field(*p)).unwrap_or_default()
+        PATIENCE.iter().find_map(|p| self.desktop.field(*p))
     }
 
-    /// Whether the words are meant for a password field, waiting for the first
-    /// answer if there is none yet.
+    /// Whether a password field had the keyboard at any moment of the
+    /// recording. Waits for the answers that are still to come, but not for ever.
     fn is_secret(&self, id: u64) -> bool {
-        let end = Instant::now() + Duration::from_secs(4);
+        let end = Instant::now() + VERDICT;
         loop {
-            match self.records.with(id, |r| (r.asked, r.secret)) {
+            match self.records.with(id, |r| (r.secret, r.ended && r.looks == 0)) {
                 None => return false,
-                Some((_, true)) => return true,
-                Some((true, false)) => return false,
+                Some((true, _)) => return true,
+                Some((false, true)) => return false,
                 Some(_) if Instant::now() > end => return false,
                 Some(_) => std::thread::sleep(Duration::from_millis(5)),
             }
@@ -327,7 +372,10 @@ impl Core {
                 });
             }
             MicNews::Failed(e) => {
-                self.records.0.lock().remove(&id);
+                let r = self.records.0.lock().remove(&id);
+                if let Some(file) = r.filter(|r| r.secret).and_then(|r| r.file) {
+                    mic::erase(&file);
+                }
                 session.send(Event::MicFailed { id, notice: notice_for(&e, None) });
             }
             MicNews::Clip(clip) => {
@@ -383,15 +431,22 @@ impl Core {
         else {
             return;
         };
+        let ready = || self.session().send(Event::Ready { tag });
+        if self.records.with(id, |r| r.secret) == Some(true) {
+            return ready();
+        }
         let Some(clip) = clip else { return fail(internal()) };
         let settings = self.settings();
 
-        if self.is_secret(id) || (mode == Mode::Command && self.look(id).kind == FieldKind::Password) {
-            return self.session().send(Event::Ready { tag });
-        }
-
-        // The selection is read now, while the app is still in front.
-        let selection = (mode == Mode::Command).then(|| self.when_keys_are_free(|| self.read_selection()));
+        // The selection is read now, while the app is still in front, but
+        // never from a password field.
+        let selection = (mode == Mode::Command).then(|| {
+            let field = self.ask(self.desktop.front().as_ref()).unwrap_or_default();
+            if field.kind == FieldKind::Password {
+                return Ok(None);
+            }
+            self.when_keys_are_free(|| self.read_selection())
+        });
 
         let heard = match live {
             Some(live) => live.finish(),
@@ -421,6 +476,10 @@ impl Core {
             }
         };
 
+        // Known by now, unless the app hangs, and nothing goes out before.
+        if self.is_secret(id) {
+            return ready();
+        }
         let composed = if mode == Mode::Command {
             self.session().send(Event::Polishing { tag });
             match self.run_command(&raw, selection.and_then(Result::ok).flatten()) {
@@ -433,16 +492,13 @@ impl Core {
         } else {
             self.compose(tag, &raw, front.as_ref(), &settings)
         };
-        if self.is_secret(id) {
-            return self.session().send(Event::Ready { tag });
-        }
         if composed.text.is_empty() && !composed.press_enter {
             self.records.with(id, |r| r.result = Some(composed));
             let notice = Notice::new(NoticeCode::NothingHeard, "There were no words to write. Try again.");
             return self.fail_job(tag, notice, false);
         }
         self.records.with(id, |r| r.result = Some(composed));
-        self.session().send(Event::Ready { tag });
+        ready();
     }
 
     fn fail_job(&self, tag: Tag, mut notice: Notice, retry: bool) {
@@ -499,8 +555,13 @@ impl Core {
             && !snippet
             && !known.terminal
             && count_words(&out.text) >= 4;
-        // The person may have moved to a password field while talking.
-        if !wanted || self.look(tag.id).kind == FieldKind::Password {
+        if !wanted {
+            return out;
+        }
+        // I9: if nobody could say what the words were meant for, it may have
+        // been a password field.
+        if self.records.with(tag.id, |r| r.answered && !r.hidden && !r.secret) != Some(true) {
+            log::info!("not polished: no app said what kind of field this was");
             return out;
         }
         self.session().send(Event::Polishing { tag });
@@ -632,12 +693,18 @@ impl Core {
         let front = self.desktop.front();
         let known = self.known(front.as_ref(), &settings);
         let name = front.as_ref().filter(|f| !f.shell).map(|_| known.name.clone());
-        let field = self.look(id);
-        if field.kind == FieldKind::Password {
+        let field = self.ask(front.as_ref()).unwrap_or_default();
+        let secret = field.kind == FieldKind::Password;
+        // If nobody answered while the words were spoken, this answer has to do.
+        if secret && self.records.with(id, |r| r.answered) == Some(false) {
+            self.records.with(id, |r| r.secret = true);
             self.erase(id);
             return Ok(password_field());
         }
-        let problem = if let Some((app, _)) = &c.replaces {
+        let problem = if secret {
+            // It came after the words, which were meant for another place.
+            Some(CopiedReason::FocusChanged)
+        } else if let Some((app, _)) = &c.replaces {
             // M6: the text to replace has to be where it was.
             let now = self.read_selection().map_err(|_| KeysHeld)?;
             let (window, selected) = now.map_or((0, String::new()), |(f, s)| (f.window, s));
@@ -742,7 +809,7 @@ impl Core {
         let result = self.when_keys_are_free(|| {
             let front = self.desktop.front();
             let known = self.known(front.as_ref(), &settings);
-            let reason = match (&front, self.ask_field().kind) {
+            let reason = match (&front, self.ask(front.as_ref()).unwrap_or_default().kind) {
                 (_, FieldKind::Password) => Some(CopiedReason::PasswordField),
                 (Some(f), _) if f.elevated => Some(CopiedReason::ElevatedWindow),
                 (Some(f), _) if f.shell => Some(CopiedReason::NoTextField),
@@ -874,9 +941,6 @@ impl Core {
     }
 
     fn save_cancelled(&self, id: u64) {
-        if self.look(id).kind == FieldKind::Password || self.is_secret(id) {
-            return;
-        }
         if !self.save(id, Status::Cancelled, None, None).is_empty() {
             self.ui.history_changed();
         }
@@ -917,15 +981,14 @@ impl Core {
         }
     }
 
-    /// Deletes what a crash left behind of passwords, before anyone hears it.
+    /// Deletes what is left of passwords and of recordings that could not be
+    /// deleted earlier, before anyone hears it.
     fn erase_private(&self) {
-        let Ok(files) = std::fs::read_dir(&self.paths.recordings) else { return };
-        for note in files.flatten().map(|e| e.path()) {
-            if note.extension().is_some_and(|e| e == "private") {
-                for end in ["wav.part", "wav"] {
-                    let _ = std::fs::remove_file(note.with_extension(end));
+        for folder in [&self.paths.recordings, &self.paths.audio] {
+            for note in std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()) {
+                if note.extension().is_some_and(|e| e == "private") {
+                    mic::erase(&note.with_extension("wav"));
                 }
-                mic::erase(&note.with_extension("wav"));
             }
         }
     }
@@ -942,8 +1005,9 @@ impl Core {
         };
         let settings = self.settings();
         let mut n = 0;
-        // Of a password, and Windows would not delete it a moment ago.
-        for r in found.into_iter().filter(|r| !mic::private_note(&r.path).exists()) {
+        // One with a note is of a password, and Windows did not let go of it a
+        // moment ago. The note goes last, so look for it first.
+        for r in found.into_iter().filter(|r| !mic::private_note(&r.path).exists() && r.path.is_file()) {
             let ms = r.duration.as_millis() as u64;
             if settings.history.keep == Keep::Never || ms < WORTH_AN_ENTRY {
                 remove(&r.path);

@@ -19,26 +19,51 @@ pub enum MicNews {
     Clip(Recording),
 }
 
-/// A note next to a recording: it may be of a password, so after a crash it is
-/// deleted and not recovered. The recording has two names, one while it is
-/// made and one when it is closed; the note is the same for both.
+/// A note next to a recording: it may be of a password, or it should be gone
+/// already, so at the next start it is deleted and not recovered. The recording
+/// has two names, one while it is made and one when it is closed; the note is
+/// the same for both.
 pub fn private_note(recording: &Path) -> PathBuf {
     let name = recording.file_name().unwrap_or_default().to_string_lossy();
     let base = name.trim_end_matches(".part").trim_end_matches(".wav");
     recording.with_file_name(format!("{base}.private"))
 }
 
-/// Deletes the recording and then its note, which stays if the first fails.
+/// Deletes a recording, whichever of its two names it has, and then its note.
+/// Returns at once. If a file cannot be deleted yet, for example because a
+/// scanner holds it, the note says that it has to go: this tries again for a
+/// few seconds, and [`crate::app::Core::recover`] does at the next start.
 pub fn erase(recording: &Path) {
-    let gone = match std::fs::remove_file(recording) {
+    let note = private_note(recording);
+    if erase_now(&note) {
+        return;
+    }
+    log::warn!("a recording could not be deleted yet");
+    let _ = std::fs::write(&note, b"");
+    let again = move || {
+        for ms in [50, 100, 200, 400, 800, 1_600, 3_200] {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            if erase_now(&note) {
+                return;
+            }
+        }
+    };
+    let _ = std::thread::Builder::new().name("erase".into()).spawn(again);
+}
+
+/// True, and then without the note, if neither file is there any more.
+fn erase_now(note: &Path) -> bool {
+    let gone = |end| match std::fs::remove_file(note.with_extension(end)) {
         Ok(()) => true,
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
     };
+    // In this order, because a recording that is being closed goes from the
+    // first name to the second.
+    let gone = gone("wav.part") & gone("wav");
     if gone {
-        let _ = std::fs::remove_file(private_note(recording));
-    } else {
-        log::warn!("a recording could not be deleted yet");
+        let _ = std::fs::remove_file(note);
     }
+    gone
 }
 
 pub type MicSink = Arc<dyn Fn(u64, MicNews) + Send + Sync>;
@@ -244,11 +269,7 @@ impl Worker {
         }
         match result {
             Ok(clip) if keep => (self.sink)(id, MicNews::Clip(clip)),
-            Ok(clip) => {
-                let path = clip.path.clone();
-                clip.delete();
-                erase(&path);
-            }
+            Ok(clip) => erase(&clip.path),
             Err(e) if keep => (self.sink)(id, MicNews::Failed(e)),
             Err(_) => {}
         }
@@ -277,6 +298,38 @@ mod tests {
     use super::*;
     use parking_lot::Mutex;
     use uttered_engine::{Opened, SourceReporter, SourceSink, WavSource};
+
+    /// Second review, N4: without the note, the next start would take what is
+    /// left of a password for a recording that a crash left behind.
+    #[test]
+    fn the_note_goes_only_when_no_sound_is_left_under_either_name() {
+        for blocked in ["rec-1-1.wav", "rec-1-1.wav.part"] {
+            let dir = tempfile::tempdir().unwrap();
+            let (sound, note) = (dir.path().join(blocked), dir.path().join("rec-1-1.private"));
+            // A folder refuses to be deleted, like a file that a scanner holds.
+            std::fs::create_dir(&sound).unwrap();
+            std::fs::write(&note, b"").unwrap();
+            erase(&dir.path().join("rec-1-1.wav"));
+            erase(&dir.path().join("rec-1-1.wav.part"));
+            assert!(note.exists(), "{blocked} is still there");
+            // The scanner lets go after a moment.
+            std::fs::remove_dir(&sound).unwrap();
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while note.exists() && std::time::Instant::now() < end {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(!note.exists(), "tried again: {blocked}");
+        }
+    }
+
+    /// What should be gone must not come back as a recovered recording.
+    #[test]
+    fn a_recording_that_cannot_be_deleted_gets_a_note() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("rec-1-1.wav")).unwrap();
+        erase(&dir.path().join("rec-1-1.wav"));
+        assert!(dir.path().join("rec-1-1.private").exists());
+    }
 
     /// The tests share a count of open microphones.
     static ALONE: Mutex<()> = Mutex::new(());
