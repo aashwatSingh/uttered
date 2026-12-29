@@ -151,8 +151,7 @@ pub fn cardinal(v: View, i: usize) -> Option<Num> {
     let (mut total, mut n) = (0u64, 0);
     let mut below = u64::MAX;
     let mut scaled = false;
-    loop {
-        let Some((g, m, h)) = below_10000(v, i + n, may_and) else { break };
+    while let Some((g, m, h)) = below_10000(v, i + n, may_and) {
         let after = if v.flows(i + n + m - 1) { v.w(i + n + m) } else { "" };
         match scale(after) {
             Some(s) if s < below && g > 0 => {

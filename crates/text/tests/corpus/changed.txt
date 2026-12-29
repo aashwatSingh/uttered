@@ -387,6 +387,11 @@ john.smith@gmail.com => john.smith@gmail.com
 www.example.com is down => www.example.com is down.
 my site is example.com/pricing => My site is example.com/pricing
 main.py is broken => main.py is broken.
+# --- a correction never moves words it does not understand
+one scratch sorry ten 15 => One scratch sorry 10 15.
+We need one coffee, make that two. => We need one coffee, make that two.
+We need two coffees, make that one. => We need two coffees, make that one.
+We have two teams, actually three. => We have three teams.
 # --- sign-offs
 Thanks for your time. New paragraph. Best regards, new line, Sam. => Thanks for your time.\n\nBest regards,\nSam
 see you soon new line cheers new line sam => See you soon\nCheers\nSam

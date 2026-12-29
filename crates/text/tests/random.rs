@@ -113,6 +113,35 @@ fn check(raw: &str, o: &CleanOptions) -> Result<(), String> {
     Ok(())
 }
 
+/// Each at most once per utterance, so a word in the output can be traced to its place.
+const ORDER: &[&str] = &[
+    "actually", "sorry", "no", "wait", "scratch", "that", "i", "mean", "rather", "make", "or", "delete", "at", "on", "the", "a", "in", "to", "two", "ten", "15", "thirty", "3", "$20", "monday", "tomorrow",
+    "red", "blue", "left", "right", "coffees", "chairs", "coffee", "people", "meet", "need", "we", "send", "office", "is", "pm", "percent", "um", "third", "march", "him", "her", "instead",
+];
+
+/// Words a correction may put in the place of another of their kind.
+const VALUES: &[&str] = &["two", "ten", "15", "thirty", "3", "20", "10", "30", "monday", "tomorrow", "red", "blue", "left", "right", "third", "march", "him", "her", "pm"];
+
+/// An edit that replaces nothing may only add punctuation, spaces and line breaks.
+fn no_words_from_nowhere(raw: &str, r: &CleanResult) -> Result<(), TestCaseError> {
+    for e in &r.edits {
+        prop_assert!(!e.from.is_empty() || !e.to.chars().any(char::is_alphanumeric), "{:?}: {:?}", raw, e);
+    }
+    Ok(())
+}
+
+/// Inputs that once failed.
+#[test]
+fn past_failures() {
+    let o = CleanOptions { language: "en".into(), ..CleanOptions::default() };
+    for raw in ["one scratch sorry ten 15", "quote dash you unquote", "quote bullet bullet unquote", "had hyphen dash you"] {
+        assert_eq!(check(raw, &options()), Ok(()));
+        let r = clean(raw, &o);
+        assert_eq!(even(&replay(raw, &r.edits)).trim(), even(&r.text).trim(), "{raw:?}");
+        assert!(no_words_from_nowhere(raw, &r).is_ok(), "{raw:?}");
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: std::env::var("UTTERED_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(4000), failure_persistence: None, ..ProptestConfig::default() })]
 
@@ -154,6 +183,32 @@ proptest! {
         let r = clean(&raw, &o);
         let (a, b) = (even(&replay(&raw, &r.edits)), even(&r.text));
         prop_assert_eq!(a.trim(), b.trim(), "{:?} {:?}", raw, r.edits);
+    }
+
+    /// Words stay in the order they were said. The one exception is a value put in the place of
+    /// the value it corrects: "Tuesday at 2, actually Wednesday" to "Wednesday at 2".
+    #[test]
+    fn kept_words_stay_in_order(words in Just(ORDER.to_vec()).prop_shuffle(), n in 1usize..24, commas in any::<u32>()) {
+        let words = &words[..n];
+        let raw: String = words.iter().enumerate().map(|(i, w)| format!("{w}{} ", if commas >> (i % 32) & 1 == 1 { "," } else { "" })).collect();
+        let r = clean(&raw, &CleanOptions { language: "en".into(), ..CleanOptions::default() });
+        let mut last = 0;
+        for w in r.text.to_lowercase().split(|c: char| !(c.is_alphanumeric() || c == '\'')).filter(|w| !w.is_empty()) {
+            if VALUES.contains(&w) {
+                continue;
+            }
+            if let Some(at) = words.iter().position(|x| *x == w) {
+                prop_assert!(at >= last, "{:?} moved: {:?} -> {:?}", w, raw, r.text);
+                last = at;
+            }
+        }
+        no_words_from_nowhere(&raw, &r)?;
+    }
+
+    #[test]
+    fn nothing_is_made_up(words in prop::collection::vec(prop::sample::select(&WORDS[..120]), 1..30)) {
+        let raw = words.join(" ");
+        no_words_from_nowhere(&raw, &clean(&raw, &CleanOptions { language: "en".into(), ..CleanOptions::default() }))?;
     }
 
     /// Text only disappears when it was hesitation, a command, or taken back.

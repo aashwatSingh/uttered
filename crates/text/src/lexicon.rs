@@ -6,19 +6,24 @@ use std::sync::OnceLock;
 static WORDS: &str = include_str!("../data/words.txt");
 static NAMES: &str = include_str!("../data/names.txt");
 
-/// A common English word (lower case). Binary search over the sorted file, nothing to build.
+/// A common English word (lower case).
 pub fn common(w: &str) -> bool {
-    let w = w.strip_suffix("'s").unwrap_or(w);
-    let (mut lo, mut hi) = (0, WORDS.len());
-    let b = WORDS.as_bytes();
+    listed(WORDS, w.strip_suffix("'s").unwrap_or(w))
+}
+
+/// Binary search over a sorted list with one word per line, so there is nothing to build.
+/// Line ends may be LF or CRLF: a checkout on Windows can turn one into the other.
+fn listed(list: &str, w: &str) -> bool {
+    let (mut lo, mut hi) = (0, list.len());
+    let b = list.as_bytes();
     while lo < hi {
         let mut s = (lo + hi) / 2;
         while s > lo && b[s - 1] != b'\n' {
             s -= 1;
         }
-        let e = WORDS[s..].find('\n').map_or(WORDS.len(), |n| s + n);
-        match WORDS[s..e].cmp(w) {
-            std::cmp::Ordering::Equal => return true,
+        let e = list[s..].find('\n').map_or(list.len(), |n| s + n);
+        match list[s..e].trim_end_matches('\r').cmp(w) {
+            std::cmp::Ordering::Equal => return !w.is_empty(),
             std::cmp::Ordering::Less => lo = e + 1,
             std::cmp::Ordering::Greater => hi = s,
         }
@@ -29,7 +34,11 @@ pub fn common(w: &str) -> bool {
 /// The usual spelling of a proper noun, from its lower-case form.
 pub fn proper(w: &str) -> Option<&'static str> {
     static MAP: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
-    MAP.get_or_init(|| NAMES.lines().filter(|l| !l.is_empty()).map(|l| (l.to_lowercase(), l)).collect()).get(w).copied()
+    MAP.get_or_init(|| entries(NAMES).map(|l| (l.to_lowercase(), l)).collect()).get(w).copied()
+}
+
+fn entries(list: &str) -> impl Iterator<Item = &str> {
+    list.split('\n').map(|l| l.trim_end_matches('\r')).filter(|l| !l.is_empty())
 }
 
 /// Names that are also everyday words. Never capitalised on spelling alone.
@@ -144,4 +153,53 @@ pub fn file_ext(w: &str) -> bool {
             | "jpeg" | "gif" | "svg" | "exe" | "zip" | "yaml" | "yml" | "toml" | "rs" | "sh" | "sql" | "xml" | "env" | "log" | "mp3" | "mp4" | "wav" | "java" | "cpp" | "php" | "rb"
             | "swift" | "lock" | "ini" | "conf" | "vue"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn picks(list: &str) -> [&str; 3] {
+        let all: Vec<&str> = entries(list).collect();
+        [all[0], all[all.len() / 2], all[all.len() - 1]]
+    }
+
+    /// A damaged list makes no noise: rules just stop working. So check the lists themselves.
+    #[test]
+    fn lists_are_clean() {
+        for (name, list, least) in [("words", WORDS, 40_000), ("names", NAMES, 800)] {
+            let all: Vec<&str> = entries(list).collect();
+            assert!(all.len() >= least, "{name}: only {} entries", all.len());
+            for w in &all {
+                assert!(!w.chars().any(|c| c.is_whitespace() || c.is_control()), "{name}: {w:?}");
+            }
+        }
+        assert!(entries(WORDS).zip(entries(WORDS).skip(1)).all(|(a, b)| a < b), "words.txt must be sorted by byte, without repeats");
+    }
+
+    #[test]
+    fn first_middle_and_last_are_found() {
+        for w in picks(WORDS) {
+            assert!(common(w), "{w:?}");
+        }
+        for n in picks(NAMES) {
+            assert_eq!(proper(&n.to_lowercase()), Some(n));
+        }
+        assert!(common("every") && common("everyday") && common("we") && common("dog's"));
+        assert!(!common("") && !common("supabase") && !common("zzzz") && !common("every\r"));
+    }
+
+    /// The same list as Git may check it out on Windows.
+    #[test]
+    fn windows_line_ends_change_nothing() {
+        let unix: String = entries(WORDS).flat_map(|w| [w, "\n"]).collect();
+        let windows = unix.replace('\n', "\r\n");
+        for w in entries(&unix).step_by(97).chain(picks(&unix)) {
+            assert!(listed(&unix, w) && listed(&windows, w) && listed(windows.trim_end(), w), "{w:?}");
+        }
+        for w in ["", "\r", "supabase", "zzzz", "aaaa"] {
+            assert!(!listed(&unix, w) && !listed(&windows, w), "{w:?}");
+        }
+        assert_eq!(entries(&unix).collect::<Vec<_>>(), entries(&windows).collect::<Vec<_>>());
+    }
 }

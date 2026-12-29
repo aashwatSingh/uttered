@@ -87,7 +87,7 @@ fn span(v: View, i: usize, cased: bool) -> Option<Span> {
         let mut core = n.len;
         // "two thirty" is one time.
         if n.len == 1 && (1..=12).contains(&n.val) && v.flows(i) {
-            if let Some(m) = cardinal(v, i + 1).filter(|m| (10..60).contains(&m.val) && !m.scaled) {
+            if let Some(m) = cardinal(v, i + 1).filter(|m| (10..60).contains(&m.val) && !m.scaled && !m.digits && !n.digits) {
                 core += m.len;
             }
         }
@@ -510,8 +510,10 @@ fn typed(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, mut after: usize,
         }
         break;
     }
-    // "two coffees, make that three": a count with its noun.
-    if old.is_none() && y.kind == Kind::Number && y.len == y.core && v.ends(end) {
+    // "two coffees, make that three": a count with its noun. The noun must be a plural, or the
+    // word before the cue is not something that was counted ("one scratch sorry ten") and the
+    // new number would not fit it either ("two coffee").
+    if old.is_none() && y.kind == Kind::Number && y.len == y.core && v.ends(end) && plural(o.w(top)) && !matches!(v.w(y.from), "one" | "1") {
         for back in 1..=2 {
             if top < s + back || !(0..back).all(|k| noun_like(o.w(top - k))) || !(1..=back).all(|k| o.flows(top - k)) {
                 break;
@@ -671,6 +673,10 @@ fn typed(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, mut after: usize,
 /// Could be the thing that was counted.
 fn noun_like(w: &str) -> bool {
     !w.is_empty() && !stopper(w) && w.chars().all(char::is_alphabetic) && unit(w).is_none()
+}
+
+fn plural(w: &str) -> bool {
+    w.len() > 3 && w.ends_with('s') && !w.ends_with("ss") && common(w) && !stopper(w) || matches!(w, "people" | "children" | "men" | "women")
 }
 
 fn stopper(w: &str) -> bool {

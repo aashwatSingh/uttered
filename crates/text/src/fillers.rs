@@ -12,7 +12,6 @@ use crate::EditKind::Filler;
 pub fn heal(out: &mut [Tok], last: &Tok, next: Option<&mut Tok>, keep_comma: bool) {
     let last_mark = last.mark();
     let terminal: String = last_mark.chars().filter(|c| is_terminal(*c)).collect();
-    let mut next = next;
     if let Some(p) = out.last_mut() {
         if !terminal.is_empty() {
             if !p.ends_sentence() {
