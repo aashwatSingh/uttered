@@ -13,7 +13,10 @@
         "installerHooks": "../scripts/windows/installer-hooks.nsh",
         "installerIcon": "icons/icon.ico",
         "headerImage": "../scripts/windows/installer/header.bmp",
-        "sidebarImage": "../scripts/windows/installer/sidebar.bmp"
+        "sidebarImage": "../scripts/windows/installer/sidebar.bmp",
+        "customLanguageFiles": {
+          "English": "../scripts/windows/installer/english.nsh"
+        }
       }
     }
   }

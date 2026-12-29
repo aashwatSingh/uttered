@@ -229,7 +229,7 @@ try {
   Page $window "Set up Uttered"
   Next $window
   Page $window "already installed"
-  $keep = ByText $window "^Do not uninstall$"
+  $keep = ByText $window "^Install over it"
   Check ($keep -and (Checked $keep)) "an upgrade installs over the old copy unless asked not to"
   Shot "08-already-installed" $window
   Next $window
