@@ -124,6 +124,7 @@ internal static class Program
             case "windows": return Windows(r.GetProperty("pid").GetInt32());
             case "focusClass": return FocusClass(Str(r, "className"));
             case "focusTitle": return FocusWindow(h => Title(h).Contains(Str(r, "prefix")), Str(r, "prefix"));
+            case "focusExact": return FocusWindow(h => Title(h) == Str(r, "title"), Str(r, "title"));
             case "title": { var window = Find(h => Title(h).Contains(Str(r, "prefix"))); return window == IntPtr.Zero ? "" : Title(window); }
             case "launch": return Process.Start(new ProcessStartInfo(Str(r, "file"), Str(r, "arguments")) { UseShellExecute = true }).Id;
             case "close": PostMessage((IntPtr)r.GetProperty("hwnd").GetInt64(), 0x0010, IntPtr.Zero, IntPtr.Zero); return true;
