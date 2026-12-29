@@ -382,3 +382,8 @@ Bonjour\u202f! Il y a six personnes. => Bonjour\u202f! Il y a six personnes.
 [default]
 Ähm, ich glaube, das ist gut so. => Ich glaube, das ist gut so.
 Euh, je ne sais pas. => Je ne sais pas.
+# --- addresses the recogniser wrote itself
+john.smith@gmail.com => john.smith@gmail.com
+www.example.com is down => www.example.com is down.
+my site is example.com/pricing => My site is example.com/pricing
+main.py is broken => main.py is broken.

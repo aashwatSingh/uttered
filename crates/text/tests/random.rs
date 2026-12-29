@@ -203,3 +203,22 @@ fn long_random_run() {
     }
     println!("{n} random inputs");
 }
+
+/// Cleaning finished text again changes nothing: checked over every case in the corpus.
+#[test]
+fn second_pass_is_quiet() {
+    let o = CleanOptions::default();
+    let mut loud = Vec::new();
+    let mut n = 0;
+    for table in [include_str!("corpus/changed.txt"), include_str!("corpus/everyday.txt")] {
+        for raw in table.lines().filter(|l| !l.starts_with(['#', '['])).filter_map(|l| l.split_once("=>")).map(|l| l.0.trim()) {
+            n += 1;
+            let once = clean(raw, &o).text;
+            let twice = clean(&once, &o).text;
+            if once.trim() != twice.trim() {
+                loud.push(format!("  {raw:?}\n    once  {once:?}\n    twice {twice:?}"));
+            }
+        }
+    }
+    assert!(loud.is_empty(), "{} of {n} changed again\n{}", loud.len(), loud.join("\n"));
+}

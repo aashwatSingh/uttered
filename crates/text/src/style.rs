@@ -37,6 +37,9 @@ pub fn apply(doc: &mut Doc, look: &Look) {
     let en = look.lang == Lang::En;
     let turkish = look.lang == Lang::Tr;
     let n = doc.toks.len();
+    for t in doc.toks.iter_mut().filter(|t| !t.has(LOCK) && crate::address::written(&t.low)) {
+        t.flags |= LOCK | NOCAP;
+    }
     // 1. Words that always have a capital.
     if en && !look.code {
         for i in 0..n {

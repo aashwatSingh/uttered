@@ -37,6 +37,17 @@ fn joiner(w: &str) -> Option<char> {
     })
 }
 
+/// Already an address, path or file name in the raw text: `me@example.com`, `www.example.com/a`,
+/// `main.py`, `/usr/bin`.
+pub fn written(w: &str) -> bool {
+    if w.contains("://") || w.starts_with("www.") || w.starts_with('/') && w.len() > 1 {
+        return true;
+    }
+    let host = w.rsplit_once('@').map_or(w, |p| p.1).split('/').next().unwrap_or("");
+    let Some((name, end)) = host.rsplit_once('.') else { return false };
+    name.starts_with(|c: char| c.is_ascii_alphanumeric()) && (tld(end) || file_ext(end) || w.contains('@'))
+}
+
 /// Most words a spoken address can hold on either side. Keeps repeated "dot dot dot" linear.
 const REACH: usize = 16;
 

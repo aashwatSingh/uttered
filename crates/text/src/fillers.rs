@@ -19,7 +19,7 @@ pub fn heal(out: &mut [Tok], last: &Tok, next: Option<&mut Tok>, keep_comma: boo
                 p.put_mark(&terminal);
                 p.flags |= last.flags & SPOKEN;
             }
-        } else if p.post == "," && !keep_comma {
+        } else if p.post == "," && !keep_comma && last.pre.is_empty() {
             if next.is_some() {
                 p.post.clear();
             }

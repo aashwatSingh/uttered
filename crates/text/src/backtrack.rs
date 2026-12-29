@@ -383,7 +383,8 @@ fn replace(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, n: usize, force
     if matches!(before.low.as_str(), "there's" | "is" | "was" | "are" | "were" | "with" | "had" | "have" | "has" | "to" | "and" | "or" | "the" | "a" | "but" | "it's" | "i'm" | "am" | "so" | "very" | "really" | "can" | "will" | "would" | "that" | "what" | "if" | "when" | "of" | "not" | "say" | "said" | "didn't" | "don't" | "couldn't" | "won't" | "can't") && !before.breaks() {
         return None;
     }
-    let closed = before.ends_sentence();
+    let trailing_off = |t: &Tok| t.post.contains("...") || t.post.contains('…');
+    let closed = before.ends_sentence() && !trailing_off(before);
     // A question or an exclamation is finished; nobody corrects it with "actually".
     if closed && (before.post.contains(['?', '!']) || before.has(SPOKEN)) && force < Force::Strong {
         return None;
@@ -456,7 +457,7 @@ fn typed(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, mut after: usize,
     if !settles(v, end, y.kind) {
         return None;
     }
-    let closed = i > 0 && v.0[i - 1].ends_sentence();
+    let closed = i > 0 && v.0[i - 1].ends_sentence() && !v.0[i - 1].post.contains("...");
     if closed && !v.ends(end) {
         return None;
     }

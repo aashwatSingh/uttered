@@ -580,6 +580,7 @@ pub fn apply(doc: &mut Doc, ctx: &Ctx) {
         i += 1;
     }
     even_out(&mut out);
+    out_of(&mut out);
     doc.toks = out;
 }
 
@@ -743,13 +744,20 @@ fn amount(v: View, i: usize, n: Num, ctx: &Ctx, article: bool) -> Option<Hit> {
         // "a hundred people" is a manner of speaking; "a hundred and fifty" is a number.
         return if bare_article { None } else { hit(n.len, text) };
     }
+    // Two numbers in a row that are not a year, a time or a phone number: "about twenty twenty five
+    // minutes". Any digits would be a guess.
+    let after_number = i > 0 && v.flows(i - 1) && is_number_word(prev) && unit(prev).is_none();
+    if after_number {
+        return None;
+    }
     if let Some((y, m)) = year(v, i).filter(|(y, m)| *m > n.len || *m == n.len && *y >= 2000 && *y < 2100) {
-        let count_noun = m == n.len && v.flows(i + m - 1) && next.ends_with('s') && !be(next) && !aux(next);
+        let tail = if v.flows(i + m - 1) { v.w(i + m) } else { "" };
+        let count_noun = tail.ends_with('s') && !be(tail) && !aux(tail) || tail == "people";
         if !count_noun && (m > n.len || y > 2000 || year_context(v, i) && !v.flows(i + m - 1)) {
             return hit(m, y.to_string());
         }
     }
-    if next == "hundred" || scale(next).is_some() {
+    if next == "hundred" || scale(next).is_some() || !n.scaled && v.flows(end) && n.val >= 10 && is_number_word(next) {
         return None;
     }
     if n.val < 10 {
@@ -1002,6 +1010,18 @@ fn even_out(toks: &mut [Tok]) {
         } else if let (true, Some(b)) = (plain(&toks[i]), small(&toks[i + 2])) {
             toks[i + 2].set(b.to_string(), Number);
             toks[i + 2].flags |= LOCK | NUM;
+        }
+    }
+}
+
+/// "nine out of 10" as "9 out of 10".
+fn out_of(toks: &mut [Tok]) {
+    for i in 0..toks.len().saturating_sub(3) {
+        if toks[i + 1].low == "out" && toks[i + 2].low == "of" && toks[i + 3].has(NUM) && !toks[i].has(LOCK) && toks[i].post.is_empty() {
+            if let Some(u) = unit(&toks[i].low).filter(|u| *u > 0) {
+                toks[i].set(u.to_string(), Number);
+                toks[i].flags |= LOCK | NUM;
+            }
         }
     }
 }
