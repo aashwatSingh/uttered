@@ -719,6 +719,9 @@ while True:
       try {
         await win("focusTitle", { prefix: "uttered-console" });
         await sleep(1500);
+        // It has to be the classic console, or this checks Windows Terminal a second time.
+        const front = await win("foreground");
+        check(front.className === "ConsoleWindowClass", `not a classic console: ${JSON.stringify(front)}`);
         copyFileSync(spoken, wav.live);
         await win("down", { keys: HOLD });
         await sleep(length * 1000 + 300);
