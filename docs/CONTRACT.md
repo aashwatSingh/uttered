@@ -109,14 +109,17 @@ interface AppError { code: string; message: string }   // every command rejects 
 | `list_notes`, `save_note`, `delete_note` | | `Note[]` |
 | `import_words` | `{ text: string }` one per line or CSV | `{ added: number, skipped: number }` |
 | `export_data` | | path of a JSON file, or null if cancelled |
-| `preview_cleanup` | `{ raw: string, category: Category }` | `{ text: string, edits: Edit[] }` |
+| `preview_cleanup` | `{ raw: string, category: Category, tone?: Tone }` | `{ text: string, edits: Edit[] }` |
 | `app_info` | | `{ version, platform, dataDir, logPath }` |
 | `check_for_updates` | | `UpdateInfo`; never downloads or installs anything |
 | `set_bar_size` | `{ width: number, height: number }` | bar window only; logical pixels, clamped to 80..560 by 24..360, anchor edge stays put |
 | `set_bar_interactive` | `{ interactive: boolean }` | bar window only; false lets clicks through |
 | `open_external` | `{ url }` only https on an allow list | |
 
-Save commands take the whole object. An empty `id` means create.
+Save commands take the whole object, named after its kind: `{ entry }`, `{ snippet }`, `{ note }`. An empty `id` means create. Delete commands take `{ id }`.
+
+`navigate` is lost if the main window's page has not loaded yet, so a newly created window is opened at `index.html#/<page>` instead, for example `#/settings/models`.
+The bar must receive pointer hover while it is not focused, or the resting pill cannot open.
 
 ## Shortcut strings
 
