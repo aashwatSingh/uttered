@@ -164,6 +164,9 @@ fn unmark(s: &str) -> String {
 /// Removes wrapping that models like to add, unless the original had it.
 fn unwrap(out: &str, original: &str) -> String {
     let mut s = out.replace("<\u{200b}", "<").trim().to_string();
+    if let Some(thoughts) = s.strip_prefix("<think>").filter(|_| !original.trim_start().starts_with("<think>")) {
+        s = thoughts.split_once("</think>").map_or("", |(_, rest)| rest).trim().to_string();
+    }
     for tag in ["dictation", "selection"] {
         if let Some(inner) = s.strip_prefix(&format!("<{tag}>")).and_then(|r| r.strip_suffix(&format!("</{tag}>"))) {
             s = inner.trim().to_string();
@@ -307,16 +310,14 @@ struct Call {
     url: String,
     headers: Vec<(&'static str, String)>,
     body: Value,
-    /// Where the text is in the answer.
-    path: &'static str,
 }
 
 fn call(p: &Provided, system: &str, user: &str, budget: usize) -> Call {
     let s = &p.settings;
     let base = address(s);
     let key = p.key.clone().unwrap_or_default();
-    // About three bytes to a token, and room for the model to add punctuation.
-    let max_tokens = (budget / 2 + 256).clamp(256, 8_192);
+    // About three bytes to a token, and room for a model that thinks first.
+    let max_tokens = (budget / 2 + 4_096).min(32_000);
     if s.provider == Provider::Anthropic {
         let base = base.strip_suffix("/v1").unwrap_or(base);
         let model = if s.model.is_empty() { DEFAULT_CLAUDE } else { &s.model };
@@ -325,7 +326,6 @@ fn call(p: &Provided, system: &str, user: &str, budget: usize) -> Call {
             headers: vec![("x-api-key", key), ("anthropic-version", "2023-06-01".into())],
             body: json!({"model": model, "max_tokens": max_tokens, "system": system,
                 "messages": [{"role": "user", "content": user}]}),
-            path: "/content/0/text",
         };
     }
     let version = if s.provider == Provider::Ollama && !base.ends_with("/v1") { "/v1" } else { "" };
@@ -338,7 +338,6 @@ fn call(p: &Provided, system: &str, user: &str, budget: usize) -> Call {
         headers,
         body: json!({"model": s.model, "stream": false,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}),
-        path: "/choices/0/message/content",
     }
 }
 
@@ -397,10 +396,37 @@ fn ask(p: &Provided, system: &str, user: &str, budget: usize) -> Result<String, 
             ureq::Error::Timeout(_) => PolishError::new(format!("{name} took too long to answer.")),
             _ => PolishError::new(format!("{name} sent an answer Uttered could not read.")),
         })?;
-    body.pointer(c.path)
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| PolishError::new(format!("{name} sent an answer Uttered could not read.")))
+    answer_in(&body, p.settings.provider)
+}
+
+/// The whole answer, or why there is none. Half of one must never take the
+/// place of somebody's text.
+fn answer_in(body: &Value, provider: Provider) -> Result<String, PolishError> {
+    let name = name_of(provider);
+    let claude = provider == Provider::Anthropic;
+    let ended = body.pointer(if claude { "/stop_reason" } else { "/choices/0/finish_reason" });
+    match ended.and_then(Value::as_str) {
+        Some("length" | "max_tokens" | "model_context_window_exceeded") => {
+            return Err(PolishError::new(format!(
+                "{name} stopped before the end of the text. Try less text at once, or another model."
+            )));
+        }
+        Some("refusal" | "content_filter") => {
+            return Err(PolishError::new(format!("{name} would not edit this text.")));
+        }
+        // Other servers have their own words for a normal end, or none.
+        _ => {}
+    }
+    let text = if claude {
+        body["content"].as_array().map(|blocks| {
+            // Models that think first put that in blocks of another type.
+            let texts = blocks.iter().filter(|b| b["type"] == "text");
+            texts.filter_map(|b| b["text"].as_str()).collect::<String>()
+        })
+    } else {
+        body.pointer("/choices/0/message/content").and_then(Value::as_str).map(str::to_string)
+    };
+    text.ok_or_else(|| PolishError::new(format!("{name} sent an answer Uttered could not read.")))
 }
 
 /// For the Test button.

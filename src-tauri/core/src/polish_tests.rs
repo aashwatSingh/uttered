@@ -91,6 +91,44 @@ fn failures_are_explained_without_the_key_or_the_servers_words() {
     assert!(tidy(&provided(Provider::Custom, &url), "hello there", &CTX).is_err());
 }
 
+/// Half an answer must not take the place of the text that was selected.
+#[test]
+fn an_answer_that_was_cut_off_is_an_error() {
+    let chat = |why: &str| json!({"choices": [{"finish_reason": why, "message": {"content": "Please send the report to Anna."}}]});
+    let claude = |why: &str| json!({"stop_reason": why, "content": [{"type": "text", "text": "Please send the report to Anna."}]});
+    let mut all = vec![(Provider::Anthropic, claude("max_tokens")), (Provider::Anthropic, claude("model_context_window_exceeded"))];
+    all.extend([Provider::Ollama, Provider::Openai, Provider::Custom].map(|p| (p, chat("length"))));
+    all.extend([(Provider::Anthropic, claude("refusal")), (Provider::Openai, chat("content_filter"))]);
+    for (provider, body) in all {
+        let (url, _seen) = server("200 OK", body.to_string(), 0);
+        let e = command(&provided(provider, &url), "make this formal", "send the report to anna").expect_err(&body.to_string()).0;
+        assert!(e.contains("before the end") || e.contains("would not"), "{e}");
+        let (url, _seen) = server("200 OK", body.to_string(), 0);
+        assert!(tidy(&provided(provider, &url), "please send the report to anna", &CTX).is_err(), "{provider:?}");
+    }
+    for (provider, body) in [(Provider::Anthropic, claude("end_turn")), (Provider::Custom, chat("stop")), (Provider::Custom, chat("eos"))] {
+        let (url, _seen) = server("200 OK", body.to_string(), 0);
+        assert!(tidy(&provided(provider, &url), "please send the report to anna", &CTX).is_ok(), "{body}");
+    }
+}
+
+/// Models that think first say so in a block of its own, and it counts towards the limit.
+#[test]
+fn thinking_is_not_part_of_the_answer() {
+    let body = json!({"stop_reason": "end_turn", "content": [
+        {"type": "thinking", "thinking": "", "signature": "x"}, {"type": "text", "text": "Hello "}, {"type": "text", "text": "there."}]});
+    let (url, seen) = server("200 OK", body.to_string(), 0);
+    assert_eq!(tidy(&provided(Provider::Anthropic, &url), "hello there", &CTX).unwrap(), "Hello there.");
+    let request = seen.recv().unwrap();
+    let sent: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert!(sent["max_tokens"].as_u64().unwrap() >= 4_000, "{}", sent["max_tokens"]);
+
+    let (url, _seen) = server("200 OK", openai("<think>\nShort, so be brief.\n</think>\n\nGood day."), 0);
+    assert_eq!(command(&provided(Provider::Ollama, &url), "make this formal", "hi").unwrap(), "Good day.");
+    let (url, _seen) = server("200 OK", openai("<think>\nShort, so"), 0);
+    assert!(command(&provided(Provider::Ollama, &url), "make this formal", "hi").is_err());
+}
+
 #[test]
 fn a_hanging_server_costs_no_more_than_the_timeout() {
     let (url, _seen) = server("200 OK", openai("late"), 5_000);
