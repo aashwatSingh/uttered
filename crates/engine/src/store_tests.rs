@@ -507,7 +507,8 @@ fn a_hotel_login_page_is_recognised() {
     });
     let run = run(catalogue(&archive, &[url]));
     run.assert_nothing_installed(ErrorKind::Network);
-    assert!(run.result.unwrap_err().message().contains("Sign in to the network"));
+    let error = run.result.unwrap_err();
+    assert!(error.message().contains("Sign in to the network"), "{error}");
 }
 
 #[test]
@@ -516,7 +517,18 @@ fn no_server_at_all_is_a_network_error() {
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let run = run(catalogue(&archive, &[format!("http://127.0.0.1:{port}/x")]));
     run.assert_nothing_installed(ErrorKind::Network);
-    assert!(run.result.unwrap_err().message().contains("internet connection"));
+    let error = run.result.unwrap_err();
+    assert!(error.message().contains("internet connection"), "{error}");
+}
+
+#[test]
+fn an_unknown_host_and_a_silent_one_give_the_same_advice() {
+    let archive = compress(&good_entries());
+    let (silent, _) = serve(|_, _, _| std::thread::sleep(Duration::from_secs(5)));
+    for url in ["http://no-such-host.invalid/x".to_string(), silent] {
+        let error = run(catalogue(&archive, &[url])).result.unwrap_err();
+        assert!(error.message().contains("internet connection"), "{error}");
+    }
 }
 
 #[test]

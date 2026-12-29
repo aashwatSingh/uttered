@@ -216,7 +216,7 @@ impl Fetch<'_> {
         if *have > 0 {
             request = request.header(RANGE, format!("bytes={have}-"));
         }
-        let mut response = self.patiently(request.send()).await?;
+        let mut response = self.patiently(request.send(), unreachable).await?;
 
         let status = response.status();
         let size = response.content_length();
@@ -281,7 +281,7 @@ impl Fetch<'_> {
             if unpacker_done.load(Ordering::SeqCst) {
                 return Err(Trouble::Stop(cancelled()));
             }
-            let Some(chunk) = self.patiently(response.chunk()).await? else { break };
+            let Some(chunk) = self.patiently(response.chunk(), connection_lost).await? else { break };
             if *have + chunk.len() as u64 > total {
                 return Err(Trouble::Elsewhere(
                     unexpected_file().with_detail("the server sends more than the file"),
@@ -306,19 +306,22 @@ impl Fetch<'_> {
     }
 
     /// Waits for the network, but not for ever, and not after a cancel.
+    /// `failure` makes the error, because systems name the same trouble in
+    /// different ways: offline can be a refusal, a timeout or a failed lookup.
     async fn patiently<T>(
         &self,
         work: impl std::future::Future<Output = reqwest::Result<T>>,
+        failure: fn(&str) -> EngineError,
     ) -> Result<T, Trouble> {
         let mut work = std::pin::pin!(work);
         let started = Instant::now();
         loop {
             match tokio::time::timeout(Duration::from_millis(100), &mut work).await {
                 Ok(Ok(value)) => return Ok(value),
-                Ok(Err(e)) => return Err(explain(&e)),
+                Ok(Err(e)) => return Err(explain(&e, failure)),
                 Err(_) if self.cancel.is_cancelled() => return Err(Trouble::Stop(cancelled())),
                 Err(_) if started.elapsed() > self.patience.stall => {
-                    return Err(Trouble::Again(connection_lost("nothing arrived for a while")));
+                    return Err(Trouble::Again(failure("no answer for a while")));
                 }
                 Err(_) => {}
             }
@@ -387,7 +390,7 @@ impl<'a> Reporter<'a> {
     }
 }
 
-fn explain(error: &reqwest::Error) -> Trouble {
+fn explain(error: &reqwest::Error, failure: fn(&str) -> EngineError) -> Trouble {
     let mut text = error.to_string();
     let mut source = std::error::Error::source(error);
     while let Some(e) = source {
@@ -404,16 +407,16 @@ fn explain(error: &reqwest::Error) -> Trouble {
             .with_detail(text),
         );
     }
-    if error.is_connect() {
-        return Trouble::Again(
-            EngineError::new(
-                ErrorKind::Network,
-                "The download server cannot be reached. Check your internet connection and try again.",
-            )
-            .with_detail(text),
-        );
-    }
-    Trouble::Again(connection_lost(&text))
+    Trouble::Again(failure(&text))
+}
+
+/// Nothing came back at all.
+fn unreachable(detail: &str) -> EngineError {
+    EngineError::new(
+        ErrorKind::Network,
+        "The download server cannot be reached. Check your internet connection and try again.",
+    )
+    .with_detail(detail)
 }
 
 fn connection_lost(detail: &str) -> EngineError {
