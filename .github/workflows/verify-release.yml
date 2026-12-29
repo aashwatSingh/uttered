@@ -1,0 +1,64 @@
+name: Verify the published release
+
+# Does what a visitor does: follows the README's button on a clean Windows,
+# checks the file, installs it and starts it.
+on:
+  # Releases made by the release workflow don't start other workflows, so this is started by hand
+  # or by pushing a verify/ branch.
+  workflow_dispatch:
+  push:
+    branches: ["verify/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  download:
+    name: Download, check, install, start
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      # Only for the test script. The app itself comes from the public link.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download through the README's link
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $link = [regex]::Match((Get-Content README.md -Raw), 'https://github\.com/[^"]+/Uttered-Setup\.exe').Value
+          if (-not $link) { throw "the README has no download link" }
+          New-Item -ItemType Directory -Force download | Out-Null
+          Invoke-WebRequest $link -OutFile download/Uttered-Setup.exe
+          Invoke-WebRequest "$link.sha256" -OutFile download/Uttered-Setup.exe.sha256
+          $want = ((Get-Content download/Uttered-Setup.exe.sha256 -Raw) -split '\s+')[0].ToLower()
+          $got = (Get-FileHash download/Uttered-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          if ($want -ne $got) { throw "checksum: published $want, downloaded $got" }
+          $size = [math]::Round((Get-Item download/Uttered-Setup.exe).Length / 1MB, 1)
+          Write-Host "::notice title=downloaded::$link, $size MB, SHA-256 $got"
+
+      - name: It was built from this repository
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh attestation verify download/Uttered-Setup.exe --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { throw "no valid build attestation" }
+          Write-Host "::notice title=attestation::built by this repository's release workflow"
+
+      # The same test as before the release, now on the file that people get: every page of setup,
+      # first start in front, self-test, upgrade, and uninstall without leftovers.
+      - name: Install it, start it, remove it
+        shell: pwsh
+        run: ./scripts/windows/installer-test.ps1 -Installer (Get-Item download/Uttered-Setup.exe).FullName -Screens published-screens
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() }}
+        with:
+          name: published-screens
+          path: published-screens
+          if-no-files-found: ignore
