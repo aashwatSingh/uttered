@@ -387,3 +387,6 @@ john.smith@gmail.com => john.smith@gmail.com
 www.example.com is down => www.example.com is down.
 my site is example.com/pricing => My site is example.com/pricing
 main.py is broken => main.py is broken.
+# --- sign-offs
+Thanks for your time. New paragraph. Best regards, new line, Sam. => Thanks for your time.\n\nBest regards,\nSam
+see you soon new line cheers new line sam => See you soon\nCheers\nSam

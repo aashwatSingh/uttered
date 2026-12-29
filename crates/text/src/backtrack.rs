@@ -191,6 +191,10 @@ fn cue(v: View, i: usize) -> Option<(usize, Force)> {
             atoms += 1;
             force = if atoms >= 2 { Force::Strong } else { f };
         }
+        // "I told them no. Wait, ...": that "no" was the end of a sentence, not a cue.
+        if v.0[k + m - 1].ends_sentence() && !v.at_break(i) {
+            break;
+        }
         // "No wait time": a cue word that runs on into its noun is judged by what follows, not here.
     }
     if atoms == 0 && force != Force::Command {
@@ -335,7 +339,7 @@ fn command(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, n: usize, cased
         if let Some(next) = typed(doc, out, v, i, after, Force::Command, cased, s) {
             return Some(next);
         }
-        if let Some(k) = align(out, v, after, s, Force::Command) {
+        if let Some(k) = align(out, v, after, s, Force::Command, cased) {
             drop_from(doc, out, k);
             return Some(after);
         }
@@ -404,12 +408,21 @@ fn replace(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, n: usize, force
         // Across a full stop, or after a plain "no", only "the blue folder" for "the green folder".
         let strict = closed || force == Force::Weak;
         let force = if strict { Force::Mild } else { force };
-        if !strict || (det(v.w(after)) && last.breaks()) {
-            if let Some(k) = align(out, v, after, s, force) {
+        if !strict || last.breaks() && (det(v.w(after)) || !subject(v.w(after)) && !aux(v.w(after)) && v.ends(after + 1)) {
+            if let Some(k) = align(out, v, after, s, force, cased) {
                 for t in &v.0[i..after] {
                     doc.cut(t, Backtrack);
                 }
+                let fenced = !closed && mark == ",";
                 drop_from(doc, out, k);
+                // "the blue chairs, I mean the green chairs, for the hall": the second comma goes too.
+                if let Some(e) = (after..v.0.len().min(after + 6)).find(|&e| v.ends(e)).filter(|&e| fenced && v.0[e].post == "," && e + 1 < v.0.len()) {
+                    out.extend(v.0[after..=e].iter().cloned());
+                    if let Some(p) = out.last_mut() {
+                        p.post.clear();
+                    }
+                    return Some(e + 1);
+                }
                 return Some(after);
             }
         }
@@ -667,7 +680,7 @@ fn stopper(w: &str) -> bool {
 /// Untyped replacement: the new words begin the way the old phrase did.
 /// "at the office, no wait, at the cafe"; "we should go Monday, actually we should go Tuesday".
 /// Returns where in `out` the old phrase starts.
-fn align(out: &[Tok], v: View, after: usize, s: usize, force: Force) -> Option<usize> {
+fn align(out: &[Tok], v: View, after: usize, s: usize, force: Force, cased: bool) -> Option<usize> {
     if after >= v.0.len() || out.len() <= s {
         return None;
     }
@@ -704,6 +717,13 @@ fn align(out: &[Tok], v: View, after: usize, s: usize, force: Force) -> Option<u
     let old = out.len() - k;
     if n == old && n >= new {
         return None;
+    }
+    // "day two, sorry, day three": same words, same kinds of value.
+    if old <= 4 && old >= 2 && after + old - 1 <= e && n < old && settles(v, after + old - 1, Kind::Number) {
+        let kind = |w: View, j: usize| span(w, j, cased).map(|s| s.kind);
+        if (n..old).all(|j| o.w(k + j) == v.w(after + j) || kind(o, k + j).is_some() && kind(o, k + j) == kind(v, after + j)) {
+            return Some(k);
+        }
     }
     let fragment = det(first) || prep(first);
     if fragment {

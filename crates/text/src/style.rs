@@ -165,7 +165,7 @@ fn asks(v: View) -> bool {
     }
     match a {
         "what" | "who" | "where" | "when" | "why" | "how" | "which" => {
-            (aux(b) && !(a == "what" && matches!(c, "a"))) || matches!(a, "how" | "what") && (3..=5).any(|k| inverted(v.w(k - 1), v.w(k)))
+            (aux(b) && !(a == "what" && matches!(c, "a"))) || matches!(a, "how" | "what" | "which") && (3..=5).any(|k| inverted(v.w(k - 1), v.w(k)))
         }
         "what's" | "who's" | "where's" | "how's" | "when's" => true,
         _ => false,
@@ -178,7 +178,10 @@ fn finish(doc: &mut Doc, look: &Look) {
     }
     let words: usize = doc.toks.iter().filter(|t| !t.has(SYM)).map(|t| doc.raw[t.start..t.end].split_whitespace().count().max(1)).sum();
     let sentences = doc.toks.iter().filter(|t| t.ends_sentence()).count() + usize::from(!doc.toks[doc.toks.len() - 1].ends_sentence());
-    let titled = words <= 3 && doc.toks.iter().all(|t| t.first_upper()) && words > 1 && doc.toks.iter().skip(1).all(|t| !common(&t.low) || proper(&t.low).is_some());
+    // "Best regards,\nSam": the last line decides whether this is a sentence at all.
+    let line = doc.toks.iter().rposition(|t| t.gap.is_break()).unwrap_or(0);
+    let words = if line == 0 { words } else { doc.toks[line..].iter().filter(|t| !t.has(SYM)).count() };
+    let titled = words <= 3 && doc.toks[line..].iter().all(|t| t.first_upper()) && words > 1 && doc.toks[line..].iter().skip(1).all(|t| !common(&t.low) || proper(&t.low).is_some());
     let question = look.lang == Lang::En && !look.marked && words <= 15 && sentences == 1 && asks(View(&doc.toks));
     let Some(t) = doc.toks.last_mut() else { return };
     if t.has(SNIP) && t.post.is_empty() || t.has(SYM) {
@@ -212,7 +215,7 @@ fn finish(doc: &mut Doc, look: &Look) {
     }
     let short = (words == 1 || titled) && t.post == ".";
     let drop = match look.tone {
-        Tone::Formal => short && sentences == 1,
+        Tone::Formal => short && (sentences == 1 || line > 0),
         Tone::Casual => sentences <= 2,
         Tone::VeryCasual => true,
     };

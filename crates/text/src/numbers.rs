@@ -206,6 +206,11 @@ fn article(v: View, i: usize) -> Option<Num> {
     };
     let mut val = s;
     let mut n = 2;
+    if s == 100 && v.flows(i + 1) {
+        if let Some(k) = scale(v.w(i + 2)) {
+            return Some(Num { val: 100 * k, len: 3, digits: false, scaled: true });
+        }
+    }
     if v.flows(i + 1) {
         let and = usize::from(v.w(i + 2) == "and");
         if and == 0 || v.flows(i + 2) {
@@ -695,7 +700,7 @@ fn amount(v: View, i: usize, n: Num, ctx: &Ctx, article: bool) -> Option<Hit> {
     let next2 = if v.run(end, 3) { v.w(end + 2) } else { "" };
     let prev = v.back(i, 1);
     let text = count(n.val, ctx.code);
-    let bare_article = article && n.len == 2;
+    let bare_article = article && (n.len == 2 || n.len == 3 && scale(v.w(i + 2)).is_some());
 
     if next == "percent" || (next == "per" && next2 == "cent") {
         return hit(n.len + if next == "per" { 2 } else { 1 }, format!("{text}%"));
@@ -970,7 +975,7 @@ fn digit_run(v: View, i: usize, phone: bool) -> Option<Hit> {
         8..=16 => hit(n - i, format!("{}{all}", if plus { "+" } else { "" })),
         _ if plus => None,
         3 if len == 3 && (matches!(all.as_str(), "911" | "411") || oh && unit(v.w(i)).is_some()) => hit(len, all),
-        3 if len == 3 && matches!(prev, "code" | "pin" | "extension" | "room" | "flight" | "ext") => hit(len, all),
+        3 if len == 3 && (matches!(prev, "code" | "pin" | "extension" | "room" | "flight" | "ext") || prev == "is" && matches!(v.back(i, 2), "code" | "pin" | "extension" | "room" | "flight")) => hit(len, all),
         4..=6 if singles + usize::from(oh) >= 3 && !counting && (!ascending || code_word(v, i)) => hit(len, all),
         _ => None,
     }

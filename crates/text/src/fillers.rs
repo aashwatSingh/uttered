@@ -67,7 +67,7 @@ fn comma_stays(v: View, sent: usize, a: usize, b: usize) -> bool {
         return true;
     }
     // Two full clauses: "I went home, um, I was tired"
-    subject(next)
+    (subject(next) || matches!(next, "what" | "what's" | "who" | "who's" | "how" | "why" | "where" | "when"))
         && a - sent >= 3
         && !matches!(prev, "think" | "know" | "guess" | "believe" | "hope" | "said" | "mean" | "say" | "feel" | "suppose" | "wish" | "sure" | "that" | "and" | "but" | "because" | "if" | "when" | "so" | "is" | "was" | "where" | "what" | "thought" | "told")
 }
@@ -256,7 +256,7 @@ fn i_mean(v: View, i: usize) -> usize {
     if mean.ends_sentence() {
         return 0;
     }
-    if mean.breaks() || nominative(v.w(i + 2)) {
+    if mean.breaks() || v.at_start(i) && nominative(v.w(i + 2)) {
         2
     } else {
         0
@@ -316,7 +316,7 @@ fn dangling(w: &str, next: &str) -> bool {
         w,
         "the" | "a" | "an" | "to" | "of" | "in" | "on" | "at" | "for" | "with" | "was" | "is" | "are" | "were" | "want" | "need" | "should" | "would" | "could" | "can" | "will" | "have"
             | "had" | "my" | "your" | "our" | "their" | "and" | "that" | "if" | "just" | "don't" | "going" | "trying" | "about" | "from" | "be" | "wanted" | "needed" | "i'm" | "it's" | "we're" | "didn't"
-            | "can't" | "has" | "gonna"
+            | "can't" | "has" | "gonna" | "actually" | "really" | "also" | "still"
     ) || (matches!(w, "think" | "thought" | "guess" | "said") && (subject(next) || det(next)))
 }
 
