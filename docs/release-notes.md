@@ -7,6 +7,8 @@ The installer is not signed, so Windows may say "Windows protected your PC". Cli
 ## Fixed in 0.1.1
 
 - The shortcut did not work while Uttered's own window was in front. Setup said "Nothing yet. Another program may be using those keys", new shortcuts could not be recorded, and you could not dictate into Uttered's own notes. All three work now.
+- Choosing another speech model could, very rarely, fail and mark a good model as broken. If one of yours asks to be downloaded again, do that once.
+- Letting go before a slow microphone was ready told you to hold the keys down, even if you had. It now says that the microphone was still starting.
 
 Already on 0.1.0? Open the new installer and choose **Install over it**. Your settings, history and speech model stay.
 
