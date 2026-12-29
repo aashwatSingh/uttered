@@ -56,8 +56,7 @@ pub fn clean(raw: &str, opts: &CleanOptions) -> CleanResult {
     // The user's own words come first and win over every rule.
     if let Some(whole) = phrases::snippets(&mut doc, &opts.snippets) {
         let (_, edits) = doc.finish(false);
-        let text = if opts.terminal { whole.trim_end_matches(['\n', '\r']).to_string() } else { whole };
-        return CleanResult { text, edits, press_enter };
+        return CleanResult { text: whole_snippet(whole, opts), edits, press_enter };
     }
     let dict = (!opts.dictionary.is_empty()).then(|| phrases::Dictionary::new(&opts.dictionary, &doc.toks));
     if let Some(d) = &dict {
@@ -74,7 +73,7 @@ pub fn clean(raw: &str, opts: &CleanOptions) -> CleanResult {
                 // "my, uh, calendar link" is a trigger too, now that the pause is gone.
                 if let Some(whole) = phrases::snippets(&mut doc, &opts.snippets) {
                     let (_, edits) = doc.finish(false);
-                    return CleanResult { text: whole, edits, press_enter };
+                    return CleanResult { text: whole_snippet(whole, opts), edits, press_enter };
                 }
                 if let Some(d) = &dict {
                     d.apply(&mut doc);
@@ -118,6 +117,12 @@ pub fn clean(raw: &str, opts: &CleanOptions) -> CleanResult {
         text.truncate(text.trim_end_matches(['\n', '\r']).len());
     }
     CleanResult { text, edits, press_enter }
+}
+
+/// An expansion goes in byte for byte, except that a terminal never gets a line break at the end,
+/// which would run the command (I10).
+fn whole_snippet(expansion: String, opts: &CleanOptions) -> String {
+    if opts.terminal { expansion.trim_end_matches(['\n', '\r']).to_string() } else { expansion }
 }
 
 fn take_press_enter(doc: &mut Doc) -> bool {

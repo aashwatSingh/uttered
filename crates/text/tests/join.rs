@@ -135,3 +135,15 @@ fn json_matches_the_contract() {
     let old: Edit = serde_json::from_str(r#"{"kind":"polish","from":"a","to":"b"}"#).expect("edit");
     assert_eq!((old.kind, old.at), (EditKind::Polish, 0));
 }
+
+/// I10: a snippet's own line break must not run a command, however the trigger was heard.
+#[test]
+fn terminals_never_get_a_line_break_at_the_end() {
+    let o = CleanOptions { terminal: true, snippets: vec![Snippet { trigger: "deploy it".into(), expansion: "make a\nmake b\n".into() }], ..CleanOptions::default() };
+    for raw in ["deploy it", "Deploy it.", "deploy, um, it", "um deploy it", "please deploy it"] {
+        let text = clean(raw, &o).text;
+        assert!(text.ends_with("make a\nmake b"), "{raw:?} -> {text:?}");
+    }
+    let field = CleanOptions { terminal: false, ..o };
+    assert_eq!(clean("deploy, um, it", &field).text, "make a\nmake b\n");
+}
