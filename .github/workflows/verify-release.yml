@@ -3,8 +3,8 @@ name: Verify the published release
 # Does what a visitor does: follows the README's button on a clean Windows,
 # checks the file, installs it and starts it.
 on:
-  # Releases made by the release workflow don't start other workflows, so this is started by hand
-  # or by pushing a verify/ branch.
+  # The release workflow runs this last. It can also be started by hand or by pushing a verify/ branch.
+  workflow_call:
   workflow_dispatch:
   push:
     branches: ["verify/**"]
@@ -33,8 +33,8 @@ jobs:
           $link = [regex]::Match((Get-Content README.md -Raw), 'https://github\.com/[^"]+/Uttered-Setup\.exe').Value
           if (-not $link) { throw "the README has no download link" }
           New-Item -ItemType Directory -Force download | Out-Null
-          Invoke-WebRequest $link -OutFile download/Uttered-Setup.exe
-          Invoke-WebRequest "$link.sha256" -OutFile download/Uttered-Setup.exe.sha256
+          Invoke-WebRequest $link -OutFile download/Uttered-Setup.exe -MaximumRetryCount 8 -RetryIntervalSec 15
+          Invoke-WebRequest "$link.sha256" -OutFile download/Uttered-Setup.exe.sha256 -MaximumRetryCount 8 -RetryIntervalSec 15
           $want = ((Get-Content download/Uttered-Setup.exe.sha256 -Raw) -split '\s+')[0].ToLower()
           $got = (Get-FileHash download/Uttered-Setup.exe -Algorithm SHA256).Hash.ToLower()
           if ($want -ne $got) { throw "checksum: published $want, downloaded $got" }
