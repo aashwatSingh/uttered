@@ -16,7 +16,7 @@
 //! # fn main() -> Result<()> {
 //! // Once, at start-up. `load` and `warm_up` block for a second or two.
 //! let store = ModelStore::open("/path/to/app-data/models")?;
-//! let model = store.installed("parakeet-v3")?;
+//! let model = store.installed(store.recommended_id(Some("en-GB")))?;
 //! let transcriber = Transcriber::new(load(&model)?)?;
 //! transcriber.warm_up();
 //!
@@ -57,13 +57,15 @@
 //! # fn main() -> Result<()> {
 //! let store = ModelStore::open("/path/to/app-data/models")?;
 //! let cancel = CancelToken::new(); // keep a clone; `cancel.cancel()` stops it
-//! store.download("parakeet-v3", &cancel, &|p| {
+//! store.download("parakeet-v2", &cancel, &|p| {
 //!     println!("{:?} {}/{}", p.phase, p.received_bytes, p.total_bytes);
 //! })?;
 //! # Ok(()) }
 //! ```
 
+mod catalogue;
 mod devices;
+mod download;
 mod error;
 mod files;
 mod gate;
@@ -75,13 +77,16 @@ mod resample;
 mod source;
 mod spool;
 mod store;
+#[cfg(test)]
+mod store_tests;
 mod system;
 mod transcriber;
+mod unpack;
 
 pub use devices::{list_microphones, Microphone};
 pub use error::{EngineError, ErrorKind, Result};
 pub use gate::{SpeechGate, SpeechSpan};
-pub use recognizer::{load, Hints, Recognizer, Transcript};
+pub use recognizer::{load, load_with, Hints, LoadOptions, Recognizer, Transcript};
 pub use recorder::{
     AudioTap, EventSink, Level, Recorder, RecorderConfig, RecorderEvent, Recording, BANDS,
 };

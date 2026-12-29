@@ -4,12 +4,10 @@
 //! words in clips much longer than 20 seconds. So only speech goes in, cut at
 //! pauses.
 
+use crate::files::Temporary;
 use crate::native::{NativeVad, VAD_WINDOW};
 use crate::{EngineError, ErrorKind, Result, SAMPLE_RATE};
-use std::fs;
-use std::io::Write;
 use std::ops::Range;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Silero VAD v5, MIT licence, from the sherpa-onnx model releases.
 static VAD_MODEL: &[u8] = include_bytes!("../assets/silero_vad.onnx");
@@ -53,28 +51,12 @@ pub struct SpeechGate {
 impl SpeechGate {
     /// Loads the detector. Takes about 20 ms.
     pub fn new() -> Result<Self> {
-        static COUNTER: AtomicU32 = AtomicU32::new(0);
         // The library only loads from a file.
-        let name = format!(
-            "uttered-vad-{}-{}.onnx",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        );
-        let path = std::env::temp_dir().join(name);
-        let written = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .and_then(|mut file| file.write_all(VAD_MODEL));
-        let vad = match written {
-            Ok(()) => NativeVad::load(&path, THRESHOLD),
-            Err(e) => Err(EngineError::new(
-                ErrorKind::Io,
-                "Uttered cannot write to the folder for temporary files.",
-            )
-            .with_detail(e)),
-        };
-        let _ = fs::remove_file(&path);
+        let file = Temporary::new("vad.onnx", VAD_MODEL).map_err(|e| {
+            EngineError::new(ErrorKind::Io, "Uttered cannot write to the folder for temporary files.")
+                .with_detail(e)
+        })?;
+        let vad = NativeVad::load(file.path(), THRESHOLD);
         Ok(Self { vad: vad?, loudness: 0.0, scratch: Vec::with_capacity(VAD_WINDOW) })
     }
 
@@ -161,8 +143,8 @@ pub(crate) struct Piece {
 /// What the chunker wants done after taking in audio.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Step {
-    /// This piece is final.
-    Cut(Option<Piece>),
+    /// This piece is final. `as_reported`: it says the same as the last `Pause`.
+    Cut { piece: Option<Piece>, as_reported: bool },
     /// The person paused. If they are done, this is the last piece; if not, it
     /// will come again with more audio.
     Pause(Piece),
@@ -255,11 +237,13 @@ impl Chunker {
         };
         if quiet >= enough {
             // Half of the pause goes to each side.
-            return Some(Step::Cut(self.cut(self.last + 1 + quiet / 2, 0)));
+            let as_reported = self.is_unchanged_since_pause();
+            let piece = self.cut(self.last + 1 + quiet / 2, 0);
+            return Some(Step::Cut { piece, as_reported });
         }
         if spoken >= self.longest {
             let (at, overlap) = self.best_cut();
-            return Some(Step::Cut(self.cut(at, overlap)));
+            return Some(Step::Cut { piece: self.cut(at, overlap), as_reported: false });
         }
         if quiet == PAUSE && self.reported.is_none_or(|r| self.last >= r + REPORT_EVERY) {
             self.reported = Some(self.last);

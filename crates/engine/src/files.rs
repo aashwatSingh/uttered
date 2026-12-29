@@ -1,8 +1,37 @@
 //! File operations that survive a virus scanner looking over our shoulder.
 
-use std::io;
-use std::path::Path;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
+
+/// A small file for the speech library, which only reads from disk. Gone when
+/// dropped.
+pub(crate) struct Temporary(PathBuf);
+
+impl Temporary {
+    pub fn new(name: &str, contents: &[u8]) -> io::Result<Self> {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let name = format!("uttered-{}-{n}-{name}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        // `create_new` never follows a link that somebody else put there.
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+        let file_guard = Self(path);
+        file.write_all(contents)?;
+        Ok(file_guard)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        let _ = remove_file_patiently(&self.0);
+    }
+}
 
 /// Renames, and tries again for a while when something holds the file open.
 /// Windows scanners and indexers do that for a moment after a file is written.

@@ -6,6 +6,7 @@
 //! checked against pinned hashes before they get here), and it takes sample
 //! counts as `i32`.
 
+use crate::files::Temporary;
 use crate::{EngineError, ErrorKind, Result};
 use sherpa_onnx_sys as sys;
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -49,6 +50,9 @@ pub(crate) struct NativeModel {
     /// Beam search with word boosting. Slower than the default greedy search.
     pub hotwords: bool,
     pub hotword_score: f32,
+    /// Use the weights straight from the file instead of a rearranged copy.
+    /// Parakeet then needs a third of the memory at the same speed.
+    pub save_memory: bool,
 }
 
 /// Paths are UTF-8 strings because that is what the library takes.
@@ -56,7 +60,6 @@ pub(crate) struct NativeModel {
 pub(crate) enum Family {
     /// NVIDIA Parakeet and FastConformer transducers.
     Transducer { encoder: String, decoder: String, joiner: String, tokens: String, vocab: Option<String> },
-    Moonshine { preprocessor: String, encoder: String, uncached: String, cached: String, tokens: String },
     Whisper { encoder: String, decoder: String, tokens: String, language: String },
 }
 
@@ -121,7 +124,17 @@ impl NativeRecognizer {
         config.feat_config.sample_rate = 16_000;
         config.feat_config.feature_dim = 80;
         config.model_config.num_threads = model.threads;
-        config.model_config.provider = keep.ptr("cpu")?;
+        let session = b"SessionConfig.session.disable_prepacking=1\n";
+        // Without this file everything still works, with more memory.
+        let session = model
+            .save_memory
+            .then(|| Temporary::new("ort.config", session).ok())
+            .flatten()
+            .and_then(|file| Some((utf8(file.path()).ok()?, file)));
+        config.model_config.provider = match &session {
+            Some((path, _)) => keep.ptr(&format!("cpu:{path}"))?,
+            None => keep.ptr("cpu")?,
+        };
         config.decoding_method = keep.ptr("greedy_search")?;
         config.max_active_paths = 4;
 
@@ -138,13 +151,6 @@ impl NativeRecognizer {
                     config.model_config.bpe_vocab = keep.ptr(vocab)?;
                     config.hotwords_score = model.hotword_score;
                 }
-            }
-            Family::Moonshine { preprocessor, encoder, uncached, cached, tokens } => {
-                config.model_config.moonshine.preprocessor = keep.ptr(preprocessor)?;
-                config.model_config.moonshine.encoder = keep.ptr(encoder)?;
-                config.model_config.moonshine.uncached_decoder = keep.ptr(uncached)?;
-                config.model_config.moonshine.cached_decoder = keep.ptr(cached)?;
-                config.model_config.tokens = keep.ptr(tokens)?;
             }
             Family::Whisper { encoder, decoder, tokens, language } => {
                 config.model_config.whisper.encoder = keep.ptr(encoder)?;
