@@ -81,6 +81,8 @@ mod store;
 mod store_tests;
 mod system;
 mod transcriber;
+#[cfg(test)]
+mod transcriber_tests;
 mod unpack;
 
 pub use devices::{list_microphones, Microphone};

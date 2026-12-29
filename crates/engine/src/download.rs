@@ -87,7 +87,7 @@ impl Fetch<'_> {
             let have = file.seek(SeekFrom::End(0)).map_err(|e| disk_error(&e))?;
             // Longer than it can be: useless.
             let have = if have > self.spec.archive_bytes {
-                file.set_len(0).map_err(|e| disk_error(&e))?;
+                file.set_len(0).and_then(|()| file.rewind()).map_err(|e| disk_error(&e))?;
                 0
             } else {
                 have

@@ -343,7 +343,9 @@ fn a_damaged_partial_file_leads_to_one_clean_start() {
     let dir = tempfile::tempdir().unwrap();
     let partial = format!("tiny-{}.part", &models[0].archive_sha256[..12]);
     fs::create_dir(dir.path().join(".downloads")).unwrap();
-    fs::write(dir.path().join(".downloads").join(partial), noise(50_000, 9)).unwrap();
+    let mut damaged = archive[..50_000].to_vec();
+    damaged[20_000] ^= 1;
+    fs::write(dir.path().join(".downloads").join(partial), damaged).unwrap();
     // Left by an older version of the app that knew another archive.
     fs::write(dir.path().join(".downloads/tiny-0123456789ab.part"), b"old").unwrap();
     run_in(dir, models).assert_installed();
