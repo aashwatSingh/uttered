@@ -258,9 +258,16 @@ impl<'a> Doc<'a> {
                     return;
                 }
             }
-            // Words added right after another change need their own space.
-            let touching = s == e && !to.starts_with('\n') && edits.last().is_some_and(|l| l.1 == s && !l.3.is_empty());
-            edits.push((s, e, k, if touching { format!(" {to}") } else { to.to_string() }));
+            // The second word of a value that replaced a shorter one: "3" to "4 pm" is one change.
+            if let Some(l) = edits.last_mut().filter(|l| s == e && l.1 == s && !l.3.is_empty() && !to.starts_with('\n')) {
+                l.3.push(' ');
+                l.3.push_str(to);
+                if k == EditKind::Backtrack {
+                    l.2 = k;
+                }
+                return;
+            }
+            edits.push((s, e, k, to.to_string()));
         };
         for t in &self.toks {
             let gap = if out.is_empty() { t.gap.max(Gap::None) } else { t.gap };

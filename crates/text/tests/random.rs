@@ -120,7 +120,7 @@ const ORDER: &[&str] = &[
 ];
 
 /// Words a correction may put in the place of another of their kind.
-const VALUES: &[&str] = &["two", "ten", "15", "thirty", "3", "20", "10", "30", "monday", "tomorrow", "red", "blue", "left", "right", "third", "march", "him", "her", "pm"];
+const VALUES: &[&str] = &["two", "ten", "15", "thirty", "3", "20", "10", "30", "monday", "tomorrow", "red", "blue", "left", "right", "third", "march", "him", "her", "pm", "percent"];
 
 /// An edit that replaces nothing may only add punctuation, spaces and line breaks.
 fn no_words_from_nowhere(raw: &str, r: &CleanResult) -> Result<(), TestCaseError> {
@@ -134,7 +134,7 @@ fn no_words_from_nowhere(raw: &str, r: &CleanResult) -> Result<(), TestCaseError
 #[test]
 fn past_failures() {
     let o = CleanOptions { language: "en".into(), ..CleanOptions::default() };
-    for raw in ["one scratch sorry ten 15", "quote dash you unquote", "quote bullet bullet unquote", "had hyphen dash you"] {
+    for raw in ["one scratch sorry ten 15", "3 tomorrow actually thirty pm", "3 tomorrow actually four pm", "quote dash you unquote", "quote bullet bullet unquote", "had hyphen dash you"] {
         assert_eq!(check(raw, &options()), Ok(()));
         let r = clean(raw, &o);
         assert_eq!(even(&replay(raw, &r.edits)).trim(), even(&r.text).trim(), "{raw:?}");

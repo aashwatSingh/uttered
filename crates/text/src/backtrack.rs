@@ -73,7 +73,8 @@ fn span(v: View, i: usize, cased: bool) -> Option<Span> {
     // Digits the recogniser already dressed: $20, 20%, 3:30, 3:30pm.
     let c = w.as_bytes()[0];
     if (c.is_ascii_digit() || (matches!(c, b'$') || w.starts_with(['€', '£'])) && w.len() > 1) && w.trim_start_matches(['$', '€', '£']).chars().all(|c| c.is_ascii_digit() || matches!(c, ':' | '.' | ',' | '%' | 'p' | 'a' | 'm' | 'k')) {
-        let len = if v.flows(i) && (unit_word(v.w(i + 1)) || matches!(v.w(i + 1), "million" | "billion" | "thousand")) { 2 } else { 1 };
+        let sign = !c.is_ascii_digit();
+        let len = if v.flows(i) && (unit_word(v.w(i + 1)) && !sign || matches!(v.w(i + 1), "million" | "billion" | "thousand")) { 2 } else { 1 };
         return Some(Span { kind: Kind::Number, from: i, core: 1, len });
     }
     if let Some(m) = month(w) {
@@ -95,7 +96,9 @@ fn span(v: View, i: usize, cased: bool) -> Option<Span> {
             return None;
         }
         let end = i + core - 1;
-        let len = if v.flows(end) && unit_word(v.w(end + 1)) { core + 1 } else { core };
+        // "thirty pm" is no time of day.
+        let clock = matches!(v.w(end + 1), "am" | "pm" | "a.m." | "p.m." | "a.m" | "p.m" | "o'clock");
+        let len = if v.flows(end) && unit_word(v.w(end + 1)) && !(clock && n.val > 12) { core + 1 } else { core };
         return Some(Span { kind: Kind::Number, from: i, core, len });
     }
     if let Some(o) = ordinal(v, i) {
