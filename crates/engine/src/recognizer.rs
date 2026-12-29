@@ -98,7 +98,6 @@ pub fn load_with(
         threads: options.threads.map_or_else(system::decode_threads, |n| n.max(1) as i32),
         hotwords: options.word_hints,
         hotword_score: 1.5,
-        save_memory: true,
     })?;
     Ok(Box::new(Loaded {
         native,

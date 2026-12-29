@@ -12,7 +12,9 @@ use std::ops::Range;
 /// Silero VAD v5, MIT licence, from the sherpa-onnx model releases.
 static VAD_MODEL: &[u8] = include_bytes!("../assets/silero_vad.onnx");
 
-const THRESHOLD: f32 = 0.5;
+/// Low, because a lost word is worse than a stray noise. Fans, typing, doors
+/// and a noisy room still stay below it.
+const THRESHOLD: f32 = 0.25;
 /// Loudness that quiet voices are lifted to before detection.
 const TARGET_RMS: f32 = 0.08;
 /// The most a quiet voice is lifted: 32 dB covers whispering at arm's length.
@@ -32,6 +34,9 @@ const PAD_BEFORE: usize = windows(300);
 const PAD_AFTER: usize = windows(300);
 /// Pauses up to this stay as they are. Longer ones are shortened to the pads.
 const KEEP_GAP: usize = windows(700);
+/// Sound this loud compared to the voice stays in, even when the detector does
+/// not take it for speech: -16 dB. It misses words on bad lines.
+const KEEP_LOUDNESS: f32 = 0.16;
 /// Speech shorter than this is a click or a cough.
 const MIN_SPEECH: usize = windows(130);
 
@@ -82,9 +87,10 @@ impl SpeechGate {
     /// Finds the speech in a whole clip. An empty list means there is none.
     pub fn spans(&mut self, pcm16k: &[f32]) -> Vec<SpeechSpan> {
         self.reset();
-        let voiced: Vec<bool> =
-            pcm16k.chunks_exact(VAD_WINDOW).map(|window| self.is_speech(window)).collect();
-        spans_of(&voiced)
+        let windows = pcm16k.chunks_exact(VAD_WINDOW);
+        let voiced: Vec<bool> = windows.clone().map(|window| self.is_speech(window)).collect();
+        let loudness: Vec<f32> = windows.map(rms).collect();
+        spans_of(&voiced, &loudness)
             .into_iter()
             .map(|r| SpeechSpan {
                 range: r.start * VAD_WINDOW..(r.end * VAD_WINDOW).min(pcm16k.len()),
@@ -101,31 +107,34 @@ pub(crate) fn peak(pcm: &[f32]) -> f32 {
     pcm.iter().fold(0.0, |peak, s| peak.max(s.abs()))
 }
 
-/// Turns window verdicts into padded, merged stretches. Empty when the speech
-/// is too short to be a word.
-fn spans_of(voiced: &[bool]) -> Vec<Range<usize>> {
+/// Turns window verdicts into padded, merged stretches worth hearing. Empty when
+/// there is too little speech to be a word.
+fn spans_of(voiced: &[bool], loudness: &[f32]) -> Vec<Range<usize>> {
+    let mut voices: Vec<f32> =
+        voiced.iter().zip(loudness).filter(|(v, _)| **v).map(|(_, l)| *l).collect();
+    if voices.len() < MIN_SPEECH {
+        return Vec::new();
+    }
+    let floor = upper_level(&mut voices) * KEEP_LOUDNESS;
+
     let mut spans: Vec<Range<usize>> = Vec::new();
-    let mut total = 0;
-    for (i, _) in voiced.iter().enumerate().filter(|(_, v)| **v) {
-        total += 1;
+    for (i, _) in voiced.iter().zip(loudness).enumerate().filter(|(_, (v, l))| **v || **l > floor) {
         match spans.last_mut() {
             Some(last) if i - last.end <= KEEP_GAP => last.end = i + 1,
             _ => spans.push(i..i + 1),
         }
-    }
-    if total < MIN_SPEECH {
-        return Vec::new();
-    }
-    // A lone blip far from any speech is a click, not a word.
-    if spans.len() > 1 {
-        let blip = |r: &Range<usize>| voiced[r.clone()].iter().filter(|v| **v).count() < 2;
-        spans.retain(|r| !blip(r));
     }
     for span in &mut spans {
         span.start = span.start.saturating_sub(PAD_BEFORE);
         span.end = (span.end + PAD_AFTER).min(voiced.len());
     }
     spans
+}
+
+/// The loudness that the louder tenth of the windows reaches.
+fn upper_level(levels: &mut [f32]) -> f32 {
+    levels.sort_by(f32::total_cmp);
+    levels.get(levels.len() * 9 / 10).copied().unwrap_or(0.0)
 }
 
 /// A piece of the recording that is ready for the recogniser.
@@ -160,6 +169,7 @@ pub(crate) struct Chunker {
     /// Audio of the current piece, and one verdict per full window of it.
     pcm: Vec<f32>,
     voiced: Vec<bool>,
+    loudness: Vec<f32>,
     first: Option<usize>,
     last: usize,
     /// `last` when a pause was last reported.
@@ -185,6 +195,7 @@ impl Chunker {
             gate,
             pcm: Vec::new(),
             voiced: Vec::new(),
+            loudness: Vec::new(),
             first: None,
             last: 0,
             reported: None,
@@ -206,6 +217,7 @@ impl Chunker {
             let window = &self.pcm[at * VAD_WINDOW..(at + 1) * VAD_WINDOW];
             let speech = self.gate.is_speech(window);
             self.voiced.push(speech);
+            self.loudness.push(rms(window));
             if speech {
                 self.first.get_or_insert(at);
                 self.last = at;
@@ -270,7 +282,7 @@ impl Chunker {
         if best.len() >= 3 {
             return (best.start + best.len() / 2, 0);
         }
-        let energy = |at: usize| rms(&self.pcm[at * VAD_WINDOW..(at + 1) * VAD_WINDOW]);
+        let energy = |at: usize| self.loudness[at];
         // Leave room for the overlap on the right.
         let until = self.voiced.len().saturating_sub(OVERLAP).max(from + 1);
         let at = (from..until).min_by(|a, b| energy(*a).total_cmp(&energy(*b))).unwrap_or(from);
@@ -288,6 +300,7 @@ impl Chunker {
     fn drop_front(&mut self, count: usize) {
         self.pcm.drain(..count * VAD_WINDOW);
         self.voiced.drain(..count);
+        self.loudness.drain(..count);
         self.first = self.voiced.iter().position(|v| *v);
         self.last = self.voiced.iter().rposition(|v| *v).unwrap_or(0);
         self.reported = None;
@@ -296,7 +309,7 @@ impl Chunker {
     /// Everything said so far in this piece, up to window `end`.
     fn piece(&self, end: usize) -> Option<Piece> {
         let voiced = &self.voiced[..end];
-        let spans = spans_of(voiced);
+        let spans = spans_of(voiced, &self.loudness[..end]);
         if spans.is_empty() {
             return None;
         }
@@ -321,8 +334,10 @@ impl Chunker {
             let filled = self.pcm.len() + missing;
             self.pcm.resize(filled, 0.0);
             let at = self.voiced.len();
-            let speech = self.gate.is_speech(&self.pcm[at * VAD_WINDOW..]);
+            let window = &self.pcm[at * VAD_WINDOW..];
+            let speech = self.gate.is_speech(window);
             self.voiced.push(speech);
+            self.loudness.push(rms(window));
         }
         self.piece(self.voiced.len())
     }
@@ -338,9 +353,7 @@ impl Chunker {
 ///
 /// The level is that of the louder parts, so pauses do not count.
 fn normalise(pcm: &mut [f32]) {
-    let mut levels: Vec<f32> = pcm.chunks(VAD_WINDOW).map(rms).collect();
-    levels.sort_by(f32::total_cmp);
-    let loud = levels.get(levels.len() * 9 / 10).copied().unwrap_or(0.0);
+    let loud = upper_level(&mut pcm.chunks(VAD_WINDOW).map(rms).collect::<Vec<_>>());
     if loud < 1e-6 {
         return;
     }

@@ -50,9 +50,6 @@ pub(crate) struct NativeModel {
     /// Beam search with word boosting. Slower than the default greedy search.
     pub hotwords: bool,
     pub hotword_score: f32,
-    /// Use the weights straight from the file instead of a rearranged copy.
-    /// Parakeet then needs a third of the memory at the same speed.
-    pub save_memory: bool,
 }
 
 /// Paths are UTF-8 strings because that is what the library takes.
@@ -124,12 +121,15 @@ impl NativeRecognizer {
         config.feat_config.sample_rate = 16_000;
         config.feat_config.feature_dim = 80;
         config.model_config.num_threads = model.threads;
-        let session = b"SessionConfig.session.disable_prepacking=1\n";
-        // Without this file everything still works, with more memory.
-        let session = model
-            .save_memory
-            .then(|| Temporary::new("ort.config", session).ok())
-            .flatten()
+        // The first line uses the weights straight from the file instead of a
+        // rearranged copy: a third of the memory at the same speed. The second
+        // lets waiting threads sleep. Spinning is a little faster on an idle
+        // computer and several times slower on a busy one.
+        let session = b"SessionConfig.session.disable_prepacking=1\n\
+                        SessionConfig.session.intra_op.allow_spinning=0\n";
+        // Without this file everything still works, only less well.
+        let session = Temporary::new("ort.config", session)
+            .ok()
             .and_then(|file| Some((utf8(file.path()).ok()?, file)));
         config.model_config.provider = match &session {
             Some((path, _)) => keep.ptr(&format!("cpu:{path}"))?,
