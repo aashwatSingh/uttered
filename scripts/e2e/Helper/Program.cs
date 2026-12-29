@@ -123,6 +123,8 @@ internal static class Program
             case "screenshot": Screenshot(Str(r, "path")); return true;
             case "windows": return Windows(r.GetProperty("pid").GetInt32());
             case "focusClass": return FocusClass(Str(r, "className"));
+            case "focusTitle": return FocusWindow(h => Title(h).StartsWith(Str(r, "prefix")), Str(r, "prefix"));
+            case "title": { var window = Find(h => Title(h).StartsWith(Str(r, "prefix"))); return window == IntPtr.Zero ? "" : Title(window); }
             case "close": PostMessage((IntPtr)r.GetProperty("hwnd").GetInt64(), 0x0010, IntPtr.Zero, IntPtr.Zero); return true;
             case "backdrop": { var on = r.GetProperty("on").GetBoolean(); return Ui(() => Backdrop(on)); }
             case "paint": return Paint(Int(r, "x"), Int(r, "y"), Int(r, "w"), Int(r, "h"), Str(r, "path"));
@@ -164,21 +166,36 @@ internal static class Program
         return list;
     }
 
-    private static object FocusClass(string className)
+    private static string Title(IntPtr window)
+    {
+        var title = new StringBuilder(256);
+        GetWindowText(window, title, 256);
+        return title.ToString();
+    }
+
+    private static IntPtr Find(Func<IntPtr, bool> wanted)
+    {
+        var found = IntPtr.Zero;
+        EnumWindows((h, p) => { if (IsWindowVisible(h) && wanted(h)) found = h; return true; }, IntPtr.Zero);
+        return found;
+    }
+
+    private static object FocusClass(string className) => FocusWindow(h => ClassName(h) == className, className);
+
+    private static object FocusWindow(Func<IntPtr, bool> wanted, string what)
     {
         for (int i = 0; i < 150; i++)
         {
-            var found = IntPtr.Zero;
-            EnumWindows((h, p) => { if (IsWindowVisible(h) && ClassName(h) == className) found = h; return true; }, IntPtr.Zero);
+            var found = Find(wanted);
             if (found != IntPtr.Zero)
             {
                 Force(found);
-                Thread.Sleep(200);
+                Thread.Sleep(50);
                 if (GetForegroundWindow() == found) return found.ToInt64();
             }
             Thread.Sleep(200);
         }
-        throw new InvalidOperationException("no focusable window of class " + className);
+        throw new InvalidOperationException("no focusable window: " + what);
     }
 
     // A white sheet behind everything, so that a dark pill cannot be mistaken for a dark desktop.

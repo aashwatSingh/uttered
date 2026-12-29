@@ -11,10 +11,12 @@
 // debugging port.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile, spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { freemem } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const args = Object.fromEntries(
   process.argv.slice(2).join(" ").split("--").filter(Boolean).map((part) => {
@@ -625,6 +627,98 @@ console.log("waiting for text");`,
       await chord(["Ctrl", "C"]);
       onceOnly(PHRASE_A, raw);
       check(!/[\r\n]/.test(raw), `a line break reached the terminal: ${JSON.stringify(raw)}`);
+    });
+
+    await test("Edge password box, right after Edge starts: nothing typed, stored, shown or sent", async () => {
+      let requests = 0;
+      const server = createServer((request, response) => {
+        requests++;
+        request.resume().on("end", () => {
+          response.setHeader("content-type", "application/json");
+          response.end(JSON.stringify({ choices: [{ message: { content: PHRASE_A } }] }));
+        });
+      });
+      await new Promise((done) => server.listen(0, "127.0.0.1", done));
+      const before = (await invoke("get_settings")).polish;
+      try {
+        const baseUrl = `http://127.0.0.1:${server.address().port}/v1`;
+        await invoke("update_settings", { patch: { polish: { enabled: true, provider: "custom", baseUrl, model: "test" } } });
+        // First prove that polish really calls this server, or silence below means nothing.
+        await prepare("plain");
+        await hold("a");
+        await settled("plain");
+        check(requests > 0, "polish never called the local server, so this check cannot tell anything");
+        await idle();
+        const sent = requests;
+        const newest = async () => (await invoke("list_history", { query: "", before: null, limit: 1 })).entries[0]?.id;
+        const stored = await newest();
+        const page = join(out, "password.html");
+        writeFileSync(page, `<!doctype html><title>pwbox 0</title><input type=password autofocus oninput="document.title='pwbox '+this.value.length">`);
+        await win("setClipboard", { text: "clipboard sentinel" });
+        const edge = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles]
+          .map((base) => join(base ?? "", "Microsoft", "Edge", "Application", "msedge.exe"))
+          .find(existsSync);
+        check(edge, "Edge is not installed");
+        use("a");
+        const browserProcess = spawn(edge, [`--user-data-dir=${join(out, "edge-profile")}`, "--no-first-run", "--no-default-browser-check", `--app=${pathToFileURL(page)}`], { stdio: "ignore" });
+        try {
+          await win("focusTitle", { prefix: "pwbox" });
+          await hold("a");
+          await sleep(5000);
+          const state = await session();
+          await win("screenshot", { path: join(out, "edge-password.png") });
+          check((await win("title", { prefix: "pwbox" })) === "pwbox 0", `text reached the password box: ${await win("title", { prefix: "pwbox" })}`);
+          check(requests === sent, "something was sent to the polish server");
+          check(!state.text && !state.entryId, `text was shown: ${JSON.stringify(state)}`);
+          check((await newest()) === stored, "the session was written to history");
+          check((await win("getClipboard")) === "clipboard sentinel", `clipboard is "${await win("getClipboard")}"`);
+          return JSON.stringify(state);
+        } finally {
+          spawn("taskkill", ["/pid", String(browserProcess.pid), "/t", "/f"], { stdio: "ignore" });
+        }
+      } finally {
+        server.close();
+        await invoke("update_settings", { patch: { polish: { enabled: before.enabled, provider: before.provider, baseUrl: before.baseUrl, model: before.model } } });
+      }
+    }, { limit: 90 });
+
+    await test('classic console running python: a dictated "new line" runs nothing', async () => {
+      const lines = join(out, "console.txt");
+      const reader = join(out, "console-reader.py");
+      writeFileSync(lines, "");
+      writeFileSync(
+        reader,
+        `import ctypes, sys
+ctypes.windll.kernel32.SetConsoleTitleW("uttered-console")
+while True:
+    line = input("> ")
+    with open(sys.argv[1], "a", encoding="utf-8") as out:
+        out.write("[" + line + "]\\n")
+`,
+      );
+      const spoken = join(out, "newline.wav");
+      const length = await win("speak", { path: spoken, text: "First the apples, new line, then the oranges." });
+      await idle().catch(() => {});
+      const console_ = spawn("conhost.exe", ["python.exe", reader, lines], { stdio: "ignore", detached: true });
+      try {
+        await win("focusTitle", { prefix: "uttered-console" });
+        await sleep(1500);
+        copyFileSync(spoken, wav.live);
+        await win("down", { keys: HOLD });
+        await sleep(length * 1000 + 300);
+        await win("up", { keys: [...HOLD].reverse() });
+        await sleep(5000);
+        const ran = readFileSync(lines, "utf8");
+        check(ran === "", `a line ran by itself: ${JSON.stringify(ran)}`);
+        // Now press Enter ourselves, to see that the words did arrive.
+        await win("focusTitle", { prefix: "uttered-console" });
+        await chord(["Enter"]);
+        const got = await waitFor("the line", async () => readFileSync(lines, "utf8"), (t) => t !== "", 5000);
+        check(/apples/i.test(got) && /oranges/i.test(got), `the words did not arrive: ${JSON.stringify(got)}`);
+        return got.trim();
+      } finally {
+        spawn("taskkill", ["/pid", String(console_.pid), "/t", "/f"], { stdio: "ignore" });
+      }
     });
 
     await test("a second launch only opens the window", async () => {
