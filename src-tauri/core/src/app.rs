@@ -13,7 +13,7 @@ use crate::store::{Opened, Store};
 use crate::{files, keychain, keys};
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
 
 /// Where things are kept.
@@ -78,6 +78,8 @@ pub struct Core {
     pub(crate) shelved: Mutex<Vec<u64>>,
     pub(crate) last_text: Mutex<Option<String>>,
     pub(crate) levels: AtomicU32,
+    /// The person knows that the chosen microphone is missing.
+    pub(crate) told_fallback: AtomicBool,
     settings: Mutex<SettingsFile>,
     store: Option<Store>,
     session: OnceLock<Handle>,
@@ -140,6 +142,7 @@ impl Core {
             shelved: Mutex::default(),
             last_text: Mutex::default(),
             levels: AtomicU32::new(0),
+            told_fallback: AtomicBool::new(false),
             settings: Mutex::new(settings),
             store,
             session: OnceLock::new(),
@@ -255,6 +258,7 @@ impl Core {
             self.session().set_double_tap(now.double_tap_hands_free);
         }
         if (&before.microphone_id, before.keep_mic_ready) != (&now.microphone_id, now.keep_mic_ready) {
+            self.told_fallback.store(false, Relaxed);
             self.mic.setup(now.microphone_id.clone(), now.keep_mic_ready);
         }
         if before.model_id != now.model_id && self.models.has(&now.model_id) {

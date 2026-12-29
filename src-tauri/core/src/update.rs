@@ -66,6 +66,14 @@ mod tests {
         assert!(!compare("0.1.0", None).newer);
     }
 
+    /// Run by hand: `cargo test -p uttered-core real_github -- --ignored`.
+    #[test]
+    #[ignore = "uses the network"]
+    fn real_github() {
+        let info = check().unwrap();
+        assert_eq!((info.current.as_str(), info.url.as_str()), (env!("CARGO_PKG_VERSION"), PAGE));
+    }
+
     #[test]
     fn asks_once_a_day() {
         let dir = tempfile::tempdir().unwrap();

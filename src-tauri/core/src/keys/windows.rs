@@ -154,6 +154,13 @@ impl Keyboard {
     }
 }
 
+impl Drop for Keyboard {
+    fn drop(&mut self) {
+        let thread = self.shared.thread.load(SeqCst);
+        let _ = unsafe { PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0)) };
+    }
+}
+
 /// Side-specific key codes of the modifiers.
 pub const MOD_KEYS: [(u16, ModKey); 8] = [
     (0xA2, ModKey { group: Group::Ctrl, right: false }),
@@ -261,8 +268,18 @@ unsafe fn hook_thread(shared: Arc<Shared>, news: Sender<News>, ready: Sender<()>
             configure();
             continue;
         }
+        #[cfg(test)]
+        if msg.message == WM_CONFIG + 1 && msg.hwnd.is_invalid() {
+            // What Windows does to a hook that was too slow once.
+            with_hook(|h| drop(h.handle.map(|h| UnhookWindowsHookEx(h))));
+            continue;
+        }
         let _ = TranslateMessage(&msg);
         DispatchMessageW(&msg);
+    }
+    // Dropping the state ends the news too.
+    if let Some(h) = HOOK.with(|h| h.borrow_mut().take()).and_then(|h| h.handle) {
+        let _ = UnhookWindowsHookEx(h);
     }
     if let Some(w) = window {
         let _ = DestroyWindow(w);
@@ -563,5 +580,109 @@ mod tests {
         assert_eq!(m(0xAF, 0, true), None, "volume");
         assert_eq!(m(0xE7, 0, false), None, "typed by a program");
         assert_eq!(m(0x20, 0x39, false), Some(Input::Key(Key::from_name("Space").unwrap())));
+    }
+
+    // The tests below press real keys, so they need a desktop and take turns.
+    static TURN: Mutex<()> = Mutex::new(());
+
+    fn press(vk: u16, down: bool) {
+        let mut e = key_event(vk, 0, if down { KEYBD_EVENT_FLAGS(0) } else { KEYEVENTF_KEYUP });
+        // As if from the keyboard, not from us.
+        e.Anonymous.ki.dwExtraInfo = 0;
+        assert_eq!(send(&[e]), 1);
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+
+    fn keyboard() -> (Keyboard, mpsc::Receiver<KeyNews>) {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let bindings = Bindings::new(&crate::model::Shortcuts::default());
+        (Keyboard::start(bindings, Arc::new(move |n| drop(tx.lock().send(n)))), rx)
+    }
+
+    fn news(rx: &mpsc::Receiver<KeyNews>) -> Vec<Event> {
+        let mut all = vec![];
+        while let Ok(n) = rx.recv_timeout(std::time::Duration::from_millis(250)) {
+            if let KeyNews::Session(e) = n {
+                all.push(e);
+            }
+        }
+        all
+    }
+
+    const CTRL: u16 = 0xA2;
+    const WIN: u16 = 0x5B;
+
+    #[test]
+    fn real_keys_start_stop_and_pass_through() {
+        let _turn = TURN.lock();
+        let (k, rx) = keyboard();
+        press(CTRL, true);
+        press(WIN, true);
+        assert_eq!(k.still_held(Slot::Hold), Some(true));
+        press(0x20, true);
+        assert!(!is_down(0x20), "Space is swallowed");
+        press(0x20, false);
+        press(WIN, false);
+        press(CTRL, false);
+        assert_eq!(
+            news(&rx),
+            [
+                Event::Press(Slot::Hold),
+                Event::Press(Slot::HandsFree),
+                Event::Release(Slot::HandsFree),
+                Event::Release(Slot::Hold)
+            ]
+        );
+        assert_eq!(k.still_held(Slot::Hold), Some(false));
+
+        // F13 stands for any key that is not ours.
+        press(CTRL, true);
+        press(WIN, true);
+        press(0x7C, true);
+        assert!(is_down(0x7C), "other keys reach the apps");
+        press(0x7C, false);
+        press(WIN, false);
+        press(CTRL, false);
+        assert_eq!(news(&rx), [Event::Press(Slot::Hold), Event::OtherKey, Event::Release(Slot::Hold)]);
+
+        press(0x1B, true);
+        press(0x1B, false);
+        assert_eq!(news(&rx), [], "Escape is not ours outside a session");
+        k.set_session(true);
+        press(0x1B, true);
+        assert!(!is_down(0x1B));
+        press(0x1B, false);
+        assert_eq!(news(&rx), [Event::Press(Slot::Cancel), Event::Release(Slot::Cancel)]);
+    }
+
+    #[test]
+    fn our_own_keys_are_ignored() {
+        let _turn = TURN.lock();
+        let (_k, rx) = keyboard();
+        for down in [true, false] {
+            let flags = if down { KEYBD_EVENT_FLAGS(0) } else { KEYEVENTF_KEYUP };
+            send(&[key_event(CTRL, 0, flags), key_event(WIN, 0, flags), key_event(NOTHING_KEY, 0, flags)]);
+        }
+        assert_eq!(news(&rx), []);
+    }
+
+    #[test]
+    fn a_hook_that_windows_removed_comes_back() {
+        let _turn = TURN.lock();
+        let (k, rx) = keyboard();
+        let thread = k.shared.thread.load(SeqCst);
+        unsafe { PostThreadMessageW(thread, WM_CONFIG + 1, WPARAM(0), LPARAM(0)) }.unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1_100));
+        for _ in 0..4 {
+            press(0x7C, true);
+            press(0x7C, false);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        press(CTRL, true);
+        press(WIN, true);
+        press(WIN, false);
+        press(CTRL, false);
+        assert_eq!(news(&rx), [Event::Press(Slot::Hold), Event::Release(Slot::Hold)]);
     }
 }

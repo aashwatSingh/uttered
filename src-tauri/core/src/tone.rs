@@ -85,6 +85,21 @@ fn play_now(tone: Tone, volume: f32) -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
 
+    /// S3: the sound must not be taken for speech when the microphone hears it.
+    #[test]
+    fn sounds_are_not_speech() {
+        let mut gate = uttered_engine::SpeechGate::new().unwrap();
+        for tone in [Tone::Start, Tone::Stop] {
+            for gain in [1.0, 3.0] {
+                let mut heard = vec![0.0; 16_000];
+                for (i, s) in samples(tone, 16_000, 1.0).into_iter().enumerate() {
+                    heard[4_000 + i] = s * gain;
+                }
+                assert!(gate.spans(&heard).is_empty(), "{tone:?} at {gain}");
+            }
+        }
+    }
+
     #[test]
     fn sounds_are_short_soft_and_without_clicks() {
         for tone in [Tone::Start, Tone::Stop] {

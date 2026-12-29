@@ -3,7 +3,7 @@
 use crate::model::{AppError, Result};
 use parking_lot::Mutex;
 
-const SERVICE: &str = "app.uttered.desktop";
+const SERVICE: &str = if cfg!(test) { "app.uttered.test" } else { "app.uttered.desktop" };
 const USER: &str = "polish-key";
 
 static MEMORY: Mutex<Option<String>> = Mutex::new(None);
@@ -68,4 +68,23 @@ pub fn set(key: Option<&str>) -> Result<()> {
     *MEMORY.lock() = key.map(str::to_string);
     let _: Option<AppError> = None;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs a keychain that is unlocked, which build machines on Linux lack.
+    #[test]
+    #[cfg_attr(not(target_os = "windows"), ignore)]
+    fn a_key_is_kept_and_removed() {
+        set(Some("  sk-test-1  ")).unwrap();
+        assert_eq!(*MEMORY.lock(), None, "it went to the real keychain");
+        assert_eq!(get().as_deref(), Some("sk-test-1"));
+        set(Some("sk-test-2")).unwrap();
+        assert_eq!(get().as_deref(), Some("sk-test-2"));
+        set(None).unwrap();
+        assert_eq!(get(), None);
+        set(None).unwrap();
+    }
 }

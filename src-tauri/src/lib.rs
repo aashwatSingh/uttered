@@ -18,7 +18,7 @@ use tauri_plugin_autostart::ManagerExt;
 use uttered_core::app::{Core, Options, Paths};
 use uttered_core::logfile::LogFile;
 use uttered_core::model::{BarVisible, Settings, Theme};
-use uttered_core::update;
+use uttered_core::{permissions, update};
 use uttered_engine::{AudioSource, WavSource};
 
 /// Given by the system when it starts Uttered at login.
@@ -144,7 +144,7 @@ fn setup(app: &AppHandle, slot: Arc<OnceLock<Arc<Shell>>>) -> Result<(), Box<dyn
         keyboard: true,
     };
     let core = Core::start(paths, ui, options)?;
-    let shell = Arc::new(Shell { app: app.clone(), core, bar: Default::default() });
+    let shell = Arc::new(Shell { app: app.clone(), core, bar: Default::default(), toggle: Default::default() });
     let _ = slot.set(shell.clone());
     app.manage(shell.clone());
 
@@ -169,6 +169,7 @@ fn setup(app: &AppHandle, slot: Arc<OnceLock<Arc<Shell>>>) -> Result<(), Box<dyn
             let _ = w.set_focus();
         }
     });
+    watch_permissions(shell.clone());
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(60));
         let stamp = shell.core.paths.data.join("last-update-check");
@@ -182,6 +183,25 @@ fn setup(app: &AppHandle, slot: Arc<OnceLock<Arc<Shell>>>) -> Result<(), Box<dyn
         std::thread::sleep(Duration::from_secs(3600));
     });
     Ok(())
+}
+
+/// Tells the pages when the person changes a switch in the system settings (P2).
+fn watch_permissions(shell: Arc<Shell>) {
+    std::thread::spawn(move || {
+        let read = || permissions::read(shell.core.keys_problem().is_some());
+        let mut last = read();
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            let visible = shell.app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false));
+            if visible {
+                let now = read();
+                if now != last {
+                    shell.emit("permissionsChanged", &now);
+                    last = now;
+                }
+            }
+        }
+    });
 }
 
 fn main_window(app: &AppHandle, show: bool, theme: Theme) -> tauri::Result<()> {

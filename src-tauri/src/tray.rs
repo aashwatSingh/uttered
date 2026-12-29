@@ -10,7 +10,7 @@ use uttered_core::session::{Event, Slot};
 const ID: &str = "uttered";
 
 pub fn create(shell: &Arc<Shell>) -> tauri::Result<()> {
-    let menu = build_menu(shell)?;
+    let menu = build_menu(shell, uttered_engine::list_microphones().unwrap_or_default())?;
     let mut tray = TrayIconBuilder::with_id(ID)
         .tooltip("Uttered")
         .menu(&menu)
@@ -32,12 +32,9 @@ pub fn create(shell: &Arc<Shell>) -> tauri::Result<()> {
 }
 
 fn refresh_soon(app: &AppHandle) {
-    let app = app.clone();
-    std::thread::spawn(move || {
-        if let Some(shell) = shell(&app) {
-            refresh(&shell);
-        }
-    });
+    if let Some(shell) = shell(app) {
+        refresh(&shell);
+    }
 }
 
 fn shell(app: &AppHandle) -> Option<Arc<Shell>> {
@@ -46,37 +43,43 @@ fn shell(app: &AppHandle) -> Option<Arc<Shell>> {
 }
 
 pub fn refresh(shell: &Arc<Shell>) {
-    let (app, shell) = (shell.app.clone(), shell.clone());
-    // Menus belong to the main thread.
-    let _ = app.clone().run_on_main_thread(move || match build_menu(&shell) {
-        Ok(menu) => {
-            if let Some(tray) = app.tray_by_id(ID) {
-                let _ = tray.set_menu(Some(menu));
+    let shell = shell.clone();
+    std::thread::spawn(move || {
+        // Asking for microphones can take a while; menus belong to the main thread.
+        let mics = uttered_engine::list_microphones().unwrap_or_default();
+        let app = shell.app.clone();
+        let _ = app.clone().run_on_main_thread(move || match build_menu(&shell, mics) {
+            Ok(menu) => {
+                if let Some(tray) = app.tray_by_id(ID) {
+                    let _ = tray.set_menu(Some(menu));
+                }
             }
-        }
-        Err(e) => log::warn!("tray: {e}"),
+            Err(e) => log::warn!("tray: {e}"),
+        });
     });
 }
 
 pub fn on_session(shell: &Arc<Shell>, state: &SessionState) {
-    // Only the first line depends on it.
-    if matches!(state, SessionState::Arming { .. } | SessionState::Transcribing { .. } | SessionState::Idle) {
-        refresh(shell);
+    if let Some(item) = shell.toggle.lock().as_ref() {
+        let _ = item.set_text(toggle_text(state));
     }
 }
 
-fn build_menu(shell: &Arc<Shell>) -> tauri::Result<Menu<Wry>> {
+fn toggle_text(state: &SessionState) -> &'static str {
+    match state {
+        SessionState::Arming { .. } | SessionState::Listening { .. } => "Stop dictating",
+        _ => "Start dictating",
+    }
+}
+
+fn build_menu(shell: &Arc<Shell>, microphones: Vec<uttered_engine::Microphone>) -> tauri::Result<Menu<Wry>> {
     let app = &shell.app;
     let settings = shell.core.settings();
-    let recording = matches!(
-        shell.core.session().state(),
-        SessionState::Arming { .. } | SessionState::Listening { .. }
-    );
     let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
     let line = || PredefinedMenuItem::separator(app);
 
     let mut mics = vec![CheckMenuItem::with_id(app, "mic:", "System default", true, settings.microphone_id.is_none(), None::<&str>)?];
-    for m in uttered_engine::list_microphones().unwrap_or_default() {
+    for m in microphones {
         let chosen = settings.microphone_id.as_deref() == Some(&m.id);
         mics.push(CheckMenuItem::with_id(app, format!("mic:{}", m.id), m.name, true, chosen, None::<&str>)?);
     }
@@ -96,10 +99,12 @@ fn build_menu(shell: &Arc<Shell>) -> tauri::Result<Menu<Wry>> {
     }
     let languages: Vec<&dyn IsMenuItem<Wry>> = languages.iter().map(|m| m as _).collect();
 
+    let toggle = item("toggle", toggle_text(&shell.core.session().state()))?;
+    *shell.toggle.lock() = Some(toggle.clone());
     Menu::with_items(
         app,
         &[
-            &item("toggle", if recording { "Stop dictating" } else { "Start dictating" })?,
+            &toggle,
             &item("paste", "Paste last")?,
             &line()?,
             &Submenu::with_items(app, "Microphone", true, &mics)?,

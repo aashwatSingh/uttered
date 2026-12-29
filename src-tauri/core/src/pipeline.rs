@@ -212,7 +212,10 @@ impl Core {
                         format!("Your chosen microphone is not connected, so Uttered used {using}."),
                     )
                     .action(NoticeAction::OpenSettings);
-                    self.records.with(id, |r| r.after.push(notice));
+                    // Once is enough until the choice changes.
+                    if !self.told_fallback.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        self.records.with(id, |r| r.after.push(notice));
+                    }
                 }
                 RecorderEvent::MicSilent { name } => {
                     session.send(Event::MicSilent { id, notice: mic_silent(&name) })

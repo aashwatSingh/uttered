@@ -13,6 +13,8 @@ pub struct Shell {
     pub app: AppHandle,
     pub core: Arc<Core>,
     pub bar: Mutex<bar::Bar>,
+    /// The tray line that starts and stops a dictation.
+    pub toggle: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
 }
 
 impl Shell {
