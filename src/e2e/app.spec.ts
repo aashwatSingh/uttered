@@ -134,11 +134,11 @@ test("snippets: add with line breaks, and say what is missing", async ({ page })
 test("styles: three live samples per place, saved when chosen", async ({ page }) => {
   await open(page, "/#/styles");
   const text = (tone: string) => page.locator(".tone", { hasText: tone }).first().locator(".tone-text");
-  await expect(text("Formal")).toHaveText(/^Hey .*\.$/);
-  await expect(text("Very casual")).toHaveText(/^hey .*[^.]$/);
+  await expect(text("Proper")).toHaveText(/^Hey .*\.$/);
+  await expect(text("Lowercase")).toHaveText(/^hey .*[^.]$/);
   await page.locator(".pick label", { hasText: "Email" }).click();
-  await expect(text("Formal")).toHaveText(/^Thanks for sending the draft/);
-  await page.locator(".tone", { hasText: "Very casual" }).click();
+  await expect(text("Proper")).toHaveText(/^Thanks for sending the draft/);
+  await page.locator(".tone", { hasText: "Lowercase" }).click();
   await expect.poll(() => page.evaluate(async () => (await window.__utteredMock!.getSettings()).styles)).toMatchObject({ email: "veryCasual", personal: "casual" });
   await page.getByLabel("App", { exact: true }).fill("slack");
   await page.keyboard.press("Enter");

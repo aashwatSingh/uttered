@@ -277,10 +277,10 @@ function Language() {
 }
 
 const LEVELS: { value: CleanupLevel; label: string; about: string }[] = [
-  { value: "none", label: "None", about: "Exactly what was heard. Your dictionary and snippets still apply." },
-  { value: "light", label: "Light", about: "Fixes slips and follows spoken punctuation. Your wording stays yours." },
-  { value: "medium", label: "Medium", about: "Light, and AI polish may smooth a clumsy sentence." },
-  { value: "high", label: "High", about: "Light, and AI polish may shorten and rearrange." },
+  { value: "none", label: "Off", about: "Exactly what was heard. Your dictionary and snippets still apply." },
+  { value: "light", label: "Tidy", about: "Fixes slips and follows spoken punctuation. Your wording stays yours." },
+  { value: "medium", label: "Smooth", about: "Tidy, and AI polish may smooth a clumsy sentence." },
+  { value: "high", label: "Rewrite", about: "Tidy, and AI polish may shorten and rearrange." },
 ];
 const SAMPLE = "so um can we meet at two actually three question mark i have two things first the budget and second the the new logo";
 
@@ -311,7 +311,7 @@ function Cleanup() {
   }, [raw, cleanup, again]);
 
   const off = cleanup.level === "none";
-  const needsPolish = (cleanup.level === "medium" || cleanup.level === "high") && !polish.enabled;
+  const needsPolish = cleanup.level === "medium" || cleanup.level === "high";
   const set = (patch: Partial<Settings["cleanup"]>) => void change({ cleanup: patch });
   return (
     <Section id="cleanup" title="Clean-up" about="How far the written version may drift from what you said.">
@@ -324,7 +324,7 @@ function Cleanup() {
             {needsPolish && (
               <>
                 {" "}
-                <a href={hrefFor("settings", "polish")}>AI polish is off</a>, so for now this does the same as Light.
+                Only works with <a href={hrefFor("settings", "polish")}>AI polish</a> on{polish.enabled ? "." : ". It is off, so for now this does the same as Tidy."}
               </>
             )}
           </>

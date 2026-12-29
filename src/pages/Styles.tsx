@@ -31,9 +31,9 @@ export const CATEGORIES: { value: ToneCategory; label: string; about: string; sa
   },
 ];
 const TONES: { value: Tone; label: string }[] = [
-  { value: "formal", label: "Formal" },
-  { value: "casual", label: "Casual" },
-  { value: "veryCasual", label: "Very casual" },
+  { value: "formal", label: "Proper" },
+  { value: "casual", label: "Relaxed" },
+  { value: "veryCasual", label: "Lowercase" },
 ];
 const CATEGORY_NAMES: { value: Category; label: string }[] = [
   { value: "personal", label: "Messages" },

@@ -31,7 +31,7 @@ const sentenceCase = (s: string) =>
   s.replace(/(^|[.!?]\s+|\n+(?:\d+\. )?)([a-z])/g, (_, before: string, letter: string) => before + letter.toUpperCase());
 
 const KEEPS_CAPITAL = /^(?:I|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|January|February|March|April|May|June|July|August|September|October|November|December)$/;
-/** Very casual: sentences start small, apart from "I", days, months and acronyms. */
+/** Lowercase style: sentences start small, apart from "I", days, months and acronyms. */
 const lowerStarts = (s: string) =>
   s.replace(/(^|[.!?]\s+|\n+)([A-Z][a-z']*)(?![A-Za-z])/g, (all, before: string, word: string) =>
     KEEPS_CAPITAL.test(word.replace(/'.*$/, "")) ? all : before + word.charAt(0).toLowerCase() + word.slice(1));
