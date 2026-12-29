@@ -1002,13 +1002,12 @@ impl Core {
         entry.error = None;
         entry.model_id = settings.model_id.clone();
         // The person may have deleted it while the model was working.
-        if store.history_entry(id)?.is_none() {
-            return Err(gone());
-        }
-        let keep = settings.history.keep_audio;
-        store.put_history(&mut entry, keep.then_some(audio.as_path()))?;
-        if !keep {
+        let there = store.update_history(&mut entry, settings.history.keep_audio)?;
+        if !entry.has_audio {
             remove(&audio);
+        }
+        if !there {
+            return Err(gone());
         }
         if !was_ok {
             let _ = store.add_to_stats(entry.words as u32, entry.duration_ms as u64);

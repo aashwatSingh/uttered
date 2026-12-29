@@ -9,7 +9,7 @@ use crate::pipeline::{Pipeline, Records};
 use crate::polish::Provided;
 use crate::session::{self, Event, Handle, Slot};
 use crate::settings::SettingsFile;
-use crate::store::{Opened, Store};
+use crate::store::{Opened, Store, AUDIO_AGE};
 use crate::{files, keychain, keys};
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
@@ -326,6 +326,16 @@ impl Core {
             if store.tidy(keep, keep_audio).unwrap_or(false) {
                 self.ui.history_changed();
             }
+            self.sweep(if keep == Keep::Never { std::time::Duration::ZERO } else { AUDIO_AGE });
+        }
+    }
+
+    /// Deletes recordings in the history folder that no entry names.
+    pub fn sweep(&self, age: std::time::Duration) {
+        let Some(store) = self.store() else { return };
+        for path in store.unnamed_audio(&self.paths.audio, age).unwrap_or_default() {
+            log::info!("history: deleting a recording without an entry");
+            let _ = std::fs::remove_file(path);
         }
     }
 

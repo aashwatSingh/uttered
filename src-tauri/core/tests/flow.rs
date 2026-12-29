@@ -985,3 +985,18 @@ fn a_damaged_settings_file_pauses_history_and_erases_nothing() {
     s.dictate("kept from now on");
     assert_eq!(texts().len(), 2);
 }
+
+/// Review 11. A recent one may belong to a history file that was set aside.
+#[test]
+fn recordings_that_no_entry_names_go_after_two_weeks() {
+    let s = stage_with(|dir| {
+        std::fs::create_dir_all(dir.join("audio")).unwrap();
+        for (name, days) in [("old.wav", 20), ("recent.wav", 2)] {
+            let f = std::fs::File::create(dir.join("audio").join(name)).unwrap();
+            f.set_modified(std::time::SystemTime::now() - Duration::from_secs(days * 24 * 3600)).unwrap();
+        }
+    });
+    let audio = s.dir.path().join("audio");
+    until("swept", || !audio.join("old.wav").exists());
+    assert!(audio.join("recent.wav").exists());
+}
