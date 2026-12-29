@@ -4,10 +4,16 @@
     "publisher": "Aashwat Singh",
     "copyright": "Copyright (c) 2026 Aashwat Singh",
     "windows": {
-      "webviewInstallMode": { "type": "embedBootstrapper", "silent": true },
+      "webviewInstallMode": {
+        "type": "embedBootstrapper",
+        "silent": true
+      },
       "nsis": {
         "installMode": "currentUser",
-        "installerHooks": "../scripts/windows/installer-hooks.nsh"
+        "installerHooks": "../scripts/windows/installer-hooks.nsh",
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "../scripts/windows/installer/header.bmp",
+        "sidebarImage": "../scripts/windows/installer/sidebar.bmp"
       }
     }
   }

@@ -1,7 +1,151 @@
-; Extra steps for the NSIS installer that Tauri generates. Tauri already closes a
-; running copy, makes the Start menu entry and offers "delete the application data"
-; (history, settings, models) as an unticked box in the uninstaller.
+; What we add to the NSIS installer that Tauri generates: our words and pictures, a check
+; of the chosen folder, and the clean-up Tauri cannot know about. Tauri already has the
+; pages (welcome, folder with the space needed, progress, "start the app"), closes a
+; running copy, keeps the folder on upgrade and deletes only the files it installed.
+;
+; This file is included before the pages and before PRODUCTNAME is defined, so names are
+; written out here.
 
+; --- words --------------------------------------------------------------------------
+!define MUI_WELCOMEPAGE_TITLE "Set up Uttered"
+!define MUI_WELCOMEPAGE_TEXT "Hold two keys, talk, let go. Clean text appears where your cursor is, in any app. Your voice stays on this computer.$\r$\n$\r$\nSetup installs Uttered for your Windows account only. It needs no administrator password.$\r$\n$\r$\nClick Next to choose a folder."
+
+!define UTTERED_FOLDER_TEXT "Setup will put Uttered in this folder. To use another one, click Browse. A speech model (up to 600 MB) is downloaded later into your user profile."
+!define MUI_DIRECTORYPAGE_TEXT_TOP "${UTTERED_FOLDER_TEXT}"
+
+!define MUI_FINISHPAGE_TITLE "Uttered is ready"
+!define MUI_FINISHPAGE_TEXT "Keep the box ticked to start it now. Uttered greets you and helps you set up your microphone."
+!define MUI_FINISHPAGE_RUN_TEXT "Start Uttered"
+
+; --- pictures -----------------------------------------------------------------------
+; The configured pictures are for 100% scaling. From 150% up, the twice as large ones
+; take their place, so Windows does not have to enlarge anything.
+!define MUI_HEADERIMAGE_RIGHT
+!define UTTERED_PICTURES "${__FILEDIR__}\installer"
+!define MUI_CUSTOMFUNCTION_GUIINIT UtteredPictures
+
+Function UtteredPictures
+  Push $0
+  System::Call 'user32::GetDpiForSystem() i .r0'
+  ${If} $0 >= 144
+    File "/oname=$PLUGINSDIR\modern-wizard.bmp" "${UTTERED_PICTURES}\sidebar@2x.bmp"
+    File "/oname=$PLUGINSDIR\modern-header.bmp" "${UTTERED_PICTURES}\header@2x.bmp"
+    SetBrandingImage /IMGID=1046 /RESIZETOFIT "$PLUGINSDIR\modern-header.bmp"
+  ${EndIf}
+  Pop $0
+FunctionEnd
+
+; --- the chosen folder --------------------------------------------------------------
+; Leaves in $R9 why $INSTDIR cannot be used, or nothing if it can.
+Function UtteredCheckFolder
+  Push $R8
+  Push $0
+  StrCpy $R9 ""
+  StrCpy $R8 $INSTDIR
+  ; Walk up to the part of the path that exists already.
+  ${DoWhile} $R8 != ""
+    ${If} ${FileExists} "$R8\*.*"
+      ${ExitDo}
+    ${EndIf}
+    ${If} ${FileExists} "$R8"
+      StrCpy $R9 "That is not a folder Setup can use. Look for a file of that name, or a space at the end of a name."
+      Goto done
+    ${EndIf}
+    ${GetParent} "$R8" $R8
+  ${Loop}
+  ${If} $R8 == ""
+    StrCpy $R9 "That drive or folder is not there. Choose another one."
+    Goto done
+  ${EndIf}
+
+  ${If} ${FileExists} "$INSTDIR\uninstall.exe"
+  ${AndIfNot} ${FileExists} "$INSTDIR\uttered.exe"
+    StrCpy $R9 "Another program is installed in that folder. Choose a different one."
+    Goto done
+  ${EndIf}
+
+  ; Try it for real: permissions, read-only drives and security software all count.
+  ClearErrors
+  ${If} $R8 == $INSTDIR
+    FileOpen $0 "$INSTDIR\uttered-write-test.tmp" w
+    ${IfNot} ${Errors}
+      FileClose $0
+      Delete "$INSTDIR\uttered-write-test.tmp"
+    ${EndIf}
+  ${Else}
+    CreateDirectory "$R8\uttered-write-test.tmp"
+    ${IfNot} ${Errors}
+      FileOpen $0 "$R8\uttered-write-test.tmp\file" w
+      ${IfNot} ${Errors}
+        FileClose $0
+        Delete "$R8\uttered-write-test.tmp\file"
+      ${EndIf}
+      RMDir "$R8\uttered-write-test.tmp"
+    ${EndIf}
+  ${EndIf}
+  ${If} ${Errors}
+    StrCpy $R9 "You are not allowed to write to that folder. Choose one inside your user folder, or another drive."
+  ${EndIf}
+
+  done:
+  Pop $0
+  Pop $R8
+FunctionEnd
+
+; Runs on every change on the folder page: says why, and greys out the button.
+Function .onVerifyInstDir
+  Push $R9
+  Push $0
+  Push $1
+  Call UtteredCheckFolder
+  FindWindow $0 "#32770" "" $HWNDPARENT
+  GetDlgItem $1 $HWNDPARENT 1
+  ; The next page installs, so say so (Tauri has an unused page in between).
+  SendMessage $1 ${WM_SETTEXT} 0 "STR:&Install"
+  GetDlgItem $1 $0 1006
+  ${If} $R9 == ""
+    SendMessage $1 ${WM_SETTEXT} 0 "STR:${UTTERED_FOLDER_TEXT}"
+    Pop $1
+    Pop $0
+    Pop $R9
+  ${Else}
+    SendMessage $1 ${WM_SETTEXT} 0 "STR:$R9"
+    Pop $1
+    Pop $0
+    Pop $R9
+    Abort
+  ${EndIf}
+FunctionEnd
+
+!macro NSIS_HOOK_PREINSTALL
+  ; The page has checked already; a silent install with /D= has not.
+  Push $R9
+  Call UtteredCheckFolder
+  ${If} $R9 != ""
+    ${IfNot} ${Silent}
+      MessageBox MB_ICONSTOP "$R9"
+    ${EndIf}
+    SetErrorLevel 2
+    Abort "$R9"
+  ${EndIf}
+
+  ; Another folder than last time: take the old copy away, or it would stay for ever.
+  ; Settings, history and models are not in it.
+  ReadRegStr $R9 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Uttered" "InstallLocation"
+  StrCpy $R9 $R9 -1 1
+  ${If} $R9 != ""
+  ${AndIf} $R9 != $INSTDIR
+  ${AndIf} ${FileExists} "$R9\uttered.exe"
+  ${AndIf} ${FileExists} "$R9\uninstall.exe"
+    ExecWait '"$R9\uninstall.exe" /S _?=$R9'
+    Delete "$R9\uninstall.exe"
+    RMDir "$R9"
+    SetOutPath $INSTDIR
+  ${EndIf}
+  Pop $R9
+!macroend
+
+; --- uninstall ----------------------------------------------------------------------
 !macro NSIS_HOOK_POSTUNINSTALL
   ; The "open at login" entry is written by the app, so the installer does not know it.
   ; An update runs the uninstaller too and must keep it.
