@@ -58,6 +58,8 @@ Function UtteredPictures
   Pop $0
 FunctionEnd
 
+!define UTTERED_NO_WRITE "You are not allowed to write to that folder. Choose one inside your user folder, or another drive."
+
 ; --- the chosen folder --------------------------------------------------------------
 ; Leaves in $R9 why $INSTDIR cannot be used, or nothing if it can.
 Function UtteredCheckFolder
@@ -81,33 +83,44 @@ Function UtteredCheckFolder
     Goto done
   ${EndIf}
 
+  ; Someone else's uninstall.exe would be overwritten. Our own folder stays usable when a
+  ; virus scanner has taken uttered.exe away.
   ${If} ${FileExists} "$INSTDIR\uninstall.exe"
   ${AndIfNot} ${FileExists} "$INSTDIR\uttered.exe"
-    StrCpy $R9 "Another program is installed in that folder. Choose a different one."
-    Goto done
+    ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Uttered" "InstallLocation"
+    StrCpy $0 $0 -1 1
+    ${If} $0 != $INSTDIR
+      StrCpy $R9 "Another program is installed in that folder. Choose a different one."
+      Goto done
+    ${EndIf}
   ${EndIf}
 
-  ; Try it for real: permissions, read-only drives and security software all count.
+  ; Try it for real: create and delete a file where it would go, or in the nearest folder
+  ; that exists. Permissions, read-only drives and security software all count.
+  ; Testing ${Errors} also clears it, so each step is judged where it happens.
   ClearErrors
   ${If} $R8 == $INSTDIR
     FileOpen $0 "$INSTDIR\uttered-write-test.tmp" w
-    ${IfNot} ${Errors}
+    ${If} ${Errors}
+      StrCpy $R9 "${UTTERED_NO_WRITE}"
+    ${Else}
       FileClose $0
       Delete "$INSTDIR\uttered-write-test.tmp"
     ${EndIf}
   ${Else}
     CreateDirectory "$R8\uttered-write-test.tmp"
-    ${IfNot} ${Errors}
+    ${If} ${Errors}
+      StrCpy $R9 "${UTTERED_NO_WRITE}"
+    ${Else}
       FileOpen $0 "$R8\uttered-write-test.tmp\file" w
-      ${IfNot} ${Errors}
+      ${If} ${Errors}
+        StrCpy $R9 "${UTTERED_NO_WRITE}"
+      ${Else}
         FileClose $0
         Delete "$R8\uttered-write-test.tmp\file"
       ${EndIf}
       RMDir "$R8\uttered-write-test.tmp"
     ${EndIf}
-  ${EndIf}
-  ${If} ${Errors}
-    StrCpy $R9 "You are not allowed to write to that folder. Choose one inside your user folder, or another drive."
   ${EndIf}
 
   done:
@@ -115,7 +128,8 @@ Function UtteredCheckFolder
   Pop $R8
 FunctionEnd
 
-; Runs on every change on the folder page: says why, and greys out the button.
+; Runs on every change on the folder page: says why, and greys out the button. NSIS does not
+; call it for a path that is no path, such as a missing drive; it greys the button itself.
 Function .onVerifyInstDir
   Push $R9
   Push $0

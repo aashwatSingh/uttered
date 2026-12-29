@@ -23,6 +23,12 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
   [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
+  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, IntPtr extra);
+  [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
@@ -80,11 +86,37 @@ function WindowOf($process) { Wait "a window of $($process.ProcessName)" { [Win]
 # NSIS numbers its controls: 1 is Next, Install or Finish; 1006 the text on top of a page;
 # 1019 the folder box.
 function Control($window, $id) { [Win]::Children($window) | Where-Object { [Win]::GetDlgCtrlID($_) -eq $id } | Select-Object -First 1 }
+# The window's own buttons. A page inside it may hold controls with the same numbers.
+function Button($window, $id = 1) { $h = [Win]::GetDlgItem($window, $id); if ($h -ne [IntPtr]::Zero) { $h } }
+# A real click with the mouse, which is what gives a started program the right to come in front.
+function Press($window, $control) {
+  [Win]::SetForegroundWindow($window) | Out-Null
+  $r = New-Object Win+Rect
+  [Win]::GetWindowRect($control, [ref]$r) | Out-Null
+  [Win]::SetCursorPos([int](($r.Left + $r.Right) / 2), [int](($r.Top + $r.Bottom) / 2)) | Out-Null
+  Start-Sleep -Milliseconds 200
+  [Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
+  [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+}
+# "Finish", pressed until setup is gone. A page that has only just appeared can miss a click.
+function Finish($setup, $window) {
+  for ($try = 1; $try -le 3 -and -not $setup.HasExited; $try++) {
+    Start-Sleep -Seconds 1
+    Press $window (Ready $window)
+    if ($setup.WaitForExit(15000)) { Note "      Finish closed setup at try $try" }
+  }
+  if (-not $setup.HasExited) {
+    Shot "finish-stuck"
+    $children = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($setup.Id)" | ForEach-Object Name
+    throw "Finish did not close setup (window hung: $([Win]::IsHungAppWindow($window)); it started: $($children -join ', '))"
+  }
+}
 function ByText($window, $pattern) { [Win]::Children($window) | Where-Object { ([Win]::Text($_) -replace '&', '') -match $pattern } | Select-Object -First 1 }
 function Click($control) { [Win]::PostMessage($control, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
 function Checked($control) { [Win]::SendMessage($control, 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() -eq 1 }
 function Page($window, $pattern) { Wait "a page saying '$pattern'" { ByText $window $pattern } | Out-Null }
-function Next($window) { Click (Wait "the button to be ready" { $b = Control $window 1; if ($b -and [Win]::IsWindowEnabled($b)) { $b } }) }
+function Ready($window) { Wait "the button to be ready" { $b = Button $window; if ($b -and [Win]::IsWindowEnabled($b)) { $b } } }
+function Next($window) { Click (Ready $window) }
 function Folder($window) { [Win]::Text((Control $window 1019)) }
 function TypeFolder($window, $path) {
   [Win]::Write((Control $window 1019), 0x000C, [IntPtr]::Zero, $path) | Out-Null
@@ -94,10 +126,10 @@ function TypeFolder($window, $path) {
 function Installed($setup, $window) {
   Wait "setup to finish" {
     foreach ($other in [Win]::Top($setup.Id) | Where-Object { $_ -ne $window }) {
-      $ok = Control $other 1
+      $ok = Button $other
       if ($ok) { Note "      asked: $((([Win]::Children($other) | ForEach-Object { [Win]::Text($_) }) -join ' ').Trim())"; Click $ok }
     }
-    $b = Control $window 1
+    $b = Button $window
     $b -and [Win]::IsWindowEnabled($b) -and (ByText $window "successfully|Installation Complete|Completed")
   } 180 | Out-Null
 }
@@ -137,7 +169,10 @@ try {
   # A folder that already holds something of the person's own.
   New-Item -ItemType Directory -Force $custom, $locked | Out-Null
   Set-Content "$custom\my notes.txt" "not ours"
-  icacls $locked /deny "$($env:USERNAME):(OI)(CI)(WD,AD)" | Out-Null
+  # For everyone, administrators too: no new files and no new folders.
+  icacls $locked /deny "*S-1-1-0:(OI)(CI)(WD,AD)" | Out-Null
+  Check ($LASTEXITCODE -eq 0) "a folder nobody may write to is set up"
+  $nowhere = [char[]](90..68) | Where-Object { -not (Test-Path "${_}:\") } | Select-Object -First 1
 
   # --- 1. A first install, by hand ---
   $setup = Start-Process -FilePath $Installer -PassThru
@@ -158,14 +193,16 @@ try {
   Check ($mb -ge 30 -and $mb -le 80) "the space needed is shown and is between 30 and 80 MB: $needed"
   Shot "02-folder" $window
 
+  TypeFolder $window "${nowhere}:\Uttered"
+  Check (-not [Win]::IsWindowEnabled((Button $window))) "a drive that is not there: Install is greyed out"
   TypeFolder $window "$locked\Uttered"
-  Check (-not [Win]::IsWindowEnabled((Control $window 1))) "a folder that cannot be written to: Install is greyed out"
+  Check (-not [Win]::IsWindowEnabled((Button $window))) "a folder that cannot be written to: Install is greyed out"
   Check ([Win]::Text((Control $window 1006)) -match "not allowed to write") "and the page says why: $([Win]::Text((Control $window 1006)))"
   Shot "03-folder-refused" $window
 
   TypeFolder $window $custom
-  Check ([Win]::IsWindowEnabled((Control $window 1))) "a folder of one's own: Install is ready again"
-  Check (([Win]::Text((Control $window 1)) -replace '&', '') -eq "Install") "the button says Install"
+  Check ([Win]::IsWindowEnabled((Button $window))) "a folder of one's own: Install is ready again"
+  Check (([Win]::Text((Button $window)) -replace '&', '') -eq "Install") "the button says Install"
   Shot "04-folder-chosen" $window
   Next $window
 
@@ -177,7 +214,7 @@ try {
   $start = ByText $window "^Start Uttered$"
   Check ($start -and (Checked $start)) "the last page has 'Start Uttered', ticked"
   Shot "06-finish" $window
-  Next $window
+  Finish $setup $window
 
   # Uttered must come up in front, not behind other windows or only in the tray.
   $app = Wait "Uttered to start" { Get-Process uttered -ErrorAction SilentlyContinue | Select-Object -First 1 }
@@ -242,8 +279,7 @@ try {
   Page $window "Uttered is ready"
   Click (ByText $window "^Start Uttered$")
   Start-Sleep -Milliseconds 500
-  Next $window
-  Check ($setup.WaitForExit(30000)) "setup closes"
+  Finish $setup $window
   Check (Test-Path $exe) "uttered.exe still there"
   Check (@(UninstallEntry HKCU).Count -eq 1) "still one entry in Installed apps"
   Check ((InstallFolder) -eq $custom) "the upgrade kept the folder"
@@ -251,6 +287,10 @@ try {
   Check ((Get-Content "$data\upgrade-marker.txt" -ErrorAction SilentlyContinue) -eq "my history") "and the history is untouched"
 
   # --- 4. Silent installs, as an update does them ---
+  # As after a virus scanner has removed the program: setup must still take its own folder.
+  StopApp
+  Remove-Item $exe -Force
+  Check ((Run $Installer "/S" 300) -eq 0 -and (Test-Path $exe)) "setup puts a removed uttered.exe back"
   Start-Process $exe; Start-Sleep -Seconds 5
   Check ((Run $Installer "/S" 300) -eq 0) "silent upgrade over a running copy exits 0"
   Check ((InstallFolder) -eq $custom -and -not (Test-Path "$default\uttered.exe")) "silent upgrade keeps the folder"
@@ -297,7 +337,7 @@ try {
   Wait "the files to go" { -not (Test-Path "$dir\uttered.exe") } 90 | Out-Null
   Start-Sleep -Seconds 8
   Shot "11-uninstalled" $window
-  $close = Control $window 1
+  $close = Button $window
   if ($close -and [Win]::IsWindowEnabled($close)) { Click $close }
   Check (-not (Test-Path $dir)) "ticked: install folder removed"
   foreach ($path in $data, "$env:APPDATA\app.uttered.desktop") {
@@ -311,7 +351,7 @@ try {
   try { Shot "failed" } catch { }
 } finally {
   StopApp
-  icacls $locked /remove:d $env:USERNAME | Out-Null
+  icacls $locked /remove:d "*S-1-1-0" | Out-Null
   $script:log | Set-Content (Join-Path $Screens "results.txt")
 }
 
