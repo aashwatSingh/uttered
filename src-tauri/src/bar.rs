@@ -3,7 +3,7 @@ use crate::model::*;
 use crate::shell::Shell;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{AppHandle, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Monitor, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 /// Space between the bar and the edge of the work area, in logical pixels.
 const GAP: f64 = 12.0;
@@ -39,7 +39,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .decorations(false)
         .transparent(true)
         .shadow(false)
-        .resizable(false)
+        // GTK never makes a fixed window smaller than 200 pixels.
+        .resizable(cfg!(target_os = "linux"))
         .maximizable(false)
         .minimizable(false)
         .always_on_top(true)
@@ -161,6 +162,7 @@ pub fn follow(shell: Arc<Shell>) {
 #[cfg(not(target_os = "windows"))]
 mod native {
     use super::*;
+    use tauri::{PhysicalPosition, PhysicalSize};
 
     pub fn prepare(_window: &WebviewWindow) {}
 
@@ -169,11 +171,7 @@ mod native {
     }
 
     pub fn show_at(window: &WebviewWindow, r: Rect) {
-        // GTK does not shrink a window that may not be resized.
-        let size = PhysicalSize::new(r.w, r.h);
-        let _ = window.set_min_size(Some(size));
-        let _ = window.set_max_size(Some(size));
-        let _ = window.set_size(size);
+        let _ = window.set_size(PhysicalSize::new(r.w, r.h));
         let _ = window.set_position(PhysicalPosition::new(r.x, r.y));
         let _ = window.show();
         let _ = window.set_always_on_top(true);
