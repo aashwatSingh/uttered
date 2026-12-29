@@ -591,15 +591,20 @@ async function appTests() {
     await test("bar is seen while listening and transcribing, and rests after", async () => {
       await prepare("plain");
       copyFileSync(join(out, "long-first.wav"), wav.live);
+      const down = Date.now();
       await win("down", { keys: HOLD });
-      await sleep(1500);
+      // Usually 20 ms. Once in 345 dictations the session thread stood still for 2.4 s, for a
+      // reason not found yet: that has to fail here, and the app log says what held it up.
+      await waitFor("listening within 2 s", session, (x) => x.kind === "listening", 2000);
+      const took = Date.now() - down;
+      await sleep(1500); // the pill grows
       const listening = await barShows("listening");
-      await sleep(7000);
+      await sleep(Math.max(0, 8500 - (Date.now() - down)));
       await win("up", { keys: [...HOLD].reverse() });
       const transcribing = await barShows("transcribing");
       await settled("plain");
       await sleep(2000);
-      return `${listening}; ${transcribing}; ${await barRests()}`;
+      return `listening after ${took} ms; ${listening}; ${transcribing}; ${await barRests()}`;
     }, { limit: 90 });
 
     await test("hands-free: bar seen, Stop on the bar finishes, focus stays", async () => {

@@ -80,6 +80,11 @@ fn tag(id: u64) -> Tag {
     Tag { id, attempt: 0 }
 }
 
+fn message(w: &World) -> String {
+    let SessionState::Notice(n) = w.state() else { panic!("{}", w.kind()) };
+    n.message
+}
+
 fn notice(code: NoticeCode) -> Notice {
     Notice::new(code, "x")
 }
@@ -179,6 +184,44 @@ fn release_before_the_microphone_opened_is_too_short_and_not_stuck() {
     assert_eq!(w.kind(), "notice TooShort");
     w.send(Event::MicOpen { id: 1 });
     assert_eq!(w.kind(), "notice TooShort", "a late microphone is ignored");
+    assert!(message(&w).contains("still starting"), "the keys were held: {}", message(&w));
+}
+
+#[test]
+fn stopping_hands_free_before_the_microphone_opened_says_it_was_still_starting() {
+    let mut w = World::new();
+    w.send(Event::Start(Mode::HandsFree));
+    w.wait(900);
+    w.send(Event::Finish);
+    assert!(message(&w).contains("still starting"), "{}", message(&w));
+}
+
+#[test]
+fn a_tap_with_double_tap_off_still_says_to_hold_the_keys() {
+    let mut w = World::new();
+    w.m.double_tap = false;
+    w.send(Event::Press(Slot::Hold));
+    w.wait(100);
+    w.send(Event::Release(Slot::Hold));
+    assert!(message(&w).starts_with("Hold the keys"), "{}", message(&w));
+}
+
+/// Seen on a test machine that stalled for 2.4 s: the session finds the answer
+/// of the microphone and the key-up waiting, takes the older one first, and
+/// meanwhile its own check of the keys is due.
+#[test]
+fn a_session_that_was_held_up_checks_the_keys_before_it_reads_the_key_up() {
+    let mut w = World::new();
+    w.send(Event::Press(Slot::Hold));
+    w.t += 2_365;
+    let fx = w.send(Event::MicOpen { id: 1 });
+    assert!(fx.contains(&Effect::CheckHeld(Slot::Hold)));
+    assert_eq!(w.kind(), "listening Hold");
+    w.send(Event::Release(Slot::Hold));
+    assert_eq!(w.kind(), "transcribing Hold");
+    // The release that the check asks for changes nothing.
+    assert!(w.send(Event::Release(Slot::Hold)).is_empty());
+    assert_eq!(w.count(|e| matches!(e, Effect::Stop { .. })), 1);
 }
 
 #[test]

@@ -53,6 +53,8 @@ impl Handle {
 const HEARTBEAT: Duration = Duration::from_secs(2);
 /// A wait that took this much longer than asked for means it slept.
 const ASLEEP: Duration = Duration::from_secs(8);
+/// Keys and the microphone wait in line while an effect runs; this long is worth a line in the log.
+const HELD_UP: Duration = Duration::from_millis(500);
 
 /// Starts the session thread. `ports` is built with the handle so that its
 /// workers can answer.
@@ -91,11 +93,24 @@ pub fn spawn<P: Ports>(double_tap: bool, ports: impl FnOnce(Handle) -> P) -> Han
                 }
                 for event in events {
                     for effect in machine.step(now(), event) {
+                        let began = Instant::now();
                         if let Effect::Show(s) = &effect {
                             log::info!("session: {}", s.label());
                             *state.lock() = s.clone();
                         }
+                        let logged = began.elapsed();
+                        // Only a shown state carries what was said, and it is left out.
+                        let what = (!matches!(effect, Effect::Show(_))).then(|| effect.clone());
                         ports.run(effect);
+                        let all = began.elapsed();
+                        if all > HELD_UP {
+                            log::warn!(
+                                "session: held up for {} ms, {} of them writing the log, by {}",
+                                all.as_millis(),
+                                logged.as_millis(),
+                                what.map_or("showing the state".into(), |e| format!("{e:?}")),
+                            );
+                        }
                     }
                 }
             }

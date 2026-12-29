@@ -576,7 +576,8 @@ impl Machine {
             return;
         }
         if now.ms.saturating_sub(since) >= TAP {
-            self.end_capture(now, Delivery::Insert, too_short(), fx);
+            // Nothing recorded after all this time: the microphone was not open yet.
+            self.end_capture(now, Delivery::Insert, still_starting(), fx);
         } else if slot == Slot::Hold && self.double_tap {
             c.keys = Keys::Tapped { until: now.ms + DOUBLE_TAP };
         } else {
@@ -604,7 +605,7 @@ impl Machine {
         if regret {
             self.throw_away(fx);
         } else {
-            self.end_capture(now, how, too_short(), fx);
+            self.end_capture(now, how, still_starting(), fx);
         }
     }
 
@@ -936,6 +937,13 @@ fn copied(copy: Copy) -> SessionState {
 
 fn too_short() -> Notice {
     Notice::new(NoticeCode::TooShort, "Hold the keys down while you speak, then let go.")
+}
+
+fn still_starting() -> Notice {
+    Notice::new(
+        NoticeCode::TooShort,
+        "The microphone was still starting, so nothing was recorded. Speak once the bar shows it is listening.",
+    )
 }
 
 fn busy() -> Notice {

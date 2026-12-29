@@ -139,6 +139,8 @@ struct Stage {
     slow: Arc<AtomicU32>,
     /// How long the microphone needs to close, in milliseconds.
     sticky: Arc<AtomicU32>,
+    /// How long the microphone needs to open, in milliseconds.
+    wakes: Arc<AtomicU32>,
     dir: tempfile::TempDir,
 }
 
@@ -163,9 +165,11 @@ fn stage_with(prepare: impl FnOnce(&Path)) -> Stage {
     let slow = Arc::<AtomicU32>::default();
     let sticky = Arc::<AtomicU32>::default();
     let slow_close = sticky.clone();
+    let wakes = Arc::<AtomicU32>::default();
+    let slow_open = wakes.clone();
     let options = Options {
         desktop: room.clone(),
-        fake_audio: Arc::new(move || Some(Box::new(Sticky(WavSource::new(speech(), 6.0).unwrap(), slow_close.clone())) as _)),
+        fake_audio: Arc::new(move || Some(Box::new(Sticky(WavSource::new(speech(), 6.0).unwrap(), slow_close.clone(), slow_open.clone())) as _)),
         keyboard: false,
     };
     let core = Core::start(Paths::in_folder(dir.path()), seen.clone(), options).unwrap();
@@ -173,7 +177,7 @@ fn stage_with(prepare: impl FnOnce(&Path)) -> Stage {
     let _ = room.session.set(core.session().clone());
     core.models.preload(Transcriber::new(Box::new(Says(says.clone(), slow.clone()))).unwrap());
     core.update_settings(&serde_json::json!({ "sounds": false })).unwrap();
-    Stage { core, room, seen, says, slow, sticky, dir }
+    Stage { core, room, seen, says, slow, sticky, wakes, dir }
 }
 
 fn until(what: &str, f: impl Fn() -> bool) {
@@ -658,8 +662,8 @@ fn a_recording_that_cannot_get_its_last_name_keeps_its_one_entry() {
     }
 }
 
-/// A microphone whose driver takes its time to let go.
-struct Sticky(WavSource, Arc<AtomicU32>);
+/// A microphone whose driver takes its time to let go, or to wake up.
+struct Sticky(WavSource, Arc<AtomicU32>, Arc<AtomicU32>);
 
 impl uttered_engine::AudioSource for Sticky {
     fn open(
@@ -667,12 +671,53 @@ impl uttered_engine::AudioSource for Sticky {
         sink: uttered_engine::SourceSink,
         reporter: uttered_engine::SourceReporter,
     ) -> uttered_engine::Result<uttered_engine::Opened> {
+        std::thread::sleep(Duration::from_millis(self.2.load(SeqCst).into()));
         self.0.open(sink, reporter)
     }
     fn close(&mut self) {
         std::thread::sleep(Duration::from_millis(self.1.load(SeqCst).into()));
         self.0.close();
     }
+}
+
+/// S2: a headset or a sleeping driver. Nothing said before it is open exists.
+#[test]
+fn a_microphone_that_is_slow_to_open_records_only_from_then_on() {
+    let s = stage();
+    s.wakes.store(1_500, SeqCst);
+    *s.says.lock() = "the end of a sentence".into();
+    let pressed = Instant::now();
+    s.send(Event::Press(Slot::Hold));
+    std::thread::sleep(Duration::from_millis(1_000));
+    assert_eq!(s.labels(), ["arming Hold"], "the bar says that it is not listening yet");
+    s.wait("listening", |s| matches!(s, SessionState::Listening { .. }));
+    assert!(pressed.elapsed() >= Duration::from_millis(1_500));
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(Event::Release(Slot::Hold));
+    s.wait("inserted", |s| matches!(s, SessionState::Inserted { .. }));
+    // The file plays six times as fast: the wait alone would be 9 s of sound.
+    let heard = s.history()[0].duration_ms;
+    assert!((1_000..6_000).contains(&heard), "{heard} ms");
+}
+
+#[test]
+fn letting_go_before_the_microphone_is_open_says_why_nothing_came() {
+    let s = stage();
+    s.wakes.store(2_000, SeqCst);
+    s.send(Event::Press(Slot::Hold));
+    std::thread::sleep(Duration::from_millis(1_000));
+    s.send(Event::Release(Slot::Hold));
+    let end = s.wait("told", |s| matches!(s, SessionState::Notice(_)));
+    let SessionState::Notice(n) = end else { unreachable!() };
+    assert_eq!(n.code, NoticeCode::TooShort);
+    assert!(n.message.contains("still starting"), "{}", n.message);
+    assert_eq!(s.labels(), ["arming Hold", "notice TooShort"]);
+    // The device opens after all, and nothing is kept of it.
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert!(s.history().is_empty() && s.sounds().is_empty() && s.room.pasted.lock().is_empty());
+    s.wakes.store(0, SeqCst);
+    s.send(Event::Dismiss);
+    assert!(matches!(s.dictate("the next one is fine"), SessionState::Inserted { .. }));
 }
 
 /// Review 10: the file arrives after the session has been given up.

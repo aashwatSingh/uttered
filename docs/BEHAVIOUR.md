@@ -11,7 +11,7 @@ Words used here: **tap** = key released less than 300 ms after it went down. **S
 - S3 [0.1] The start sound (if on) plays when `listening` begins, not on key down. It is not picked up as speech.
 - S4 [0.1] Audio from up to 300 ms before `listening` is kept when the microphone is already open (pre-roll). The first word is never clipped by Uttered.
 - S5 [0.1] Recording continues for 150 ms after release so the last syllable is not cut.
-- S6 [0.1] A tap with no second press inserts nothing. 400 ms after release it ends as `notice tooShort`, which says to hold the key while speaking.
+- S6 [0.1] A tap with no second press inserts nothing. 400 ms after release it ends as `notice tooShort`, which says to hold the key while speaking. Letting go after holding, but before the microphone is open, gives the same code with a message that it was still starting.
 - S7 [0.1] A second press within 400 ms of a tap's release starts hands-free (when `doubleTapHandsFree` is on). A third quick press cancels silently. With the setting off, two taps are two short presses.
 - S8 [0.1] The hands-free shortcut starts hands-free; releasing keys does nothing; pressing it again, pressing the hold shortcut, or clicking Stop on the bar finishes.
 - S9 [0.1] Pressing hands-free (or command) keys while a hold session started by a prefix of those keys is under 1 s old changes the mode of that session. It does not start a second one or cancel. (Windows/Linux: `Ctrl+Meta` then `Space` or `Alt`; macOS: `Fn` then `Space` or `Ctrl`.)
