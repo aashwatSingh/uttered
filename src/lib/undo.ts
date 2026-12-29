@@ -1,0 +1,76 @@
+import { useCallback, useSyncExternalStore } from "react";
+import { closeToast, toast } from "./toast";
+import { errorMessage } from "./api";
+
+// Nothing in the backend can bring a deleted thing back, so a delete waits a few seconds
+// before it is sent. The item is hidden at once. Undo simply drops the waiting delete.
+// If the window goes away first, the delete is sent straight away: gone must mean gone.
+
+const WAIT = 6000;
+let hidden: ReadonlySet<string> = new Set();
+const watchers = new Set<() => void>();
+const waiting = new Map<number, { keys: string[]; send: () => Promise<unknown>; timer: ReturnType<typeof setTimeout>; toastId: number }>();
+let next = 1;
+
+function setHidden(change: (set: Set<string>) => void) {
+  const copy = new Set(hidden);
+  change(copy);
+  hidden = copy;
+  watchers.forEach((fn) => fn());
+}
+
+async function commit(id: number) {
+  const job = waiting.get(id);
+  if (!job) return;
+  waiting.delete(id);
+  clearTimeout(job.timer);
+  closeToast(job.toastId);
+  try {
+    await job.send();
+    // Leave it hidden: ids are never used twice, and the list may not have reloaded yet.
+  } catch (error) {
+    setHidden((set) => job.keys.forEach((k) => set.delete(k)));
+    toast({ text: `${errorMessage(error)} Nothing was deleted.`, tone: "problem" });
+  }
+}
+
+export function deleteWithUndo(kind: string, ids: string[], text: string, send: () => Promise<unknown>): void {
+  const keys = ids.map((id) => `${kind}:${id}`);
+  const id = next++;
+  setHidden((set) => keys.forEach((k) => set.add(k)));
+  const toastId = toast({
+    text,
+    ms: WAIT,
+    action: {
+      label: "Undo",
+      run: () => {
+        const job = waiting.get(id);
+        if (!job) return;
+        clearTimeout(job.timer);
+        waiting.delete(id);
+        setHidden((set) => keys.forEach((k) => set.delete(k)));
+      },
+    },
+  });
+  waiting.set(id, { keys, send, toastId, timer: setTimeout(() => void commit(id), WAIT) });
+}
+
+export const flushDeletes = () => Promise.all([...waiting.keys()].map(commit));
+
+export function useHidden(kind: string): (id: string) => boolean {
+  const set = useSyncExternalStore(
+    (fn) => {
+      watchers.add(fn);
+      return () => void watchers.delete(fn);
+    },
+    () => hidden,
+  );
+  return useCallback((id: string) => set.has(`${kind}:${id}`), [set, kind]);
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", () => void flushDeletes());
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) void flushDeletes();
+  });
+}

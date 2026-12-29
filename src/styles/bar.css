@@ -1,0 +1,93 @@
+/* The floating bar: always ink, with a hairline of light, so it reads on any wallpaper. */
+html, body { height: 100%; margin: 0; overflow: hidden; background: transparent; }
+*, *::before, *::after { box-sizing: border-box; }
+body { font: 400 15px/1.4 var(--serif); color: var(--pill-ink); -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; cursor: default; }
+:root {
+  --pill: oklch(0.2 0.018 300);
+  --pill-2: oklch(0.29 0.02 300);
+  --pill-ink: oklch(0.97 0.004 300);
+  --pill-muted: oklch(0.78 0.012 300);
+  --ring: oklch(0.52 0.016 300);
+  --line-said: oklch(0.82 0.105 358);
+  --line-written: oklch(0.8 0.092 242);
+  --line-rest: oklch(0.7 0.012 300);
+  --glide: 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+button { font: inherit; color: inherit; border: 0; padding: 0; margin: 0; background: none; cursor: pointer; }
+p { margin: 0; }
+:focus-visible { outline: 2px solid var(--pill-ink); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.mono { font: 400 13px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--pill-muted); white-space: nowrap; }
+
+.bar { position: absolute; left: 50%; bottom: 6px; margin-left: -260px; transition: opacity 0.25s linear; }
+.bar[data-top] { bottom: auto; top: 6px; }
+.bar[data-hidden] { opacity: 0; }
+/* The ring has the shadow to itself, so the moving line above never makes it draw again. */
+.bar-ring { position: absolute; inset: 0; filter: drop-shadow(0 1px 2px oklch(0 0 0 / 0.4)); }
+.bar-ring > i { position: absolute; inset: 0; background: var(--ring); transition: clip-path var(--glide); }
+.bar-pill { position: absolute; inset: 0; background: var(--pill); transition: clip-path var(--glide); }
+.scene { position: absolute; inset: 0; opacity: 0; pointer-events: none; transition: opacity 0.18s linear; }
+.scene[data-here] { opacity: 1; pointer-events: auto; transition: opacity 0.26s linear 0.06s; }
+
+.fitted, .idle-open { position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); width: max-content; max-width: 420px; }
+[data-top] .fitted, [data-top] .idle-open { bottom: auto; top: 0; }
+
+/* Resting */
+.rest-line { position: absolute; left: 50%; bottom: 4px; width: 16px; height: 2px; margin-left: -8px; border-radius: 1px; background: linear-gradient(90deg, var(--line-said) 50%, var(--line-written) 50%); opacity: 0; transition: opacity 0.25s linear; }
+[data-top] .rest-line { bottom: auto; top: 4px; }
+.rest-line[data-on] { opacity: 1; }
+.idle-open { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px 0 5px; opacity: 0; transition: opacity 0.18s linear; }
+.idle-open[data-on] { opacity: 1; }
+.bar:not([data-open]) .idle-open { width: max-content; }
+.idle-or { font-style: italic; color: var(--pill-muted); }
+.idle-open:hover .round { background: var(--pill-ink); color: var(--pill); }
+.keys { display: inline-flex; gap: 4px; }
+.key { min-width: 22px; padding: 4px 6px 3px; border: 1px solid var(--ring); border-bottom-width: 2px; border-radius: 5px; font: 500 11px/1.1 var(--caps); text-align: center; }
+
+/* Speaking and writing */
+.live-view { position: absolute; left: 50%; bottom: 0; width: 0; height: 40px; }
+[data-top] .live-view { bottom: auto; top: 0; }
+.live-piece { position: absolute; left: 0; top: 50%; transition: transform var(--glide), opacity 0.22s linear, visibility 0.22s, background-color 0.3s, color 0.3s; }
+.live-line { width: 150px; height: 30px; display: grid; place-items: center; }
+.live-line canvas { display: block; }
+.calm-label { font-style: italic; }
+.mono[data-warn] { color: var(--pill-ink); font-weight: 500; }
+.round { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; color: var(--pill-ink); background: var(--pill-2); transition: background-color 0.25s, color 0.25s; }
+.round:hover { background: var(--ring); }
+.round-solid { background: var(--pill-ink); color: var(--pill); }
+.round-solid:hover { background: oklch(0.84 0.01 300); }
+
+/* Afterwards */
+.done { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px 0 14px; white-space: nowrap; }
+.done svg { color: var(--line-written); stroke-width: 2; }
+.done path { stroke-dasharray: 16; animation: tick 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.12s backwards; }
+@keyframes tick { from { stroke-dashoffset: 16; } }
+.told { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 5px 6px 5px 18px; line-height: 1.35; }
+.told > span:first-child { text-wrap: pretty; }
+.told-acts { display: flex; align-items: center; gap: 6px; flex: none; }
+.act { height: 28px; padding: 0 13px; border-radius: 14px; background: var(--pill-2); font-weight: 500; line-height: 28px; white-space: nowrap; transition: background-color 0.25s, color 0.25s; }
+.act:hover { background: var(--ring); }
+.act-solid { background: var(--pill-ink); color: var(--pill); }
+.act-solid:hover { background: oklch(0.84 0.01 300); }
+.card { width: 372px; padding: 10px; }
+.card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 3px 0 0 8px; line-height: 1.38; }
+.card-head > span { text-wrap: pretty; padding-top: 1px; }
+.card-text { margin-top: 9px; padding: 9px 12px 10px; max-height: 108px; overflow-y: auto; overscroll-behavior: contain; border-radius: 11px; background: oklch(0.3 0.045 250); font-size: 16px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; cursor: text; scrollbar-width: thin; scrollbar-color: var(--ring) transparent; }
+.card-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 9px; padding-left: 8px; }
+.card[data-bare] { width: auto; max-width: 372px; padding: 6px 6px 6px 10px; }
+.card[data-bare] .card-head { align-items: center; padding-top: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; transition-delay: 0s !important; }
+}
+@media (forced-colors: active) {
+  :root { --line-said: CanvasText; --line-written: CanvasText; --line-rest: CanvasText; }
+  .bar-ring > i { forced-color-adjust: none; background: CanvasText; }
+  .bar-pill { forced-color-adjust: none; background: Canvas; color: CanvasText; }
+  .rest-line { background: CanvasText; }
+  .mono, .idle-or, .done svg { color: CanvasText; }
+  .round, .act, .key { background: Canvas; color: CanvasText; border: 1px solid CanvasText; }
+  .act { line-height: 26px; }
+  .round:hover, .act:hover, .round-solid, .act-solid { background: Highlight; color: HighlightText; }
+  .card-text { background: Canvas; border: 1px solid CanvasText; }
+}
