@@ -153,6 +153,32 @@ fn session_states_have_the_same_shape() {
 }
 
 #[test]
+fn account_states_have_the_same_shape() {
+    assert_eq!(all(AccountProvider::ALL), union("Provider"));
+    let start = CONTRACT.find("type Account =").unwrap();
+    let text = CONTRACT[start..].split("\ninterface").next().unwrap();
+    let mut want = std::collections::BTreeMap::new();
+    for part in text.split('{').skip(1) {
+        let inner = part.split('}').next().unwrap();
+        want.insert(words(inner.split(';').next().unwrap()).pop_first().unwrap(), fields(inner));
+    }
+    let provider = AccountProvider::Github;
+    let states = [
+        Account::Unavailable,
+        Account::SignedOut,
+        Account::InBrowser { provider },
+        Account::CodeSent { provider, email: "e".into(), resend_at: 1, expires_at: 2, tries_left: 5 },
+        Account::SignedIn { provider, email: "e".into(), name: "n".into(), since: 1 },
+    ];
+    assert_eq!(states.len(), want.len());
+    for s in states {
+        let v = serde_json::to_value(&s).unwrap();
+        let state = v["state"].as_str().unwrap().to_string();
+        assert_eq!(json_fields(&v, &Names::new()), want[&state], "{state}");
+    }
+}
+
+#[test]
 fn interfaces_have_the_same_fields() {
     check("Settings", Settings::default());
     check("Edit", Edit { kind: EditKind::Filler, from: "a".into(), to: "b".into(), at: Some(0) });

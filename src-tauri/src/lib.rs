@@ -84,6 +84,13 @@ pub fn run() -> ExitCode {
             commands::set_bar_size,
             commands::set_bar_interactive,
             commands::open_external,
+            commands::get_account,
+            commands::start_sign_in,
+            commands::verify_code,
+            commands::resend_code,
+            commands::cancel_sign_in,
+            commands::sign_out,
+            commands::delete_account,
         ])
         .on_window_event(|window, event| {
             // Closing the window leaves Uttered in the tray (U5).

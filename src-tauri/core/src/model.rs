@@ -42,6 +42,7 @@ names!(Keep {
     #[serde(rename = "24h")] Hours24,
     Never,
 });
+names!(AccountProvider { Github, Google });
 names!(MicPermission { Granted, Denied, Unknown });
 names!(AccessPermission { Granted, Denied, NotNeeded });
 names!(Platform { Macos, Windows, Linux });
@@ -432,6 +433,18 @@ pub struct Navigate {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShortcutCaptured {
     pub shortcut: String,
+}
+
+/// The optional account (docs/BEHAVIOUR.md, section 14).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Account {
+    /// Built without a sign-in service.
+    Unavailable,
+    SignedOut,
+    InBrowser { provider: AccountProvider },
+    CodeSent { provider: AccountProvider, email: String, resend_at: u64, expires_at: u64, tries_left: u32 },
+    SignedIn { provider: AccountProvider, email: String, name: String, since: u64 },
 }
 
 /// Every command rejects with this.
