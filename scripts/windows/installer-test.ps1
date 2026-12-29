@@ -218,11 +218,20 @@ try {
 
   # Uttered must come up in front, not behind other windows or only in the tray.
   $app = Wait "Uttered to start" { Get-Process uttered -ErrorAction SilentlyContinue | Select-Object -First 1 }
-  Start-Sleep -Seconds 8
-  Shot "07-first-start"
+  # The first start of the browser component takes 6 to 9 s on these slow machines, so wait for
+  # the window. It has to come up in front by itself, and the time is reported.
+  $clock = [System.Diagnostics.Stopwatch]::StartNew()
   $front = [uint32]0
+  while ($front -ne $app.Id -and $clock.Elapsed.TotalSeconds -lt 30) {
+    Start-Sleep -Milliseconds 250
+    [Win]::GetWindowThreadProcessId([Win]::GetForegroundWindow(), [ref]$front) | Out-Null
+  }
+  $took = [math]::Round($clock.Elapsed.TotalSeconds, 1)
+  Start-Sleep -Seconds 3
+  Shot "07-first-start"
+  # Still in front after a moment, not only for an instant.
   [Win]::GetWindowThreadProcessId([Win]::GetForegroundWindow(), [ref]$front) | Out-Null
-  Check ($front -eq $app.Id) "after Finish, Uttered's window is in front (front is $((Get-Process -Id $front -ErrorAction SilentlyContinue).ProcessName))"
+  Check ($front -eq $app.Id) "after Finish, Uttered's window comes up in front, after $took s (front is $((Get-Process -Id $front -ErrorAction SilentlyContinue).ProcessName))"
 
   # --- 2. What landed ---
   Check ((InstallFolder) -eq $custom) "installed in the folder chosen: $(InstallFolder)"
