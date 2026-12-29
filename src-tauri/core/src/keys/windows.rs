@@ -1,0 +1,539 @@
+//! Keys on Windows, through a low-level keyboard hook.
+//!
+//! The hook lives on its own thread at the highest priority, because Windows
+//! silently removes hooks that answer slowly, and until then every key press on
+//! the computer waits for them. The callback only runs the [`Matcher`] and puts
+//! the result in a queue; a second thread does everything else.
+//!
+//! Raw input is registered as a witness: it reports that a key was pressed even
+//! when the hook has been removed. Keys that raw input saw and the hook did not
+//! mean the hook is gone, and it is installed again.
+
+use super::matcher::{Input, Matcher, Out};
+use super::{Bindings, Group, Held, Key, KeyNews, KeySink, ModKey, GROUPS};
+use crate::session::{Event, Slot};
+use parking_lot::Mutex;
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+use std::sync::mpsc::{self, Sender};
+use std::sync::Arc;
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::RemoteDesktop::{
+    WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
+};
+use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::System::Threading::{
+    GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+};
+use windows::Win32::UI::Accessibility::{
+    SetWinEventHook, HWINEVENTHOOK, SKF_STICKYKEYSON, STICKYKEYS,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+    KEYEVENTF_KEYUP, VIRTUAL_KEY,
+};
+use windows::Win32::UI::Input::{
+    RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_INPUTSINK,
+};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// Marks key events that Uttered sends itself, so the hook lets them pass.
+pub const OUR_KEYS: usize = 0x5554_5452;
+/// An unassigned key code that apps ignore.
+const NOTHING_KEY: u16 = 0xE8;
+
+const WM_CONFIG: u32 = WM_APP + 1;
+const EVENT_DESKTOP_SWITCH: u32 = 0x0020;
+
+enum News {
+    Out(Out),
+    Mask,
+    Away,
+}
+
+struct Shared {
+    bindings: Mutex<Bindings>,
+    session: AtomicBool,
+    capturing: AtomicBool,
+    /// `capturing` or `bindings` changed.
+    thread: AtomicU32,
+}
+
+pub struct Keyboard {
+    shared: Arc<Shared>,
+}
+
+/// State of the hook thread. Only that thread touches it.
+struct Hook {
+    matcher: Matcher,
+    news: Sender<News>,
+    shared: Arc<Shared>,
+    handle: Option<HHOOK>,
+    /// Key events the hook saw minus those raw input saw. Every event reaches
+    /// the hook first, so below zero means that the hook is gone.
+    lead: i32,
+    last_seen: u32,
+    last_install: u32,
+}
+
+thread_local! {
+    static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
+}
+
+impl Keyboard {
+    pub fn start(bindings: Bindings, sink: KeySink) -> Self {
+        let shared = Arc::new(Shared {
+            bindings: Mutex::new(bindings),
+            session: AtomicBool::new(false),
+            capturing: AtomicBool::new(false),
+            thread: AtomicU32::new(0),
+        });
+        let (tx, rx) = mpsc::channel();
+        let (ready, is_ready) = mpsc::channel();
+        let theirs = shared.clone();
+        std::thread::Builder::new()
+            .name("keyboard hook".into())
+            .spawn(move || unsafe { hook_thread(theirs, tx, ready) })
+            .expect("the hook thread starts");
+        std::thread::Builder::new()
+            .name("keys".into())
+            .spawn(move || {
+                for news in rx {
+                    match news {
+                        News::Mask => mask(),
+                        News::Away => sink(KeyNews::Session(Event::Away)),
+                        News::Out(Out::Captured(s)) => sink(KeyNews::Captured(s.to_string())),
+                        News::Out(out) => {
+                            if let Some(e) = out.event() {
+                                sink(KeyNews::Session(e));
+                            }
+                        }
+                    }
+                }
+                sink(KeyNews::Unavailable(
+                    "Windows did not let Uttered listen for shortcuts. Restart Uttered, or click the bar to dictate.".into(),
+                ));
+            })
+            .expect("the keys thread starts");
+        let _ = is_ready.recv_timeout(std::time::Duration::from_secs(5));
+        Self { shared }
+    }
+
+    pub fn set_bindings(&self, bindings: Bindings) {
+        *self.shared.bindings.lock() = bindings;
+        self.poke();
+    }
+
+    pub fn set_session(&self, on: bool) {
+        // Read by the callback itself, so Escape is ours from the next key on.
+        self.shared.session.store(on, SeqCst);
+    }
+
+    pub fn set_capturing(&self, on: bool) {
+        self.shared.capturing.store(on, SeqCst);
+        self.poke();
+    }
+
+    fn poke(&self) {
+        let thread = self.shared.thread.load(SeqCst);
+        let _ = unsafe { PostThreadMessageW(thread, WM_CONFIG, WPARAM(0), LPARAM(0)) };
+    }
+
+    /// Whether the keys of `slot` are still down. Unknown for shortcuts with a
+    /// normal key: we swallow it, so Windows believes it is up.
+    pub fn still_held(&self, slot: Slot) -> Option<bool> {
+        let shortcut = self.shared.bindings.lock().get(slot)?;
+        shortcut.only_mods().then(|| shortcut.mods_held(modifiers_down()))
+    }
+
+    /// The hook sees keys before anyone else, so nobody can take a shortcut away.
+    pub fn taken(&self, _shortcut: &str) -> bool {
+        false
+    }
+}
+
+/// Side-specific key codes of the modifiers.
+pub const MOD_KEYS: [(u16, ModKey); 8] = [
+    (0xA2, ModKey { group: Group::Ctrl, right: false }),
+    (0xA3, ModKey { group: Group::Ctrl, right: true }),
+    (0xA4, ModKey { group: Group::Alt, right: false }),
+    (0xA5, ModKey { group: Group::Alt, right: true }),
+    (0xA0, ModKey { group: Group::Shift, right: false }),
+    (0xA1, ModKey { group: Group::Shift, right: true }),
+    (0x5B, ModKey { group: Group::Meta, right: false }),
+    (0x5C, ModKey { group: Group::Meta, right: true }),
+];
+
+fn is_down(vk: u16) -> bool {
+    unsafe { GetAsyncKeyState(vk.into()) as u16 & 0x8000 != 0 }
+}
+
+/// The modifiers Windows says are down right now.
+pub fn modifiers_down() -> Held {
+    let mut held = Held::default();
+    for (vk, key) in MOD_KEYS {
+        if is_down(vk) {
+            held.insert(key);
+        }
+    }
+    held
+}
+
+/// One key event that our own hook ignores.
+pub fn key_event(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                wScan: scan,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: OUR_KEYS,
+            },
+        },
+    }
+}
+
+/// Returns how many events Windows accepted.
+pub fn send(events: &[INPUT]) -> usize {
+    unsafe { SendInput(events, std::mem::size_of::<INPUT>() as i32) as usize }
+}
+
+/// The Start menu opens when the Windows key goes down and up with nothing in
+/// between, and Alt does the same to menu bars. This puts something in between.
+pub fn mask() {
+    send(&[
+        key_event(NOTHING_KEY, 0, KEYBD_EVENT_FLAGS(0)),
+        key_event(NOTHING_KEY, 0, KEYEVENTF_KEYUP),
+    ]);
+}
+
+unsafe fn hook_thread(shared: Arc<Shared>, news: Sender<News>, ready: Sender<()>) {
+    let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    shared.thread.store(GetCurrentThreadId(), SeqCst);
+    // Creates the message queue, so that `poke` works from here on.
+    let mut msg = MSG::default();
+    let _ = PeekMessageW(&mut msg, None, WM_USER, WM_USER, PM_NOREMOVE);
+
+    let mut matcher = Matcher::new(&shared.bindings.lock());
+    matcher.set_sticky(sticky_keys());
+    HOOK.with(|h| {
+        *h.borrow_mut() = Some(Hook {
+            matcher,
+            news,
+            shared,
+            handle: None,
+            lead: 0,
+            last_seen: 0,
+            last_install: 0,
+        })
+    });
+    if !install() {
+        HOOK.with(|h| *h.borrow_mut() = None);
+        return;
+    }
+    let window = watcher_window();
+    let _ = SetWinEventHook(
+        EVENT_DESKTOP_SWITCH,
+        EVENT_DESKTOP_SWITCH,
+        None,
+        Some(desktop_switched),
+        0,
+        0,
+        WINEVENT_OUTOFCONTEXT,
+    );
+    let _ = ready.send(());
+
+    while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        if msg.message == WM_CONFIG && msg.hwnd.is_invalid() {
+            configure();
+            continue;
+        }
+        let _ = TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    if let Some(w) = window {
+        let _ = DestroyWindow(w);
+    }
+}
+
+/// Installs the hook, or replaces it. The new one goes in before the old one
+/// comes out, so no key press is missed.
+unsafe fn install() -> bool {
+    let module = GetModuleHandleW(None).ok().map(Into::into);
+    let new = SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), module, 0);
+    with_hook(|h| match new {
+        Ok(new) => {
+            if let Some(old) = h.handle.replace(new) {
+                let _ = UnhookWindowsHookEx(old);
+            }
+            true
+        }
+        Err(e) => {
+            log::error!("keys: could not install the keyboard hook: {e}");
+            h.handle.is_some()
+        }
+    })
+    .unwrap_or(false)
+}
+
+/// Does nothing if the state is in use further up the stack.
+fn with_hook<T>(f: impl FnOnce(&mut Hook) -> T) -> Option<T> {
+    HOOK.with(|h| h.try_borrow_mut().ok()?.as_mut().map(f))
+}
+
+impl Hook {
+    fn with_matcher(&mut self, f: impl FnOnce(&mut Matcher, &mut dyn FnMut(Out))) {
+        let news = &self.news;
+        f(&mut self.matcher, &mut |o| drop(news.send(News::Out(o))));
+    }
+}
+
+fn configure() {
+    with_hook(|h| {
+        let bindings = h.shared.bindings.lock().clone();
+        let capturing = h.shared.capturing.load(SeqCst);
+        h.with_matcher(|m, mut out| {
+            m.set_bindings(&bindings, &mut out);
+            m.set_capturing(capturing, &mut out);
+        });
+        h.matcher.set_sticky(sticky_keys());
+    });
+}
+
+unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code < 0 {
+        return CallNextHookEx(None, code, wparam, lparam);
+    }
+    let e = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+    let down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+    let swallow = with_hook(|h| {
+        let now = GetTickCount();
+        if now.wrapping_sub(h.last_seen) > 1_000 {
+            h.lead = 0;
+        }
+        h.last_seen = now;
+        h.lead += 1;
+        if e.dwExtraInfo == OUR_KEYS {
+            return false;
+        }
+        h.key(e.vkCode as u16, e.scanCode, e.flags.contains(LLKHF_EXTENDED), down)
+    });
+    if swallow == Some(true) {
+        LRESULT(1)
+    } else {
+        CallNextHookEx(None, code, wparam, lparam)
+    }
+}
+
+impl Hook {
+    /// Returns true to keep the key from everyone else.
+    fn key(&mut self, vk: u16, scan: u32, extended: bool, down: bool) -> bool {
+        let Some(input) = meaning(vk, scan, extended) else { return false };
+        self.matcher.set_session(self.shared.session.load(SeqCst));
+        if down && !matches!(input, Input::Mod(_)) && !self.matcher.held().is_empty() {
+            // A modifier whose key-up went to the lock screen or an elevated
+            // window must not turn typing into a shortcut.
+            let mut really = modifiers_down();
+            let alt_gr = ModKey { group: Group::Alt, right: true };
+            if really.contains(alt_gr) {
+                // AltGr brings a Ctrl of its own that nobody pressed.
+                let ctrl = ModKey { group: Group::Ctrl, right: false };
+                if !self.matcher.held().contains(ctrl) {
+                    really.remove(ctrl);
+                }
+            }
+            self.with_matcher(|m, mut out| m.resync(really, &mut out));
+        }
+        let code = u32::from(vk) | u32::from(extended) << 16;
+        let news = &self.news;
+        let verdict =
+            self.matcher.input(input, code, down, &mut |o| drop(news.send(News::Out(o))));
+        if verdict.mask {
+            let _ = self.news.send(News::Mask);
+        }
+        verdict.swallow
+    }
+
+    fn forget_keys(&mut self) {
+        self.with_matcher(|m, mut out| m.reset(&mut out));
+    }
+}
+
+/// `None` for keys that must never matter: volume and media keys, keys made up
+/// by input methods, and the Ctrl that AltGr sends along.
+fn meaning(vk: u16, scan: u32, extended: bool) -> Option<Input> {
+    let vk = match vk {
+        0x10 => if scan == 0x36 { 0xA1 } else { 0xA0 },
+        0x11 => if extended { 0xA3 } else { 0xA2 },
+        0x12 => if extended { 0xA5 } else { 0xA4 },
+        other => other,
+    };
+    if vk == 0xA2 && scan & 0x200 != 0 {
+        return None;
+    }
+    if let Some((_, m)) = MOD_KEYS.iter().find(|(k, _)| *k == vk) {
+        return Some(Input::Mod(*m));
+    }
+    match vk {
+        0 | 0xE5 | 0xE7 | NOTHING_KEY | 0xFF => None,
+        0xA6..=0xB7 => None,
+        _ => Some(Key::from_vk(vk).map_or(Input::Unknown, Input::Key)),
+    }
+}
+
+fn sticky_keys() -> bool {
+    let mut s = STICKYKEYS { cbSize: std::mem::size_of::<STICKYKEYS>() as u32, ..Default::default() };
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETSTICKYKEYS,
+            s.cbSize,
+            Some((&raw mut s).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    }
+    .is_ok()
+        && s.dwFlags.contains(SKF_STICKYKEYSON)
+}
+
+/// A hidden window that hears about locking, sleep, remote desktop and raw
+/// input. Not a message-only one: those do not get sleep messages.
+unsafe fn watcher_window() -> Option<HWND> {
+    let class = w!("UtteredKeyWatcher");
+    let module = GetModuleHandleW(None).ok()?;
+    RegisterClassW(&WNDCLASSW {
+        lpfnWndProc: Some(watcher),
+        hInstance: module.into(),
+        lpszClassName: class,
+        ..Default::default()
+    });
+    let window = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        class,
+        PCWSTR::null(),
+        WS_POPUP,
+        0,
+        0,
+        0,
+        0,
+        None,
+        None,
+        Some(module.into()),
+        None,
+    )
+    .inspect_err(|e| log::warn!("keys: no window for system messages: {e}"))
+    .ok()?;
+    let _ = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
+    let keyboards = RAWINPUTDEVICE {
+        usUsagePage: 1,
+        usUsage: 6,
+        dwFlags: RIDEV_INPUTSINK,
+        hwndTarget: window,
+    };
+    if let Err(e) =
+        RegisterRawInputDevices(&[keyboards], std::mem::size_of::<RAWINPUTDEVICE>() as u32)
+    {
+        log::warn!("keys: cannot watch over the hook: {e}");
+    }
+    Some(window)
+}
+
+unsafe extern "system" fn watcher(
+    window: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_INPUT => {
+            // Only that something happened matters, so the key is not read.
+            let lost = with_hook(|h| {
+                let now = GetTickCount();
+                if now.wrapping_sub(h.last_seen) > 1_000 {
+                    h.lead = h.lead.min(0);
+                }
+                h.lead -= 1;
+                // An elevated window hides keys from the hook too, so do not
+                // try again and again.
+                let lost = h.lead <= -3 && now.wrapping_sub(h.last_install) > 10_000;
+                if lost {
+                    h.lead = 0;
+                    h.last_install = now;
+                }
+                lost
+            });
+            if lost == Some(true) {
+                log::warn!("keys: Windows removed the keyboard hook; installing it again");
+                install();
+                let really = modifiers_down();
+                with_hook(|h| h.with_matcher(|m, mut out| m.resync(really, &mut out)));
+            }
+        }
+        WM_WTSSESSION_CHANGE => match wparam.0 as u32 {
+            // Console or remote disconnect, sign-out, lock: someone else is at
+            // the screen now, or nobody.
+            2 | 4 | 6 | 7 => {
+                with_hook(|h| {
+                    let _ = h.news.send(News::Away);
+                    h.forget_keys();
+                });
+            }
+            1 | 3 | 5 | 8 => back(),
+            _ => {}
+        },
+        WM_POWERBROADCAST => match wparam.0 as u32 {
+            PBT_APMSUSPEND => {
+                with_hook(|h| {
+                    let _ = h.news.send(News::Away);
+                    h.forget_keys();
+                });
+            }
+            PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => back(),
+            _ => {}
+        },
+        WM_SETTINGCHANGE => {
+            with_hook(|h| h.matcher.set_sticky(sticky_keys()));
+        }
+        _ => {}
+    }
+    DefWindowProcW(window, msg, wparam, lparam)
+}
+
+/// The person is back at this desktop. Windows may have dropped the hook.
+fn back() {
+    unsafe { install() };
+    with_hook(Hook::forget_keys);
+}
+
+/// The administrator prompt has its own desktop, where key-ups are lost.
+unsafe extern "system" fn desktop_switched(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    _window: HWND,
+    _object: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    back();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sides_and_alt_gr() {
+        let m = |vk, scan, ext| meaning(vk, scan, ext);
+        assert_eq!(m(0x11, 0x1D, true), Some(Input::Mod(MOD_KEYS[1].1)));
+        assert_eq!(m(0xA2, 0x1D, false), Some(Input::Mod(MOD_KEYS[0].1)));
+        assert_eq!(m(0xA2, 0x21D, false), None, "the Ctrl of AltGr");
+        assert_eq!(m(0xAF, 0, true), None, "volume");
+        assert_eq!(m(0xE7, 0, false), None, "typed by a program");
+        assert_eq!(m(0x20, 0x39, false), Some(Input::Key(Key::from_name("Space").unwrap())));
+        assert_eq!(GROUPS.len(), 5);
+    }
+}
