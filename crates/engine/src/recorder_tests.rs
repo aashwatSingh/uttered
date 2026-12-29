@@ -144,6 +144,7 @@ fn file_and_tap_get_the_same_audio() {
     assert!(recording.duration >= ms(2_000), "{:?}", recording.duration);
     assert_eq!(recording.duration, rig.recorder.elapsed());
     assert!(!recording.silent && recording.interrupted.is_none() && recording.not_saved.is_none());
+    assert_eq!(recording.missed, Duration::ZERO);
     let peak = heard[1_600..16_000].iter().fold(0.0f32, |p, s| p.max(*s));
     assert!((peak - 0.4).abs() < 0.01, "{peak}");
 
@@ -374,6 +375,22 @@ fn a_disk_that_cannot_be_written_does_not_stop_the_dictation() {
     assert!(recording.duration >= ms(300));
     assert_eq!(rig.heard.lock().unwrap().len(), (recording.duration.as_secs_f64() * 16_000.0).round() as usize);
     assert_eq!(rig.names(), ["NotSaved", "Started"]);
+}
+
+#[test]
+fn audio_that_a_busy_computer_missed_is_counted() {
+    let source = Scripted::new(|sink, _, stop| {
+        play(sink, stop, 0.2, 10);
+        // A minute in one go: more than the buffer holds at this rate.
+        sink.audio(&vec![0.2; RATE * 60], 1);
+        play(sink, stop, 0.2, 500);
+    });
+    let mut rig = rig(source, |_| {});
+    rig.start().unwrap();
+    std::thread::sleep(ms(400));
+    let recording = rig.recorder.stop().unwrap();
+    assert!(recording.missed > Duration::from_secs(5), "{:?}", recording.missed);
+    assert!(recording.duration + recording.missed >= Duration::from_secs(60));
 }
 
 #[test]

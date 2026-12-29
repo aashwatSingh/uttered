@@ -113,6 +113,9 @@ pub struct Recording {
     pub microphone: String,
     /// The microphone never gave anything but silence.
     pub silent: bool,
+    /// Audio that got lost because the computer was too busy to take it in.
+    /// Zero on any healthy computer; worth a line in the log otherwise.
+    pub missed: Duration,
     /// Set when the microphone went away before `stop`. What was said up to
     /// then is in the recording, so transcribe it as usual.
     pub interrupted: Option<EngineError>,
@@ -375,6 +378,9 @@ struct Take {
     not_saved: Option<EngineError>,
     microphone: String,
     samples: u64,
+    /// Count of the source's lost samples when this recording began.
+    dropped_before: u64,
+    missed: Duration,
     /// Loudest sample so far.
     peak: f32,
     announced: bool,
@@ -540,6 +546,8 @@ impl Worker {
             not_saved: None,
             microphone: open.about.name.clone(),
             samples: 0,
+            dropped_before: open.output.dropped.load(Ordering::Relaxed),
+            missed: Duration::ZERO,
             peak: 0.0,
             announced: false,
             warned: false,
@@ -643,6 +651,8 @@ impl Worker {
         let room = (limit - take.samples.min(limit)) as usize;
         let pcm = &pcm[..pcm.len().min(room)];
         take.samples += pcm.len() as u64;
+        let dropped = open.output.dropped.load(Ordering::Relaxed) - take.dropped_before;
+        take.missed = Duration::from_secs_f64(dropped as f64 / f64::from(open.about.sample_rate.max(1)));
         take.peak = pcm.iter().fold(take.peak, |peak, s| peak.max(s.abs()));
         self.shared.samples.store(take.samples, Ordering::Relaxed);
 
@@ -741,6 +751,7 @@ impl Worker {
                 duration: samples_to_time(take.samples),
                 microphone: take.microphone,
                 silent: take.peak < SILENT_PEAK,
+                missed: take.missed,
                 interrupted: take.interrupted,
                 not_saved: take.not_saved,
             }));
