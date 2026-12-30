@@ -111,9 +111,18 @@ function Ready({ boot, children }: { boot: Boot; children: ReactNode }) {
     }
   }, []);
 
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => void (here.current = false);
+  }, []);
   const reloadModels = useCallback(() => {
     setModelsError(null);
-    api.listModels().then(setModels, (error) => setModelsError(errorMessage(error)));
+    // The list can arrive after the window has gone.
+    api.listModels().then(
+      (list) => here.current && setModels(list),
+      (error) => here.current && setModelsError(errorMessage(error)),
+    );
   }, []);
   // Which model is recommended depends on the language.
   useEffect(reloadModels, [reloadModels, saved.language]);
