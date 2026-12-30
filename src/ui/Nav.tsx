@@ -18,9 +18,12 @@ export function Nav({ page }: { page: Page }) {
 
   // Like Amended's bar: out of the way while you read down, back as soon as you go up.
   const [away, setAway] = useState(false);
+  // Something of the page is behind the bar, not only the water.
+  const [over, setOver] = useState(false);
   useEffect(() => {
     setAway(false);
     let last = window.scrollY;
+    setOver(last > 8);
     let raf = 0;
     // Only scrolling by hand counts. A jump to a part of a page leaves the bar where it is.
     let byHand = -1000;
@@ -32,6 +35,7 @@ export function Nav({ page }: { page: Page }) {
     const read = () => {
       raf = 0;
       const y = window.scrollY;
+      setOver(y > 8);
       if (y < 120 || y < last - 8) setAway(false);
       else if (y > last + 8 && performance.now() - byHand < 600 && !ref.current?.contains(document.activeElement)) setAway(true);
       if (Math.abs(y - last) > 8 || y < 120) last = y;
@@ -73,7 +77,7 @@ export function Nav({ page }: { page: Page }) {
   }, [gone]);
 
   return (
-    <header className="nav" ref={ref} data-away={gone || undefined} onFocus={() => setAway(false)}>
+    <header className="nav" ref={ref} data-away={gone || undefined} data-over={over || undefined} onFocus={() => setAway(false)}>
       <nav aria-label="Pages" data-open={open || undefined}>
         <a className="wordmark" href={hrefFor("home")} tabIndex={page === "home" ? -1 : undefined}>
           <Mark />

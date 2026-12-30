@@ -77,6 +77,17 @@ for (const [width, height] of [[760, 560], [506, 373], [380, 280], [1600, 1000]]
   });
 }
 
+test("the bar of pages blurs what scrolls under it, and not the moving water alone", async ({ page }) => {
+  await open(page, "/?mock#/settings");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  const blur = () => page.locator(".nav nav").evaluate((el) => getComputedStyle(el).backdropFilter);
+  expect(await blur()).toBe("none");
+  await page.evaluate(() => window.scrollTo(0, 60));
+  await expect.poll(blur).toBe("blur(16px)");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect.poll(blur).toBe("none");
+});
+
 test("on a narrow window the pages fold into a menu that works by keyboard", async ({ page }) => {
   await page.setViewportSize({ width: 500, height: 560 });
   await open(page);

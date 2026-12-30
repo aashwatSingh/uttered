@@ -61,6 +61,8 @@ export function loadEngine(): Promise<void> {
       const response = await fetch(wasmUrl);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       wasm = await instantiate(await response.arrayBuffer());
+      // The first call is slow, because the browser compiles the code then. Here nobody waits for it.
+      clean("a");
     } catch (cause) {
       loading = undefined; // The next call tries again.
       throw new Error("The clean-up engine could not be loaded. Reload the page to try again.", { cause });

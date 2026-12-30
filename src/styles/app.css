@@ -25,11 +25,14 @@ h3 { font: 500 1.0625rem/1.35 var(--serif); }
 .nav[data-away] nav { opacity: 0; transform: translateY(-0.9rem); }
 .nav:not([data-away]) nav { pointer-events: auto; }
 .nav nav { position: relative; display: flex; align-items: center; gap: 0.1rem; padding: 0.3rem 0.35rem 0.3rem 0.8rem; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); }
+/* What scrolls under the bar shows through it, blurred. At the top of a page only the water is there, and it moves:
+   two coats of the same colour look the same, without blurring it again for every picture. */
 @supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
-  .nav nav { background: var(--surface); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+  .nav nav { background: linear-gradient(var(--surface), var(--surface)), var(--surface); }
+  .nav[data-over] nav { background: var(--surface); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .nav nav { background: var(--raised); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .nav nav, .nav[data-over] nav { background: var(--raised); -webkit-backdrop-filter: none; backdrop-filter: none; }
   .panel, .water[data-live] { background: var(--raised); }
   .water { display: none; }
 }
