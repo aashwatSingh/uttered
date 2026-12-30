@@ -17,6 +17,13 @@ jobs:
       - name: A virtual microphone
         shell: pwsh
         run: |
+          foreach ($root in "HKLM:\SOFTWARE", "HKCU:\SOFTWARE") {
+            foreach ($key in "microphone", "microphone\NonPackaged") {
+              $path = "$root\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$key"
+              New-Item -Path $path -Force | Out-Null
+              Set-ItemProperty -Path $path -Name Value -Value Allow
+            }
+          }
           Set-Service Audiosrv -StartupType Automatic; Start-Service Audiosrv
           foreach ($v in 45, 43) {
             try { Invoke-WebRequest "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack$v.zip" -OutFile cable.zip; break } catch { "pack $v not there" }
