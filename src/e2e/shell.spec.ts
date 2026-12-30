@@ -23,7 +23,7 @@ test("every page works under the content policy of the real app", async ({ page 
   expect(policy).toContain("script-src 'self'");
   for (const name of ["Insights", "Dictionary", "Snippets", "Styles", "Notes", "Settings", "Home"]) {
     await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name, exact: true }).click();
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.locator("#main").getByRole("heading", { level: 1 })).toBeVisible();
   }
   await page.locator(".row-head").first().click();
   await expect(page.locator(".entry")).toBeVisible();
