@@ -4,6 +4,10 @@ Hold a key, talk, let go: clean text appears where your cursor is, in any app. F
 
 The installer is not signed, so Windows may say "Windows protected your PC". Click **More info**, then **Run anyway**. To check the file first, compare it with `Uttered-Setup.exe.sha256`. [How to install](https://github.com/aashwatSingh/uttered/blob/main/docs/INSTALL.md)
 
+## New in 0.1.4
+
+- Quiet during calls: while another app is using the microphone, Uttered makes no sounds, so the others don't hear them. You can turn this off under Settings, Bar and sounds. Remember that they can still hear your voice unless you are muted.
+
 ## New in 0.1.3
 
 - A new look: what you said is gold, and what was written is silver.

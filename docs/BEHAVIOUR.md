@@ -147,6 +147,7 @@ Level `none` inserts the recogniser's words with no rule changes (dictionary and
 - A9 [0.1] Another app using the mic exclusively gives `micBlocked` or `micMissing` with what to do, within 2 s. `arming` never lasts more than 5 s.
 - A10 [0.1] Any sample rate and channel count the device offers works.
 - A11 [0.1] `pauseMedia` pauses only media that is playing and resumes only what it paused.
+- A12 [0.1] While another program is recording from a microphone (a call, in practice), Uttered plays no sounds, unless `quietInCalls` is turned off. It only asks Windows which capture streams are running, and never holds up a dictation.
 
 ## 11. Permissions
 

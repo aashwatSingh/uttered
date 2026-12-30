@@ -37,12 +37,17 @@ pub fn samples(tone: Tone, rate: u32, volume: f32) -> Vec<f32> {
         .collect()
 }
 
-/// Plays in the background. Without a speaker nothing happens.
-pub fn play(tone: Tone, volume: f32) {
+/// Plays in the background. Without a speaker nothing happens. `hush` is asked
+/// on the sound's own thread, because it may take a moment.
+pub fn play(tone: Tone, volume: f32, hush: impl FnOnce() -> bool + Send + 'static) {
     if volume <= 0.0 {
         return;
     }
     let _ = std::thread::Builder::new().name("sound".into()).spawn(move || {
+        if hush() {
+            log::info!("sound: not played: another program is using the microphone");
+            return;
+        }
         if let Err(e) = play_now(tone, volume) {
             log::info!("sound: not played: {e}");
         }
