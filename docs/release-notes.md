@@ -4,16 +4,17 @@ Hold a key, talk, let go: clean text appears where your cursor is, in any app. F
 
 The installer is not signed, so Windows may say "Windows protected your PC". Click **More info**, then **Run anyway**. To check the file first, compare it with `Uttered-Setup.exe.sha256`. [How to install](https://github.com/aashwatSingh/uttered/blob/main/docs/INSTALL.md)
 
+## New in 0.1.3
+
+- A new look: what you said is gold, and what was written is silver.
+- Pages slide when you switch between them, Settings glides to the part you click, and choices slide instead of jumping.
+- Smoother: the background follows your mouse at the full speed of your screen and takes much less work to draw, so buttons and hover effects no longer stutter.
+
 ## New in 0.1.2
 
-- While setup was open on the shortcut page, it cancelled everything you dictated into other programs. It no longer does.
-- The bar says "Starting" while a slow microphone, such as a Bluetooth headset, wakes up. Talk once the pink line appears.
-- A good speech model is no longer marked as broken when it could not be opened for a passing reason, such as low memory. One that was marked by mistake recovers by itself.
-- A disk that stands still for a moment no longer holds up a dictation.
-
-## Fixed in 0.1.1
-
-- The shortcut now works while Uttered's own window is in front: in setup, when you record new keys, and when you dictate into your notes.
+- The bar says "Starting" while a slow microphone, such as a Bluetooth headset, wakes up. Talk once the gold line appears.
+- Setup no longer cancels what you dictate into other programs.
+- A good speech model is no longer marked as broken when it could not be opened for a passing reason. One that was marked by mistake recovers by itself.
 
 Already have Uttered? Open the new installer and choose **Install over it**. Your settings, history and speech model stay.
 
