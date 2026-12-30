@@ -441,6 +441,19 @@ test("pages slide the way the bar reads, one at a time, and the mark goes along"
   await expect(old).toHaveCount(0);
   await expect(next).toHaveCSS("--way", "1");
   await expect.poll(mark).toBe(0);
+  // The grey box goes along too. It is painted behind the words but not behind the bar itself.
+  const shade = async (name: string) => {
+    const box = (await page.getByRole("link", { name, exact: true }).boundingBox())!;
+    const shot = await page.screenshot({ clip: { x: box.x + 5, y: box.y + box.height / 2, width: 1, height: 1 }, type: "png" });
+    return page.evaluate(async (src) => {
+      const image = await createImageBitmap(await (await fetch(src)).blob());
+      const pen = new OffscreenCanvas(1, 1).getContext("2d")!;
+      pen.drawImage(image, 0, 0);
+      return pen.getImageData(0, 0, 1, 1).data[0]!;
+    }, `data:image/png;base64,${shot.toString("base64")}`);
+  };
+  await page.mouse.move(5, 400);
+  await expect.poll(async () => (await shade("Notes")) - (await shade("Styles"))).toBeGreaterThan(12);
   await page.getByRole("link", { name: "Insights" }).click();
   await expect(next).toHaveCSS("--way", "-1");
   // Faster than the slide, and back again.
