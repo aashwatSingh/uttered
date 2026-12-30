@@ -51,6 +51,7 @@ interface Settings {
   bar: { visible: "always" | "whileDictating"; position: "bottom" | "top" };
   sounds: boolean; soundVolume: number;           // 0..1
   pauseMedia: boolean;
+  quietInCalls: boolean;      // default true
   launchAtLogin: boolean; showInDock: boolean;
   theme: "system" | "light" | "dark";
   cleanup: { level: "none" | "light" | "medium" | "high"; removeFillers: boolean; backtrack: boolean; lists: boolean; spokenPunctuation: boolean; numbers: boolean; pressEnterCommand: boolean };

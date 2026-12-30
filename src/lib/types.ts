@@ -76,6 +76,7 @@ export interface Settings {
   sounds: boolean;
   soundVolume: number;
   pauseMedia: boolean;
+  quietInCalls: boolean;
   launchAtLogin: boolean;
   showInDock: boolean;
   theme: Theme;

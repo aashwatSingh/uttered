@@ -605,6 +605,13 @@ function BarAndSounds() {
         />
       </Row>
       <Toggle title="Sounds" about="A short sound when listening starts and when the text is in." on={settings.sounds} onChange={(sounds) => void change({ sounds })} />
+      <Toggle
+        title="Quiet during calls"
+        about="No sounds while another app is using the microphone, so the others don’t hear them."
+        on={settings.quietInCalls}
+        disabled={!settings.sounds}
+        onChange={(quietInCalls) => void change({ quietInCalls })}
+      />
       <Row title="Volume">
         <div className="volume">
           <input

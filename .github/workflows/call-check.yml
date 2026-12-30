@@ -1,0 +1,43 @@
+name: Call detection, with a virtual microphone
+on:
+  push:
+    branches: ["stress/call-detect"]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: "0"
+jobs:
+  detect:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: A virtual microphone
+        shell: pwsh
+        run: |
+          Set-Service Audiosrv -StartupType Automatic; Start-Service Audiosrv
+          foreach ($v in 45, 43) {
+            try { Invoke-WebRequest "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack$v.zip" -OutFile cable.zip; break } catch { "pack $v not there" }
+          }
+          Expand-Archive cable.zip cable -Force
+          Get-ChildItem cable -Filter *.cat | ForEach-Object {
+            $cert = (Get-AuthenticodeSignature $_.FullName).SignerCertificate
+            $store = [System.Security.Cryptography.X509Certificates.X509Store]::new("TrustedPublisher", "LocalMachine")
+            $store.Open("ReadWrite"); $store.Add($cert); $store.Close()
+          }
+          Start-Process "cable\VBCABLE_Setup_x64.exe" -ArgumentList "-i", "-h" -Verb RunAs -Wait
+          Start-Sleep 10
+          Restart-Service Audiosrv -Force
+          Start-Sleep 5
+          Get-CimInstance Win32_SoundDevice | Format-Table Name, Status
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: call-check
+          cache-on-failure: true
+      - uses: ./.github/actions/speech-library
+      - name: Another program recording is noticed, our own is not
+        shell: bash
+        run: cargo test -p uttered-core --lib -- --ignored --exact call::tests::another_program_recording_is_a_call_and_our_own_is_not --nocapture

@@ -28,6 +28,7 @@ export function mockSettings(platform: Platform): Settings {
     sounds: true,
     soundVolume: 0.5,
     pauseMedia: false,
+    quietInCalls: true,
     launchAtLogin: true,
     showInDock: true,
     theme: "system",

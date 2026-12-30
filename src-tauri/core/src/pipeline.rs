@@ -1172,7 +1172,8 @@ impl Core {
     fn sound(&self, s: Sound) {
         let settings = self.settings();
         if settings.sounds {
-            tone::play(s, settings.sound_volume as f32);
+            let quiet = settings.quiet_in_calls;
+            tone::play(s, settings.sound_volume as f32, move || quiet && crate::call::in_call());
         }
     }
 }
