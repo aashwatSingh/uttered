@@ -25,7 +25,8 @@ jobs:
   e2e:
     name: Real keys, real windows
     runs-on: windows-2025
-    timeout-minutes: 45
+    # The branch e2e/writer also downloads the 5 GB summary model and writes with it.
+    timeout-minutes: ${{ github.ref == 'refs/heads/e2e/writer' && 90 || 45 }}
     permissions:
       contents: write
     steps:
@@ -87,6 +88,15 @@ jobs:
           node scripts/ci/run.mjs "npm ci" npm ci
           node scripts/ci/run.mjs "tauri build (e2e)" npm run tauri build -- --no-bundle --features e2e
 
+      - name: Build the writer of meeting notes, beside the app
+        if: ${{ !cancelled() && steps.ready.outputs.app == 'true' && github.ref == 'refs/heads/e2e/writer' }}
+        shell: bash
+        env:
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+        run: |
+          node scripts/ci/run.mjs "writer" node scripts/build-writer.mjs
+          cp target/writer/release/uttered-writer.exe target/release/
+
       - name: Model cache
         if: ${{ !cancelled() && steps.ready.outputs.app == 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -99,8 +109,9 @@ jobs:
 
       - name: Dictate into real windows
         if: ${{ !cancelled() && steps.ready.outputs.app == 'true' }}
-        timeout-minutes: 20
+        timeout-minutes: ${{ github.ref == 'refs/heads/e2e/writer' && 60 || 20 }}
         env:
+          E2E_WRITER: ${{ github.ref == 'refs/heads/e2e/writer' && '1' || '' }}
           E2E_PUBLISH_TOKEN: ${{ github.token }}
         run: node scripts/e2e/run.mjs --helper e2e-helper/Helper.exe --out e2e-results/app --app target/release/uttered.exe
 

@@ -13,6 +13,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
+import { promisify } from "node:util";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { freemem, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -247,6 +248,17 @@ const PHRASE_B = "Please bring the green folder with you.";
 // The two sides of a meeting.
 const MEETING_YOU = "We agreed to paint the front office on Tuesday morning.";
 const MEETING_THEM = "The supplier will send twelve new chairs early next week.";
+// With E2E_WRITER the summary model is downloaded too, 5 GB, and a longer meeting is written up.
+// It needs uttered-writer.exe beside the app.
+const WRITER = Boolean(process.env.E2E_WRITER);
+const LONG_YOU =
+  "Let us talk about the office move. We decided to paint the front office on Tuesday morning. " +
+  "I will call the painters today and confirm the time with them. We also agreed to keep the old carpet until next year. " +
+  "Has anyone checked whether the new desks will fit through the side door?";
+const LONG_THEM =
+  "That works for us. The supplier will send twelve new chairs early next week. " +
+  "Sarah will check the delivery when it arrives and tell you on Friday. " +
+  "We decided not to buy new lamps this year because of the budget.";
 
 async function appTests() {
   const { chromium } = await import("playwright");
@@ -344,6 +356,72 @@ async function appTests() {
     await win("up", { keys: [...keys].reverse() });
   };
   const session = () => invoke("get_session");
+
+  async function writerTest() {
+    const processes = async () => (await promisify(execFile)("tasklist", ["/FI", "IMAGENAME eq uttered-writer.exe"])).stdout;
+    await test(
+      "the summary model downloads and writes up a meeting, and dictation still works meanwhile",
+      async () => {
+        await idle().catch(() => {});
+        const [model] = await invoke("list_writers");
+        check(model, "this computer is offered no summary model");
+        const downloading = Date.now();
+        await invoke("download_writer", { id: model.id });
+        const [got] = await waitFor(
+          "the summary model",
+          () => invoke("list_writers"),
+          ([w]) => ["ready", "broken"].includes(w.state),
+          15 * 60_000,
+        );
+        check(got.state === "ready", "the model is broken after download");
+        const downloaded = Math.round((Date.now() - downloading) / 1000);
+
+        const seconds_ = Math.max(
+          await win("speak", { path: join(sides, "you.wav"), text: LONG_YOU }),
+          await win("speak", { path: join(sides, "them.wav"), text: LONG_THEM }),
+        );
+        const noteId = await invoke("start_meeting", { noteId: null });
+        await sleep(seconds_ * 1000 + 3000);
+        await invoke("stop_meeting");
+        const meeting = () => invoke("get_meeting", { noteId });
+        const began = await waitFor("the writing to begin", meeting, (m) => ["writing", "ready", "failed"].includes(m.status), 120_000);
+        const writing = Date.now();
+        check(began.status === "writing", `the meeting went straight to ${began.status}: ${began.error}`);
+        await sleep(20_000);
+        check((await processes()).includes("uttered-writer"), "no writer is running while it writes");
+        await prepare("plain");
+        const released = await hold("a");
+        onceOnly(PHRASE_A, await settled("plain"));
+        const typed = Date.now() - released;
+        const done = await waitFor("the summary", meeting, (m) => ["ready", "failed"].includes(m.status), 12 * 60_000);
+        check(done.status === "ready", `writing ${done.status}: ${done.error}`);
+        const wrote = Math.round((Date.now() - writing) / 1000);
+        const notes = done.written;
+        const points = notes ? [...notes.summary, ...[...notes.decisions, ...notes.actions, ...notes.questions].map((i) => i.text)] : [];
+        writeFileSync(join(out, "meeting-summary.json"), JSON.stringify(notes, null, 2));
+        check(points.length > 0, "the summary is empty");
+        await main.reload();
+        await waitFor("the page", () => invoke("app_info").catch(() => null), Boolean);
+        await main.evaluate(() => (location.hash = "#/notes"));
+        await sleep(1500);
+        await main.getByText("Meeting", { exact: false }).first().click().catch(() => {});
+        await main.getByRole("tab", { name: "Summary" }).or(main.getByRole("button", { name: "Summary" })).first().click().catch(() => {});
+        await sleep(1000);
+        await main.screenshot({ path: join(out, "meeting-summary.png") });
+
+        // Writing again and stopping it: the program goes, the summary that was there stays.
+        await invoke("write_meeting", { noteId });
+        await waitFor("writing again", meeting, (m) => m.status === "writing", 60_000);
+        await sleep(10_000);
+        await invoke("cancel_writing", { noteId });
+        const after = await waitFor("the writing to stop", meeting, (m) => m.status === "ready", 60_000);
+        check(JSON.stringify(after.written) === JSON.stringify(notes), "the earlier summary is gone or changed");
+        await waitFor("the writer to end", processes, (list) => !list.includes("uttered-writer"), 30_000);
+        return `download ${downloaded} s, written in ${wrote} s (${points.length} points), dictation meanwhile typed ${typed} ms after release`;
+      },
+      { limit: 35 * 60 },
+    );
+  }
 
   try {
     await test("app: starts and answers commands", async () => {
@@ -866,6 +944,8 @@ while True:
       { limit: 120 },
     );
 
+    if (WRITER) await writerTest();
+
     await test("a second launch only opens the window", async () => {
       const own = async () => (await appWindows()).find((w) => w.title === "Uttered");
       const window = await own();
@@ -1005,7 +1085,7 @@ async function installedTests() {
 }
 
 // Whatever happens, the driver ends and says what it was doing.
-const DRIVER_MINUTES = 12;
+const DRIVER_MINUTES = WRITER ? 45 : 12;
 let stopApp = () => {};
 const watchdog = setTimeout(async () => {
   results.push({ name: "driver", status: "fail", detail: `still running after ${DRIVER_MINUTES} min, in "${current}"`, ms: 0 });
