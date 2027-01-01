@@ -71,8 +71,8 @@ Your audio is turned into text on your machine and is never sent anywhere. There
 accounts and no telemetry. History, dictionary, snippets and notes stay on your computer,
 and you can turn history off or delete it.
 
-Uttered uses the network to download speech models from GitHub and the summary model from
-Hugging Face, if you ask for it, to ask GitHub once a day
+Uttered uses the network to download speech models from GitHub, to download the summary model
+from Hugging Face if you ask for it, to ask GitHub once a day
 whether there is a new version (you can turn this off), and, only if you set them up, for
 AI polish and command mode. Those send the transcript, the selected text, the kind of app
 and your dictionary words to the service you chose. With a model that
