@@ -73,14 +73,69 @@ fn play(sink: &mut SourceSink, stop: &AtomicBool, value: f32, blocks: usize) {
     }
 }
 
+/// The tests here measure milliseconds. Those of the tracks of a meeting keep
+/// threads, timers and files busy for seconds, in the same program. So the two
+/// kinds never run at the same moment, and each waits for the other.
+#[derive(Default)]
+struct Turns {
+    /// Tests that measure, and whether one that keeps busy is running.
+    state: Mutex<(usize, bool)>,
+    changed: std::sync::Condvar,
+}
+
+static TURNS: std::sync::LazyLock<Turns> = std::sync::LazyLock::new(Turns::default);
+
+/// Held by a test for as long as it runs.
+pub(crate) struct Turn {
+    busy: bool,
+}
+
+impl Turn {
+    /// For a test that measures. Many can run together, and one may ask twice.
+    fn measuring() -> Self {
+        Self::take(false)
+    }
+
+    /// For a test that keeps the computer busy. It runs alone.
+    pub(crate) fn busy() -> Self {
+        Self::take(true)
+    }
+
+    fn take(busy: bool) -> Self {
+        let state = TURNS.state.lock().unwrap_or_else(|failed| failed.into_inner());
+        let wait = |now: &mut (usize, bool)| now.1 || (busy && now.0 > 0);
+        let mut state = TURNS.changed.wait_while(state, wait).unwrap_or_else(|failed| failed.into_inner());
+        if busy {
+            state.1 = true;
+        } else {
+            state.0 += 1;
+        }
+        Self { busy }
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let mut state = TURNS.state.lock().unwrap_or_else(|failed| failed.into_inner());
+        if self.busy {
+            state.1 = false;
+        } else {
+            state.0 -= 1;
+        }
+        TURNS.changed.notify_all();
+    }
+}
+
 struct Rig {
     recorder: Recorder,
     events: Arc<Mutex<Vec<RecorderEvent>>>,
     heard: Arc<Mutex<Vec<f32>>>,
     dir: tempfile::TempDir,
+    _turn: Turn,
 }
 
 fn rig(source: impl AudioSource + 'static, change: impl FnOnce(&mut RecorderConfig)) -> Rig {
+    let turn = Turn::measuring();
     let dir = tempfile::tempdir().unwrap();
     let mut config = RecorderConfig::new(dir.path().join("recordings"));
     change(&mut config);
@@ -91,7 +146,7 @@ fn rig(source: impl AudioSource + 'static, change: impl FnOnce(&mut RecorderConf
         config,
         Arc::new(move |event| sink.lock().unwrap().push(event)),
     );
-    Rig { recorder, events, heard: Arc::default(), dir }
+    Rig { recorder, events, heard: Arc::default(), dir, _turn: turn }
 }
 
 impl Rig {

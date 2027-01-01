@@ -4,6 +4,7 @@
 use super::super::inputs::{ByHand, Found};
 use super::super::{cut_off_recording, WavFile};
 use super::*;
+use crate::recorder_tests::Turn;
 use crate::source::{SourceReporter, SourceSink};
 use crate::transcriber_tests::speech;
 use std::collections::HashMap;
@@ -11,10 +12,6 @@ use std::path::Path;
 use std::sync::Mutex;
 
 const SPEED: f64 = 4.0;
-
-/// One at a time: other tests in this program measure time, too, and a busy
-/// computer would fail them.
-static ALONE: Mutex<()> = Mutex::new(());
 
 type Ends = Arc<Mutex<Option<(SourceSink, SourceReporter)>>>;
 
@@ -92,11 +89,12 @@ struct Running {
     events: Arc<Mutex<Vec<TrackEvent>>>,
     path: PathBuf,
     _dir: tempfile::TempDir,
-    _alone: std::sync::MutexGuard<'static, ()>,
+    /// One at a time, and never while a dictation test measures.
+    _turn: Turn,
 }
 
 fn start(inputs: Box<dyn Inputs>, blank: Option<Blanker>) -> Running {
-    let alone = ALONE.lock().unwrap_or_else(|failed| failed.into_inner());
+    let turn = Turn::busy();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("meeting").join("track.wav");
     let clock = MeetingClock::at_speed(SPEED);
@@ -104,7 +102,7 @@ fn start(inputs: Box<dyn Inputs>, blank: Option<Blanker>) -> Running {
     let log = events.clone();
     let config = TrackConfig { blank, ..TrackConfig::new(&path) };
     let track = Track::with(inputs, &clock, config, Arc::new(move |e| log.lock().unwrap().push(e))).unwrap();
-    Running { track, clock, events, path, _dir: dir, _alone: alone }
+    Running { track, clock, events, path, _dir: dir, _turn: turn }
 }
 
 impl Running {
