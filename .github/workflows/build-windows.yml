@@ -36,6 +36,9 @@ jobs:
         with:
           shared-key: windows-release
           cache-on-failure: true
+          workspaces: |
+            . -> target
+            crates/writer -> ../../target/writer
 
       - uses: ./.github/actions/speech-library
 
@@ -76,12 +79,20 @@ jobs:
           }
           $config | ConvertTo-Json -Depth 5 | Set-Content "$env:RUNNER_TEMP\signing.json"
 
+      # A program of its own, so that its C++ library never meets the one for speech.
+      - name: Build the writer of meeting notes
+        if: steps.ready.outputs.app == 'true'
+        shell: bash
+        env:
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+        run: node scripts/ci/run.mjs "writer" node scripts/build-writer.mjs
+
       - name: Build the installer
         if: steps.ready.outputs.app == 'true'
         shell: bash
         run: |
           node scripts/ci/run.mjs "tauri build" npm run tauri build -- --bundles nsis \
-            --config scripts/windows/tauri.windows-release.json --config scripts/tauri.notices.json --config "${RUNNER_TEMP//\\//}/signing.json"
+            --config scripts/windows/tauri.windows-release.json --config scripts/tauri.notices.json --config scripts/tauri.writer.json --config "${RUNNER_TEMP//\\//}/signing.json"
 
       # One name for every release, so that releases/latest/download/Uttered-Setup.exe
       # always starts the newest download. The version is in the file's properties.
@@ -98,7 +109,13 @@ jobs:
           size=$(stat -c %s "$setup")
           echo "::notice title=installer size::$(basename "$setup") is $((size / 1024 / 1024)) MB"
           test "$size" -lt $((60 * 1024 * 1024)) || { echo "::error::installer is over 60 MB"; exit 1; }
-          node scripts/windows/check-imports.mjs target/release/uttered.exe
+          writer=target/writer/uttered-writer-x86_64-pc-windows-msvc.exe
+          node scripts/windows/check-imports.mjs target/release/uttered.exe "$writer"
+          # It starts on this machine and says what is wrong with each request.
+          # (It ends when its input closes, so that stays open for a moment.)
+          says() { { echo "$1"; sleep 3; } | "$writer" || true; }
+          [[ $(says 'nonsense') == *'"code":"request"'* ]]
+          [[ $(says '{"model":"C:/no/such/model.gguf","lines":[]}') == *'"code":"model"'* ]]
 
       - name: Install, upgrade and uninstall
         if: steps.ready.outputs.app == 'true'

@@ -238,6 +238,7 @@ try {
   Check ($null -eq (UninstallEntry HKLM)) "nothing registered for all users"
   $exe = "$custom\uttered.exe"
   Check (Test-Path $exe) "uttered.exe is there"
+  Check (Test-Path "$custom\uttered-writer.exe") "uttered-writer.exe is beside it"
   Check ([bool](StartMenu)) "Start menu entry"
   $info = (Get-Item $exe).VersionInfo
   Check ($info.ProductName -eq "Uttered" -and $info.ProductVersion) "version info: $($info.ProductName) $($info.ProductVersion)"

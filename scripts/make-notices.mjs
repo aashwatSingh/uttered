@@ -29,23 +29,28 @@ function add(name, licence, folder) {
 }
 
 // Rust: what the app links against on this target. Build tools and tests are left out.
-const meta = JSON.parse(
-  execFileSync("cargo", ["metadata", "--format-version", "1", "--filter-platform", triple], { maxBuffer: 256 * 1024 * 1024 }),
-);
-const byId = new Map(meta.packages.map((p) => [p.id, p]));
-const nodes = new Map(meta.resolve.nodes.map((n) => [n.id, n]));
-const app = meta.packages.find((p) => p.name === "uttered" && p.source === null);
-const seen = new Set();
-const queue = [app.id];
-while (queue.length) {
-  const id = queue.pop();
-  if (seen.has(id)) continue;
-  seen.add(id);
-  for (const dep of nodes.get(id).deps) {
-    if (dep.dep_kinds.some((k) => k.kind === null)) queue.push(dep.pkg);
+// The writer of meeting notes is a program of its own, with its own list.
+const found = new Map();
+for (const [name, manifest] of [["uttered", "Cargo.toml"], ["uttered-writer", "crates/writer/Cargo.toml"]]) {
+  const meta = JSON.parse(
+    execFileSync("cargo", ["metadata", "--format-version", "1", "--filter-platform", triple, "--manifest-path", manifest], { maxBuffer: 256 * 1024 * 1024 }),
+  );
+  const byId = new Map(meta.packages.map((p) => [p.id, p]));
+  const nodes = new Map(meta.resolve.nodes.map((n) => [n.id, n]));
+  const app = meta.packages.find((p) => p.name === name && p.source === null);
+  const seen = new Set();
+  const queue = [app.id];
+  while (queue.length) {
+    const id = queue.pop();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const dep of nodes.get(id).deps) {
+      if (dep.dep_kinds.some((k) => k.kind === null)) queue.push(dep.pkg);
+    }
   }
+  for (const id of seen) if (byId.get(id).source !== null) found.set(`${byId.get(id).name} ${byId.get(id).version}`, byId.get(id));
 }
-const crates = [...seen].map((id) => byId.get(id)).filter((p) => p.source !== null);
+const crates = [...found.values()];
 crates.sort((a, b) => a.name.localeCompare(b.name));
 for (const p of crates) add(`${p.name} ${p.version}`, p.license ?? "see its licence file", dirname(p.manifest_path));
 const rust = packages.splice(0);
@@ -89,6 +94,10 @@ DEALINGS IN THE SOFTWARE.`;
 const catalogue = read("crates/engine/src/catalogue.rs");
 const credits = [...catalogue.matchAll(/credit: "([^"]+)"/g)].map((m) => m[1]);
 if (!credits.length) throw new Error("no model credits found in the engine catalogue");
+const writers = [...read("crates/engine/src/writers.rs").matchAll(/credit: "([^"]+)"/g)].map((m) => m[1]);
+if (!writers.length) throw new Error("no credits found for the writing models");
+const llama = found.get([...found.keys()].find((k) => k.startsWith("llama-cpp-sys-2 ")));
+const llamaLicence = read(join(dirname(llama.manifest_path), "llama.cpp", "LICENSE"));
 const words = read("crates/text/data/README.txt");
 if (!words.includes("SCOWL notice")) throw new Error("the SCOWL notice is missing");
 
@@ -99,6 +108,10 @@ const out = [
   section(
     "Speech models (downloaded by the app, not part of the installer)",
     `${credits.join("\n")}\n\nCC BY 4.0: https://creativecommons.org/licenses/by/4.0/legalcode\nThe models are converted to ONNX and quantised.`,
+  ),
+  section(
+    "Writing models for meeting notes (downloaded by the app, not part of the installer)",
+    `${writers.join("\n")}\n\nApache License 2.0: https://www.apache.org/licenses/LICENSE-2.0`,
   ),
   section("Overview", read("docs/THIRD-PARTY.md")),
   section(
@@ -130,6 +143,7 @@ const out = [
       "IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.",
     ].join("\n"),
   ),
+  section("llama.cpp and ggml, in uttered-writer", llamaLicence),
   section("Common English word list", words),
   section("Newsreader font", read("public/fonts/OFL-Newsreader.txt")),
   section("IBM Plex Mono font", read("public/fonts/OFL-IBMPlexMono.txt")),

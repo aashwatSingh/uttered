@@ -102,6 +102,10 @@ jobs:
         if: ${{ !cancelled() && hashFiles('crates/text/Cargo.toml') != '' }}
         run: node scripts/ci/run.mjs "cargo test uttered-text" cargo test -p uttered-text
 
+      - name: Notes crate tests
+        if: ${{ !cancelled() && hashFiles('crates/notes/Cargo.toml') != '' }}
+        run: node scripts/ci/run.mjs "cargo test uttered-notes" cargo test -p uttered-notes
+
       - name: Engine crate unit tests
         if: ${{ !cancelled() && hashFiles('crates/engine/Cargo.toml') != '' }}
         run: node scripts/ci/run.mjs "cargo test uttered-engine" cargo test -p uttered-engine --lib
