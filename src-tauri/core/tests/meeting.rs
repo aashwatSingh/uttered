@@ -1019,3 +1019,45 @@ fn writing_goes_on_after_a_restart() {
         until("written", || s.core.get_meeting(&id).unwrap().unwrap().written.is_some());
     }
 }
+
+/// With a real speech model, which is not in the repository. Run by hand:
+/// `UTTERED_TEST_MODEL=<folder of parakeet-v2> cargo test -p uttered-core --test meeting -- --ignored real_model`
+#[test]
+#[ignore]
+fn a_real_model_writes_down_both_sides() {
+    let model = PathBuf::from(std::env::var_os("UTTERED_TEST_MODEL").expect("UTTERED_TEST_MODEL"));
+    let dir = tempfile::tempdir().unwrap();
+    let models = dir.path().join("data/models/parakeet-v2");
+    std::fs::create_dir_all(&models).unwrap();
+    for file in std::fs::read_dir(model).unwrap().flatten().filter(|f| f.path().is_file()) {
+        std::fs::hard_link(file.path(), models.join(file.file_name())).or_else(|_| std::fs::copy(file.path(), models.join(file.file_name())).map(drop)).unwrap();
+    }
+    uttered_core::keychain::use_memory_only();
+    let (you, them) = (dir.path().join("a.wav"), dir.path().join("b.wav"));
+    track(&you, &[2.0, 12.0], 20.0, 0.0);
+    track(&them, &[7.0], 20.0, 0.0);
+    let speech = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/engine/tests/data/speech.wav");
+    let options = Options {
+        desktop: Arc::<Room>::default(),
+        fake_audio: Arc::new(move || Some(Box::new(WavSource::new(&speech, 1.0).unwrap()) as _)),
+        keyboard: false,
+    };
+    let core = Core::start(Paths::in_folder(&dir.path().join("data")), Arc::<Seen>::default(), options).unwrap();
+    core.update_settings(&serde_json::json!({ "sounds": false, "modelId": "parakeet-v2" })).unwrap();
+    core.pretend_meetings(Some(Pretend { you, them, speed: 1.0 }));
+    let id = core.start_meeting(None).unwrap();
+    std::thread::sleep(Duration::from_secs(18));
+    let live = core.get_meeting_lines(&id, 0).unwrap().len();
+    core.stop_meeting();
+    let stopped = Instant::now();
+    until("written down", || core.get_meeting(&id).unwrap().unwrap().status == MeetingStatus::Ready);
+    let lines = core.get_meeting_lines(&id, 0).unwrap();
+    println!("{live} lines live, done {} ms after Stop: {lines:#?}", stopped.elapsed().as_millis());
+    for (side, count) in [(LineSide::You, 2), (LineSide::Them, 1)] {
+        let said: Vec<&Line> = lines.iter().filter(|l| l.side == side).collect();
+        assert_eq!(said.len(), count);
+        assert!(said.iter().all(|l| l.text.to_lowercase().contains("young man")), "{said:?}");
+    }
+    // The model is free again when nobody needs it.
+    until("let go", || core.models.delete("parakeet-v2").is_ok());
+}
