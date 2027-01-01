@@ -284,7 +284,7 @@ export type MeetingState =
       endsAt: number | null;
     }
   /** The last words. `done` goes from 0 to 1. */
-  | { kind: "finishing"; noteId: string; done: number; ended: MeetingEnd };
+  | { kind: "finishing"; noteId: string; done: number; ended: MeetingEnd | null };
 
 export type Recording = Extract<MeetingState, { kind: "recording" }>;
 

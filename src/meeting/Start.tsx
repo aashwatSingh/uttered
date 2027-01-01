@@ -45,6 +45,8 @@ export function useRecord(started: (noteId: string) => void): { record: (into?: 
       const { code } = error as AppError;
       if (code === "meetingNoModel") return setAsk("model");
       setAsk(null);
+      // Stop was pressed before it began.
+      if (code === "cancelled") return;
       const where = WHERE[code];
       toast({ text: errorMessage(error), tone: "problem", action: where && { label: where.label, run: () => go(where.page) }, ms: 9000 });
     } finally {
