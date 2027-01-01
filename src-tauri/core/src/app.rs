@@ -2,6 +2,7 @@
 //! implements [`Ui`].
 use crate::desktop::{Desktop, KeysInUse};
 use crate::keys::{Bindings, KeyNews, KeySink, Keyboard};
+use crate::meeting::Meetings;
 use crate::mic::{FakeSource, Mic};
 use crate::model::*;
 use crate::models::Models;
@@ -27,6 +28,9 @@ pub struct Paths {
     pub recordings: PathBuf,
     /// Recordings that belong to a history entry.
     pub audio: PathBuf,
+    /// A folder for each meeting. Never the one for recordings: whatever lies
+    /// there after a crash becomes a history entry.
+    pub meetings: PathBuf,
     pub models: PathBuf,
     pub log: PathBuf,
 }
@@ -39,6 +43,7 @@ impl Paths {
             database: data.join("uttered.db"),
             recordings: data.join("recordings"),
             audio: data.join("audio"),
+            meetings: data.join("meetings"),
             models: data.join("models"),
             log: data.join("uttered.log"),
         }
@@ -48,6 +53,7 @@ impl Paths {
         files::private_dir(&self.data)?;
         files::private_dir(&self.recordings)?;
         files::private_dir(&self.audio)?;
+        files::private_dir(&self.meetings)?;
         files::private_dir(&self.models)
     }
 }
@@ -60,6 +66,15 @@ pub trait Ui: Send + Sync {
     fn history_changed(&self);
     fn settings_changed(&self, settings: &Settings);
     fn shortcut_captured(&self, shortcut: &str);
+
+    // Meetings. They come from a thread of their own, in order.
+    fn meeting(&self, _: &MeetingState) {}
+    /// Ten times a second while a meeting is recorded.
+    fn meeting_level(&self, _: &MeetingLevel) {}
+    fn meeting_lines(&self, _: &MeetingLines) {}
+    fn meetings_changed(&self) {}
+    /// A note was made or deleted together with a meeting.
+    fn notes_changed(&self) {}
 }
 
 pub struct Options {
@@ -100,6 +115,7 @@ pub struct Core {
     pub desktop: Arc<dyn Desktop>,
     pub models: Models,
     pub(crate) mic: Mic,
+    pub(crate) meetings: Meetings,
     pub(crate) records: Records,
     /// Held while an entry and its recording are put into history.
     pub(crate) saving: Mutex<()>,
@@ -171,6 +187,7 @@ impl Core {
             desktop: options.desktop,
             models,
             mic,
+            meetings: Meetings::default(),
             records: Records::default(),
             saving: Mutex::new(()),
             last_text: Mutex::default(),
@@ -243,6 +260,7 @@ impl Core {
                 core.models.load(id);
             }
         });
+        core.start_meetings();
         for n in start_notices {
             core.session().send(Event::Say(n));
         }
@@ -251,6 +269,7 @@ impl Core {
             .name("housekeeping".into())
             .spawn(move || loop {
                 later.tidy();
+                later.tidy_meetings();
                 std::thread::sleep(std::time::Duration::from_secs(24 * 3600));
             })
             .map_err(|_| AppError::new("internal", "Uttered could not start. Restart the computer."))?;
@@ -281,6 +300,10 @@ impl Core {
 
     pub fn update_settings(&self, patch: &serde_json::Value) -> Result<Settings> {
         let before = self.settings();
+        let other = patch.get("modelId").and_then(|id| id.as_str()).is_some_and(|id| id != before.model_id);
+        if other && self.models.is_held() {
+            return Err(crate::models::in_use());
+        }
         let now = self.settings.lock().patch(patch)?;
         self.apply(&before, &now);
         Ok(now)
@@ -316,6 +339,9 @@ impl Core {
         }
         if before.history != now.history {
             self.tidy();
+        }
+        if before.meetings.keep_audio_days != now.meetings.keep_audio_days {
+            self.tidy_meetings();
         }
         self.ui.settings_changed(now);
     }
@@ -399,7 +425,7 @@ impl Core {
     }
 
     pub(crate) fn media(&self, recording: bool) {
-        if recording && self.settings().pause_media {
+        if recording && self.settings().pause_media && !self.meetings.is_recording() {
             self.media.lock().pause();
         } else if !recording {
             self.media.lock().resume();
@@ -419,9 +445,11 @@ impl Core {
         CleanupPreview { text: r.text, edits: r.edits.iter().map(crate::pipeline::edit).collect() }
     }
 
-    /// Before the program ends: nothing of ours stays on the clipboard.
+    /// Before the program ends: nothing of ours stays on the clipboard, and a
+    /// meeting that is being recorded is closed.
     pub fn shut_down(&self) {
         self.desktop.settle();
+        self.close_meetings();
         self.media.lock().quit();
     }
 }

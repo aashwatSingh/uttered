@@ -1,2 +1,580 @@
-//! Recording meetings. The rules are in docs/MEETINGS.md.
+//! Recording meetings: both sides of a call become two sound files, the files
+//! become lines, and the lines stay with a note. The rules (N1 to N28) are in
+//! docs/MEETINGS.md.
+//!
+//! ```text
+//! tracks (engine) --pieces--> Words --lines--> database --> windows
+//!    \--how they are--> Control (Machine) --state----------/
+//! ```
+//!
+//! - [`machine`]: the rules of a recording, without threads or devices.
+//! - [`control`]: the thread that owns the tracks.
+//! - [`words`]: the thread that turns pieces into lines; [`hands`] does the
+//!   heavy part of that with the lowest priority.
+//! - [`keep`]: the files.
+//!
+//! Dictation knows three things of all this: [`Meetings::dictation`],
+//! [`Meetings::busy`] and [`Meetings::is_recording`]. None of them waits.
+
+mod control;
+mod hands;
+mod keep;
 mod machine;
+mod markdown;
+mod words;
+
+use crate::app::Core;
+use crate::model::*;
+use crate::store::{Removed, Store, Stored};
+use control::{busy, Control, Message, Place};
+use hands::file_of;
+use machine::{Event, DISK_TO_START};
+use parking_lot::Mutex;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use uttered_engine::{free_space, repair_recording, Blanker, EngineError, Side as Track, WavFile};
+use words::Words;
+
+/// Opening two devices takes five seconds at most, and closing as well.
+const PATIENCE: Duration = Duration::from_secs(15);
+/// The same when Uttered closes. What is not done by then is repaired at the
+/// next start.
+const CLOSING: Duration = Duration::from_secs(6);
+/// Sound that could not be written down is kept this long.
+const KEEP_FAILED: i64 = 7;
+const DAY_MS: i64 = 86_400_000;
+
+/// Two sound files instead of devices, for tests.
+#[derive(Debug, Clone)]
+pub struct Pretend {
+    pub you: PathBuf,
+    pub them: PathBuf,
+    /// How many times faster than real time.
+    pub speed: f64,
+}
+
+/// What the windows are told. One thread does it, in order, so that a window
+/// that hangs holds up nothing else.
+enum Shown {
+    State(MeetingState),
+    Level(MeetingLevel),
+    Lines(MeetingLines),
+    Meetings,
+    Notes,
+}
+
+pub struct Meetings {
+    to: Sender<Message>,
+    /// For the thread, until it starts.
+    messages: Mutex<Option<Receiver<Message>>>,
+    words: Arc<Words>,
+    blank: Blanker,
+    recording: Arc<AtomicBool>,
+    shown: Mutex<Option<Sender<Shown>>>,
+    state: Mutex<MeetingState>,
+    pretend: Mutex<Option<Pretend>>,
+    /// When the windows last heard of progress, in milliseconds after `origin`.
+    told: AtomicU64,
+    origin: Instant,
+}
+
+impl Default for Meetings {
+    fn default() -> Self {
+        let (to, messages) = mpsc::channel();
+        Self {
+            to,
+            messages: Mutex::new(Some(messages)),
+            words: Arc::new(Words::new()),
+            blank: Blanker::default(),
+            recording: Arc::default(),
+            shown: Mutex::default(),
+            state: Mutex::new(MeetingState::Idle),
+            pretend: Mutex::default(),
+            told: AtomicU64::new(0),
+            origin: Instant::now(),
+        }
+    }
+}
+
+impl Meetings {
+    // --- for dictation: nothing here waits -------------------------------
+
+    /// A dictation is recorded, or no longer. What is said meanwhile is not part
+    /// of a meeting (N14).
+    pub(crate) fn dictation(&self, on: bool) {
+        self.blank.set(on);
+        self.send(Event::Dictating(on));
+    }
+
+    /// A dictation is recorded or recognised, or no longer (N15).
+    pub(crate) fn busy(&self, on: bool) {
+        self.words.dictation(on);
+    }
+
+    /// Then Uttered makes no sounds and does not pause music (N12).
+    pub(crate) fn is_recording(&self) -> bool {
+        self.recording.load(SeqCst)
+    }
+
+    // --- for the threads of this module ----------------------------------
+
+    fn send(&self, e: Event) {
+        let _ = self.to.send(Message::Event(e));
+    }
+
+    /// Asks the recording thread. `None` if it does not answer.
+    fn ask<T>(&self, wait: Duration, message: impl FnOnce(Sender<T>) -> Message) -> Option<T> {
+        let (reply, answer) = mpsc::channel();
+        self.to.send(message(reply)).ok()?;
+        answer.recv_timeout(wait).ok()
+    }
+
+    fn tell(&self, what: Shown) {
+        if let Some(to) = &*self.shown.lock() {
+            let _ = to.send(what);
+        }
+    }
+
+    fn show(&self, state: MeetingState) {
+        *self.state.lock() = state.clone();
+        self.tell(Shown::State(state));
+    }
+
+    fn show_level(&self, level: MeetingLevel) {
+        self.tell(Shown::Level(level));
+    }
+
+    fn show_lines(&self, lines: MeetingLines) {
+        self.tell(Shown::Lines(lines));
+    }
+
+    fn show_changed(&self) {
+        self.tell(Shown::Meetings);
+    }
+
+    /// A piece of an earlier recording is done. The list of meetings shows how
+    /// far it is, but nobody reads that more than twice a second.
+    fn progressed(&self) {
+        let now = self.origin.elapsed().as_millis() as u64;
+        if self.words.rest().is_some() && now >= self.told.load(SeqCst) + 500 {
+            self.told.store(now, SeqCst);
+            self.show_changed();
+        }
+    }
+
+    fn pretend(&self) -> Option<Pretend> {
+        self.pretend.lock().clone()
+    }
+
+    fn start(&self, core: &Arc<Core>) -> std::io::Result<()> {
+        let (to, shown) = mpsc::channel();
+        *self.shown.lock() = Some(to);
+        let ui = core.ui.clone();
+        std::thread::Builder::new().name("meeting windows".into()).spawn(move || {
+            for what in shown {
+                match what {
+                    Shown::State(s) => ui.meeting(&s),
+                    Shown::Level(l) => ui.meeting_level(&l),
+                    Shown::Lines(l) => ui.meeting_lines(&l),
+                    Shown::Meetings => ui.meetings_changed(),
+                    Shown::Notes => ui.notes_changed(),
+                }
+            }
+        })?;
+        words::start(Arc::downgrade(core), self.words.clone())?;
+        if let Some(messages) = self.messages.lock().take() {
+            let (weak, to) = (Arc::downgrade(core), self.to.clone());
+            let control = Control::new(weak, self.words.clone(), self.blank.clone(), to, self.recording.clone());
+            std::thread::Builder::new().name("meeting".into()).spawn(move || control.run(&messages))?;
+        }
+        Ok(())
+    }
+}
+
+fn gone() -> AppError {
+    AppError::new("notFound", "This meeting was deleted in the meantime.")
+}
+
+impl Core {
+    // --- start and end of the program ------------------------------------
+
+    /// Starts the threads and finishes what an earlier run left behind (N6).
+    pub(crate) fn start_meetings(self: &Arc<Self>) {
+        if let Err(e) = self.meetings.start(self) {
+            return log::error!("meeting: could not start: {e}");
+        }
+        let Some(store) = self.store() else { return };
+        for m in store.meetings().unwrap_or_default() {
+            if keep::is_discarded(&self.meeting_folder(&m.note_id)) {
+                self.stop_for_good(&m.note_id);
+                self.meeting_discarded(&m.note_id);
+            } else if matches!(m.status, MeetingStatus::Recording | MeetingStatus::Transcribing) {
+                self.recover_meeting(store, &m);
+            } else if m.status == MeetingStatus::Writing {
+                self.change_meeting(&m.note_id, |m| m.status = MeetingStatus::Waiting);
+            }
+        }
+        keep::sweep(&self.paths.meetings, &self.paths.database, store);
+    }
+
+    fn recover_meeting(&self, store: &Store, m: &Stored) {
+        let folder = self.meeting_folder(&m.note_id);
+        let length = [Track::You, Track::Them]
+            .into_iter()
+            .map(|side| file_of(&folder, side))
+            .filter(|file| file.is_file())
+            .filter_map(|file| repair_recording(&file).inspect_err(|e| log::warn!("meeting: not repaired: {:?}", e.kind())).ok())
+            .max()
+            .map_or(0, |d| d.as_millis() as i64);
+        log::info!("meeting: found one that was not finished, {length} ms long");
+        if length == 0 && store.meeting_lines(&m.note_id, 0).is_ok_and(|l| l.is_empty()) {
+            // It was cut off before there was anything.
+            keep::erase(&folder);
+            self.meeting_discarded(&m.note_id);
+            return;
+        }
+        let now = self.change_meeting(&m.note_id, |m| {
+            m.duration_ms = m.duration_ms.max(length);
+            m.status = MeetingStatus::Transcribing;
+            m.ended.get_or_insert(Ended::CutOff);
+        });
+        self.meetings.words.resume(&m.note_id, &folder, now.and_then(|m| m.ended));
+    }
+
+    /// Before the program ends: closes the files. The next start goes on.
+    pub(crate) fn close_meetings(&self) {
+        self.meetings.words.quit();
+        if self.meetings.ask(CLOSING, Message::Quit).is_none() {
+            log::warn!("meeting: closing took too long");
+        }
+    }
+
+    // --- commands ---------------------------------------------------------
+
+    pub fn meeting_state(&self) -> MeetingState {
+        self.meetings.state.lock().clone()
+    }
+
+    /// Records into this note, or into a new one. Returns the id of the note
+    /// when both sides are being recorded.
+    pub fn start_meeting(&self, note_id: Option<&str>) -> Result<String> {
+        if self.meetings.is_recording() {
+            return Err(busy());
+        }
+        let store = self.store_or_error()?;
+        let settings = self.settings();
+        let Some(model) = self.models.for_meetings(&settings) else {
+            return Err(AppError::new(
+                "meetingNoModel",
+                "Writing down a meeting needs one of the Parakeet speech models. Download one first, it takes a few minutes.",
+            ));
+        };
+        if free_space(&self.paths.meetings).is_ok_and(|free| free < DISK_TO_START) {
+            return Err(AppError::new("meetingNoSpace", "There is less than 1 GB free on this disk. Make some room, then start again."));
+        }
+        let id = store.create_meeting(note_id, crate::session::runner::unix_ms() as i64)?;
+        let folder = self.meeting_folder(&id);
+        let max_hours = settings.meetings.max_hours;
+        let started = match keep::prepare(&folder) {
+            Err(e) => {
+                log::error!("meeting: no folder: {e}");
+                Err(AppError::new("disk", "Uttered could not create a folder for the recording. Check that the disk is not full."))
+            }
+            Ok(()) => {
+                self.models.hold(&model);
+                let start = |reply| Message::Start { note: id.clone(), folder: folder.clone(), max_hours, reply };
+                self.meetings.ask(PATIENCE, start).unwrap_or_else(|| {
+                    self.stop_for_good(&id);
+                    Err(AppError::new("internal", "The recording could not start. Restart Uttered."))
+                })
+            }
+        };
+        if let Err(e) = started {
+            keep::erase(&folder);
+            self.meeting_discarded(&id);
+            return Err(e);
+        }
+        self.meetings.tell(Shown::Notes);
+        self.meetings.show_changed();
+        Ok(id)
+    }
+
+    pub fn pause_meeting(&self) {
+        self.meetings.send(Event::Pause);
+    }
+
+    pub fn resume_meeting(&self) {
+        self.meetings.send(Event::Resume);
+    }
+
+    pub fn stop_meeting(&self) {
+        self.meetings.send(Event::Stop);
+    }
+
+    pub fn keep_recording(&self) {
+        self.meetings.send(Event::Keep);
+    }
+
+    pub fn extend_meeting(&self) -> Result<()> {
+        match self.meetings.ask(PATIENCE, Message::Extend) {
+            Some(true) => Ok(()),
+            _ => Err(AppError::new("invalid", "A recording can be made longer only once. Stop this one and start another.")),
+        }
+    }
+
+    /// Deletes the lines and the sound. The note stays if anything was written
+    /// in it.
+    pub fn discard_meeting(&self, note_id: &str) -> Result<()> {
+        self.store_or_error()?.meeting(note_id)?.ok_or_else(gone)?;
+        self.stop_for_good(note_id);
+        self.meeting_discarded(note_id);
+        Ok(())
+    }
+
+    /// Deletes a note and everything that was recorded with it.
+    pub fn delete_note(&self, id: &str) -> Result<Vec<Note>> {
+        let store = self.store_or_error()?;
+        if store.meeting(id)?.is_some() {
+            self.stop_for_good(id);
+            self.meetings.show_changed();
+        }
+        store.delete_note(id)
+    }
+
+    /// Without what was written.
+    pub fn list_meetings(&self) -> Result<Vec<Meeting>> {
+        let all = self.store_or_error()?.meetings()?;
+        Ok(all.into_iter().map(|m| Meeting { written: None, ..self.shown(m) }).collect())
+    }
+
+    pub fn get_meeting(&self, note_id: &str) -> Result<Option<Meeting>> {
+        Ok(self.store_or_error()?.meeting(note_id)?.map(|m| self.shown(m)))
+    }
+
+    pub fn get_meeting_lines(&self, note_id: &str, after: i64) -> Result<Vec<Line>> {
+        self.store_or_error()?.meeting_lines(note_id, after)
+    }
+
+    /// Deletes the lines `from` to `to` with their sound, or, without `to`,
+    /// everything that was said from that line on: what is written down, what is
+    /// still to be recognised, and the sound (N26a).
+    pub fn delete_meeting_lines(&self, note_id: &str, from: i64, to: Option<i64>) -> Result<Meeting> {
+        let store = self.store_or_error()?;
+        let after = self.meetings.words.while_deleting(note_id, || {
+            let removed = store.delete_meeting_lines(note_id, from, to)?;
+            self.silence_meeting(note_id, &removed);
+            Ok((removed.from_ms, removed.after))
+        })?;
+        self.meetings.show_lines(MeetingLines { note_id: note_id.into(), after });
+        self.meetings.show_changed();
+        self.get_meeting(note_id)?.ok_or_else(gone)
+    }
+
+    /// Tries again to write down what is missing of the recording.
+    pub fn write_meeting(&self, note_id: &str) -> Result<()> {
+        let m = self.store_or_error()?.meeting(note_id)?.ok_or_else(gone)?;
+        let folder = self.meeting_folder(note_id);
+        if m.status == MeetingStatus::Failed && m.audio && keep::has_sound(&folder) {
+            let model = self.models.for_meetings(&self.settings()).ok_or_else(|| {
+                AppError::new("meetingNoModel", "Writing down a meeting needs one of the Parakeet speech models. Download one first.")
+            })?;
+            self.change_meeting(note_id, |m| (m.status, m.error) = (MeetingStatus::Transcribing, None));
+            self.meetings.words.resume(note_id, &folder, m.ended);
+            self.models.hold(&model);
+        }
+        Ok(())
+    }
+
+    pub fn save_written(&self, note_id: &str, written: Written) -> Result<Meeting> {
+        self.store_or_error()?;
+        let m = self.change_meeting(note_id, |m| (m.written, m.edited) = (Some(written), true));
+        m.map(|m| self.shown(m)).ok_or_else(gone)
+    }
+
+    pub fn delete_meeting_audio(&self, note_id: &str) -> Result<Meeting> {
+        self.store_or_error()?;
+        if self.meetings.words.has(note_id) {
+            return Err(AppError::new("meetingBusy", "The sound is still needed to write down this meeting. Try again when that is done."));
+        }
+        self.drop_sound(note_id).map(|m| self.shown(m)).ok_or_else(gone)
+    }
+
+    /// The meeting, or a part of it, to paste somewhere else.
+    pub fn meeting_markdown(&self, note_id: &str, what: MeetingPart) -> Result<String> {
+        let store = self.store_or_error()?;
+        let meeting = self.get_meeting(note_id)?.ok_or_else(gone)?;
+        let note = store.notes()?.into_iter().find(|n| n.id == note_id).ok_or_else(gone)?;
+        let lines = store.meeting_lines(note_id, 0)?;
+        markdown::markdown(&markdown::Page { note: &note, meeting: &meeting, lines: &lines }, what)
+            .ok_or_else(|| AppError::new("empty", "There is nothing to copy yet."))
+    }
+
+    /// Records two files instead of the microphone and the computer's sound.
+    #[doc(hidden)]
+    pub fn pretend_meetings(&self, pretend: Option<Pretend>) {
+        *self.meetings.pretend.lock() = pretend;
+    }
+
+    // --- behind the commands ---------------------------------------------
+
+    fn meeting_folder(&self, note_id: &str) -> PathBuf {
+        keep::folder(&self.paths.meetings, note_id)
+    }
+
+    fn shown(&self, m: Stored) -> Meeting {
+        let progress = self.meetings.words.progress(&m.note_id);
+        m.shown(progress)
+    }
+
+    /// Changes a meeting in the database and tells the windows.
+    fn change_meeting(&self, note_id: &str, change: impl FnOnce(&mut Stored)) -> Option<Stored> {
+        match self.store()?.change_meeting(note_id, change) {
+            Ok(m) => {
+                self.meetings.show_changed();
+                m
+            }
+            Err(e) => {
+                log::error!("meeting: not saved: {}", e.code);
+                None
+            }
+        }
+    }
+
+    /// Takes a meeting out of everything that works on it, with its sound. When
+    /// this returns, nothing of it is written anywhere any more.
+    fn stop_for_good(&self, note_id: &str) {
+        let folder = self.meeting_folder(note_id);
+        keep::condemn_all(&folder);
+        if self.meetings.ask(PATIENCE, |reply| Message::Drop { note: note_id.into(), reply }).is_none() {
+            log::error!("meeting: the recording did not stop");
+        }
+        self.meetings.words.forget(note_id);
+        keep::erase(&folder);
+    }
+
+    /// Deletes the meeting from the database, and its note if it is empty.
+    fn meeting_discarded(&self, note_id: &str) {
+        let Some(store) = self.store() else { return };
+        match store.discard_meeting(note_id) {
+            Ok(_) => {
+                self.meetings.tell(Shown::Notes);
+                self.meetings.show_changed();
+            }
+            Err(e) => log::error!("meeting: not deleted: {}", e.code),
+        }
+    }
+
+    /// Takes the sound of deleted lines away. Called while nothing is saved.
+    fn silence_meeting(&self, note_id: &str, removed: &Removed) {
+        let folder = self.meeting_folder(note_id);
+        let file = |side| file_of(&folder, side);
+        for (side, from, to) in &removed.stretches {
+            let which = if *side == Side::You { Track::You } else { Track::Them };
+            keep::silence(&file(which), (*from).max(0) as u64, (*to).max(0) as u64);
+        }
+        let Some(from) = removed.from_ms.map(|ms| ms.max(0) as u64) else { return };
+        let end = Instant::now() + PATIENCE;
+        loop {
+            let place = self.meetings.ask(PATIENCE, |reply| Message::Where { note: note_id.into(), reply });
+            match place.unwrap_or(Place::Over) {
+                Place::Busy if Instant::now() < end => std::thread::sleep(Duration::from_millis(50)),
+                Place::At(now) => {
+                    // The tracks write half a second after it was heard. Once
+                    // now, and again when this moment has reached the files.
+                    let arrived = |side| WavFile::open(file(side)).map_or(true, |f| f.duration_ms() >= now);
+                    let both = [Track::You, Track::Them];
+                    both.iter().for_each(|s| keep::silence(&file(*s), from, now));
+                    let end = Instant::now() + Duration::from_secs(3);
+                    while !both.iter().all(|s| arrived(*s)) && Instant::now() < end {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    return both.iter().for_each(|s| keep::silence(&file(*s), from, now));
+                }
+                Place::Busy | Place::Over => {
+                    [Track::You, Track::Them].iter().for_each(|s| keep::cut_off(&file(*s), from));
+                    let from = from as i64;
+                    self.change_meeting(note_id, |m| {
+                        m.duration_ms = m.duration_ms.min(from);
+                        m.missing.retain(|gap| gap.from_ms < from);
+                        m.missing.iter_mut().for_each(|gap| gap.to_ms = gap.to_ms.min(from));
+                    });
+                    return;
+                }
+            }
+        }
+    }
+
+    /// The transcript is complete and saved. Nobody needs the sound any more,
+    /// unless the person wants to keep it (N26).
+    fn meeting_complete(&self, note_id: &str) {
+        log::info!("meeting: written down");
+        let goes = self.settings().meetings.keep_audio_days == 0;
+        self.change_meeting(note_id, |m| (m.status, m.error, m.audio) = (MeetingStatus::Ready, None, m.audio && !goes));
+        if goes {
+            keep::erase(&self.meeting_folder(note_id));
+        }
+    }
+
+    fn meeting_failed(&self, note_id: &str, error: &EngineError) {
+        log::error!("meeting: not written down: {:?}", error.kind());
+        self.change_meeting(note_id, |m| (m.status, m.error) = (MeetingStatus::Failed, Some(error.message().into())));
+    }
+
+    /// Deletes the sound. What was not written down by then is missing for good.
+    fn drop_sound(&self, note_id: &str) -> Option<Stored> {
+        let m = self.change_meeting(note_id, |m| {
+            m.audio = false;
+            if m.status != MeetingStatus::Failed {
+                return;
+            }
+            for side in [Side::You, Side::Them] {
+                let from = m.done(side);
+                if from < m.duration_ms {
+                    m.missing.push(Missing { side, from_ms: from, to_ms: m.duration_ms });
+                }
+            }
+            (m.status, m.error) = (MeetingStatus::Ready, None);
+        })?;
+        keep::erase(&self.meeting_folder(note_id));
+        Some(m)
+    }
+
+    /// Deletes sound that is older than the settings allow.
+    pub(crate) fn tidy_meetings(&self) {
+        let Some(store) = self.store() else { return };
+        let now = crate::session::runner::unix_ms() as i64;
+        let wanted = i64::from(self.settings().meetings.keep_audio_days);
+        for m in store.meetings().unwrap_or_default().into_iter().filter(|m| m.audio && !self.meetings.words.has(&m.note_id)) {
+            let days = match m.status {
+                MeetingStatus::Recording | MeetingStatus::Transcribing => continue,
+                MeetingStatus::Failed => KEEP_FAILED,
+                _ => wanted,
+            };
+            if days == 0 || now >= m.started_at + m.duration_ms + days * DAY_MS {
+                self.drop_sound(&m.note_id);
+            }
+        }
+    }
+
+    /// What was said, with the person's own spellings and without "um" (N20).
+    /// `None` if nothing is left.
+    fn meeting_text(&self, heard: &str, settings: &Settings) -> Option<String> {
+        let mut options = self.clean_options(settings, Category::Other, false);
+        options.snippets.clear();
+        options.tone = uttered_text::Tone::Formal;
+        options.cleanup = uttered_text::Cleanup {
+            level: uttered_text::Level::Light,
+            remove_fillers: true,
+            backtrack: false,
+            lists: false,
+            spoken_punctuation: false,
+            numbers: false,
+            press_enter_command: false,
+        };
+        let text = uttered_text::clean(heard, &options).text;
+        text.chars().any(char::is_alphanumeric).then_some(text)
+    }
+}

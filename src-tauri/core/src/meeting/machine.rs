@@ -106,8 +106,6 @@ pub enum Event {
     Behind(bool),
     /// The last words of an earlier recording are still to come, or not any more.
     Finishing(Option<Rest>),
-    /// Time passed.
-    Tick,
 }
 
 #[derive(Debug, Clone, PartialEq)]

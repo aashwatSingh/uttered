@@ -186,7 +186,12 @@ impl Ports for Pipeline {
     fn run(&mut self, effect: Effect) {
         let core = self.core.clone();
         match effect {
-            Effect::Open { id, mode } => core.open(id, mode),
+            Effect::Open { id, mode } => {
+                // First of all: opening takes a while, and a meeting must not
+                // hear any of this (N14).
+                core.meetings.dictation(true);
+                core.open(id, mode);
+            }
             Effect::Retarget { id, mode } => {
                 core.records.with(id, |r| r.mode = Some(mode));
                 if mode == Mode::Command {
@@ -240,7 +245,11 @@ impl Ports for Pipeline {
             Effect::CancelKey(on) => core.keyboard_session(on),
             Effect::SoundStart => core.sound(Sound::Start),
             Effect::SoundStop => core.sound(Sound::Stop),
-            Effect::Recording(on) => core.media(on),
+            Effect::Recording(on) => {
+                core.meetings.dictation(on);
+                core.media(on);
+            }
+            Effect::Busy(on) => core.meetings.busy(on),
             Effect::KeysInUse(on) => core.keys_in_use.store(on, SeqCst),
             Effect::PasteLast => spawn("paste last", move || core.paste_last()),
             Effect::CheckHeld(slot) => {
@@ -395,7 +404,7 @@ impl Core {
         }
     }
 
-    fn hints(&self, settings: &Settings) -> Hints {
+    pub(crate) fn hints(&self, settings: &Settings) -> Hints {
         let words = self.store().and_then(|s| s.dictionary().ok()).unwrap_or_default();
         Hints {
             words: words.into_iter().map(|w| w.word).take(200).collect(),
@@ -1171,7 +1180,8 @@ impl Core {
 
     fn sound(&self, s: Sound) {
         let settings = self.settings();
-        if settings.sounds {
+        // The sound would be in the recording of the meeting (N12).
+        if settings.sounds && !self.meetings.is_recording() {
             let quiet = settings.quiet_in_calls;
             tone::play(s, settings.sound_volume as f32, move || quiet && crate::call::in_call());
         }

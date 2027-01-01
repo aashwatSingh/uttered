@@ -12,8 +12,7 @@ pub mod linux;
 mod loan;
 pub mod logfile;
 mod media;
-#[allow(dead_code)] // Until the thread around it is there.
-mod meeting;
+pub mod meeting;
 mod mic;
 pub mod model;
 pub mod models;

@@ -58,7 +58,6 @@ impl Room {
                 }
             }
             self.send(Event::Ears { you: self.you, them: self.them });
-            self.send(Event::Tick);
         }
     }
 
@@ -340,10 +339,10 @@ fn a_night_in_a_pause_ends_it() {
     r.pass(MINUTE);
     r.send(Event::Pause);
     r.now.ms += LONG_SLEEP;
-    r.send(Event::Tick);
+    r.send(Event::Behind(false));
     assert!(r.ended().is_none());
     r.now.ms += LONG_SLEEP + 1;
-    r.send(Event::Tick);
+    r.send(Event::Behind(false));
     assert_eq!(r.ended(), Some((MINUTE, Ended::Asleep, vec![])));
 }
 
@@ -499,7 +498,6 @@ fn the_windows_hear_only_of_changes() {
         r.now.unix += 100;
         r.now.at += 100;
         r.send(Event::Ears { you: SPEAKS, them: QUIET });
-        r.send(Event::Tick);
     }
     let shown = r.fx.iter().filter(|e| matches!(e, Effect::Show(_))).count();
     assert!((10..=11).contains(&shown), "{shown}");
@@ -519,7 +517,7 @@ fn any_order_of_events_closes_what_it_opened() {
         (0u64..4_000_000).prop_map(|at| Event::Lost { side: Side::You, at }),
         (0u64..4_000_000, 0u64..9_000).prop_map(|(from, n)| Event::Gap { side: Side::Them, from, to: from + n }),
         (0u64..600_000).prop_map(|lasted| Event::Slept { at: 5, lasted }),
-        Just(Event::Ears { you: SPEAKS, them: DEAD }), Just(Event::Tick),
+        Just(Event::Ears { you: SPEAKS, them: DEAD }), Just(Event::Behind(true)),
     ];
     proptest!(|(events in proptest::collection::vec((event, 0u64..400_000), 1..80))| {
         let mut m = Machine::default();

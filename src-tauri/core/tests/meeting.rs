@@ -1,0 +1,800 @@
+//! Whole meetings through the real core: the tracks, the files, the cutting,
+//! the database and the threads are real. Both sides play a file, and the
+//! recogniser writes a word for every quarter of a second in which there is
+//! sound, so that what is silent leaves no word.
+
+use parking_lot::Mutex;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use uttered_core::app::{Core, Options, Paths, Ui};
+use uttered_core::desktop::*;
+use uttered_core::meeting::Pretend;
+use uttered_core::model::*;
+use uttered_core::session::{Event, Slot};
+use uttered_engine::{
+    read_wav, EngineError, ErrorKind, Hints, Recognizer, Transcriber, Transcript, WavSource, Word, SAMPLE_RATE,
+};
+
+const S: usize = SAMPLE_RATE as usize;
+/// A word for each of these.
+const STEP: usize = S / 4;
+
+/// What the pretended model does.
+#[derive(Default)]
+struct Model {
+    /// Milliseconds for each piece.
+    slow: AtomicU32,
+    /// It fails on every piece.
+    fails: AtomicBool,
+    /// It fails on the piece that comes as this one, whenever that is tried.
+    bad: AtomicU32,
+    /// The sound of each piece so far.
+    pieces: Mutex<Vec<u64>>,
+    /// It cannot be loaded.
+    missing: AtomicBool,
+    loads: AtomicU32,
+    /// Pieces begun.
+    begun: AtomicU32,
+    /// "Them" and "you" say the same, as with loudspeakers.
+    same: AtomicBool,
+    /// Said with every piece.
+    says: Mutex<String>,
+}
+
+struct Writes(Arc<Model>);
+
+impl Recognizer for Writes {
+    fn transcribe(&mut self, _: &[f32], _: &Hints) -> Result<Transcript, EngineError> {
+        Ok(Transcript::default())
+    }
+
+    fn transcribe_timed(&mut self, pcm: &[f32], _: &Hints) -> Result<Vec<Word>, EngineError> {
+        let m = &self.0;
+        m.begun.fetch_add(1, SeqCst);
+        std::thread::sleep(Duration::from_millis(m.slow.load(SeqCst).into()));
+        if m.fails.load(SeqCst) {
+            return Err(EngineError::new(ErrorKind::ModelFailed, "It broke."));
+        }
+        let sound = pcm.iter().fold(0u64, |h, s| h.wrapping_mul(31).wrapping_add(s.to_bits().into()));
+        let number = {
+            let mut all = m.pieces.lock();
+            let known = all.iter().position(|p| *p == sound);
+            known.unwrap_or_else(|| {
+                all.push(sound);
+                all.len() - 1
+            }) + 1
+        };
+        if number == m.bad.load(SeqCst) as usize {
+            return Err(EngineError::new(ErrorKind::Internal, "A bad piece."));
+        }
+        // A twentieth of the loudest.
+        let loud = pcm.iter().map(|s| s.abs()).fold(0.0, f32::max) * 0.05;
+        // "Them" is recorded with an offset, so the sound itself says who it is.
+        let mean = |w: &[f32]| w.iter().sum::<f32>() / w.len() as f32;
+        let who = if m.same.load(SeqCst) || mean(pcm) < loud { "mine" } else { "theirs" };
+        let said = m.says.lock().clone();
+        let words = pcm
+            .chunks(STEP)
+            .enumerate()
+            .filter(|(_, w)| w.iter().any(|s| (s - mean(w)).abs() > loud))
+            .map(|(i, _)| {
+                let at_ms = (i * STEP * 1000 / S) as u64;
+                Word { text: if said.is_empty() { format!("{who}{}", i % 7) } else { said.clone() }, at_ms, end_ms: at_ms + 200 }
+            })
+            .collect();
+        Ok(words)
+    }
+}
+
+struct NoText;
+
+impl Recognizer for NoText {
+    fn transcribe(&mut self, _: &[f32], _: &Hints) -> Result<Transcript, EngineError> {
+        Ok(Transcript { text: "hello there".into(), ..Default::default() })
+    }
+}
+
+#[derive(Default)]
+struct Room {
+    pasted: Mutex<Vec<String>>,
+}
+
+impl Desktop for Room {
+    fn watch_keys(&self, _: KeysInUse) {}
+    fn front(&self) -> Option<FrontApp> {
+        Some(FrontApp { id: "notepad".into(), window: 7, ..Default::default() })
+    }
+    fn field(&self, _: Duration) -> Option<Field> {
+        Some(Field::default())
+    }
+    fn paste(&self, text: &str, _: PasteOptions) -> Result<(), PasteError> {
+        self.pasted.lock().push(text.into());
+        Ok(())
+    }
+    fn press_enter(&self) -> Result<(), PasteError> {
+        Ok(())
+    }
+    fn selection(&self, _: &FrontApp, _: bool) -> Result<String, PasteError> {
+        Ok(String::new())
+    }
+    fn copy(&self, _: &str) -> Result<(), PasteError> {
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Seen {
+    meetings: Mutex<Vec<MeetingState>>,
+    lines: Mutex<Vec<MeetingLines>>,
+    levels: AtomicU64,
+    loudest: Mutex<MeetingLevel>,
+    dictation: Mutex<Vec<SessionState>>,
+}
+
+impl Ui for Seen {
+    fn session(&self, s: &SessionState) {
+        self.dictation.lock().push(s.clone());
+    }
+    fn level(&self, _: &uttered_engine::Level) {}
+    fn partial(&self, _: &str) {}
+    fn history_changed(&self) {}
+    fn settings_changed(&self, _: &Settings) {}
+    fn shortcut_captured(&self, _: &str) {}
+    fn meeting(&self, s: &MeetingState) {
+        self.meetings.lock().push(s.clone());
+    }
+    fn meeting_level(&self, l: &MeetingLevel) {
+        self.levels.fetch_add(1, SeqCst);
+        let mut top = self.loudest.lock();
+        *top = MeetingLevel { you: top.you.max(l.you), them: top.them.max(l.them) };
+    }
+    fn meeting_lines(&self, l: &MeetingLines) {
+        self.lines.lock().push(l.clone());
+    }
+}
+
+/// Speech at these seconds, three seconds each, in a file that long.
+fn track(path: &Path, at: &[f64], seconds: f64, offset: f32) {
+    let speech = read_wav(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/engine/tests/data/speech.wav")).unwrap();
+    let mut pcm = vec![0.0f32; (seconds * S as f64) as usize];
+    for at in at {
+        let from = (at * S as f64) as usize;
+        for (i, s) in speech.iter().enumerate() {
+            pcm[from + i] = s * 0.8 + offset;
+        }
+    }
+    let data = pcm.len() as u32 * 2;
+    let mut out = Vec::with_capacity(44 + data as usize);
+    out.extend(b"RIFF");
+    out.extend((data + 36).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    out.extend([1, 0, 1, 0]);
+    out.extend((S as u32).to_le_bytes());
+    out.extend((S as u32 * 2).to_le_bytes());
+    out.extend([2, 0, 16, 0]);
+    out.extend(b"data");
+    out.extend(data.to_le_bytes());
+    for s in pcm {
+        out.extend(((s * 32_767.0) as i16).to_le_bytes());
+    }
+    std::fs::write(path, out).unwrap();
+}
+
+struct Stage {
+    core: Arc<Core>,
+    room: Arc<Room>,
+    seen: Arc<Seen>,
+    model: Arc<Model>,
+    dir: Arc<tempfile::TempDir>,
+    /// Of each meeting: how much was recorded when it began to play.
+    late: Mutex<HashMap<String, u64>>,
+    /// The meeting that started last, or is looked at.
+    note: Mutex<String>,
+}
+
+/// You speak at 1, 11 and 21 seconds, they at 6, 16 and 26.
+const YOU: [f64; 3] = [1.0, 11.0, 21.0];
+const THEM: [f64; 3] = [6.0, 16.0, 26.0];
+const LONG: f64 = 30.0;
+
+fn stage() -> Stage {
+    stage_in(Arc::new(tempfile::tempdir().unwrap()), 8.0, &YOU, &THEM, LONG)
+}
+
+fn stage_at(speed: f64) -> Stage {
+    stage_in(Arc::new(tempfile::tempdir().unwrap()), speed, &YOU, &THEM, LONG)
+}
+
+fn stage_in(dir: Arc<tempfile::TempDir>, speed: f64, you: &[f64], them: &[f64], seconds: f64) -> Stage {
+    uttered_core::keychain::use_memory_only();
+    let sound = dir.path().join("sound");
+    std::fs::create_dir_all(&sound).unwrap();
+    let (a, b) = (sound.join("a.wav"), sound.join("b.wav"));
+    track(&a, you, seconds, 0.0);
+    track(&b, them, seconds, 0.1);
+    let (room, seen, model) = (Arc::<Room>::default(), Arc::<Seen>::default(), Arc::<Model>::default());
+    let speech = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/engine/tests/data/speech.wav");
+    let options = Options {
+        desktop: room.clone(),
+        fake_audio: Arc::new(move || Some(Box::new(WavSource::new(&speech, 1.0).unwrap()) as _)),
+        keyboard: false,
+    };
+    let core = Core::start(Paths::in_folder(&dir.path().join("data")), seen.clone(), options).unwrap();
+    core.models.preload(Transcriber::new(Box::new(NoText)).unwrap());
+    let theirs = model.clone();
+    core.models.pretend_second(move || {
+        theirs.loads.fetch_add(1, SeqCst);
+        assert!(!theirs.missing.load(SeqCst), "the model cannot be loaded");
+        Box::new(Writes(theirs.clone()))
+    });
+    core.pretend_meetings(Some(Pretend { you: a, them: b, speed }));
+    core.update_settings(&serde_json::json!({ "sounds": false })).unwrap();
+    Stage { core, room, seen, model, dir, late: Mutex::default(), note: Mutex::default() }
+}
+
+fn until(what: &str, f: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(40);
+    while !f() {
+        assert!(Instant::now() < end, "never {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+impl Stage {
+    fn start(&self) -> String {
+        let id = self.core.start_meeting(None).unwrap();
+        self.started(&id);
+        id
+    }
+
+    fn started(&self, id: &str) {
+        let MeetingState::Recording { recorded_ms, .. } = self.core.meeting_state() else { panic!("it does not record") };
+        self.late.lock().insert(id.into(), recorded_ms);
+        *self.note.lock() = id.into();
+    }
+
+    /// Waits until the files have played for so long.
+    fn record(&self, ms: u64) {
+        let ms = ms + self.late.lock().get(&*self.note.lock()).copied().unwrap_or(0);
+        until("recorded", || match self.core.meeting_state() {
+            MeetingState::Recording { recorded_ms, .. } => recorded_ms >= ms,
+            other => panic!("it stopped: {other:?}"),
+        });
+    }
+
+    fn finish(&self, note: &str) -> Meeting {
+        self.core.stop_meeting();
+        self.written(note)
+    }
+
+    fn written(&self, note: &str) -> Meeting {
+        until("written down", || matches!(self.core.get_meeting(note).unwrap().unwrap().status, MeetingStatus::Ready | MeetingStatus::Failed));
+        self.core.get_meeting(note).unwrap().unwrap()
+    }
+
+    fn lines(&self, note: &str) -> Vec<Line> {
+        self.core.get_meeting_lines(note, 0).unwrap()
+    }
+
+    fn said(&self, note: &str, side: LineSide) -> Vec<Line> {
+        self.lines(note).into_iter().filter(|l| l.side == side).collect()
+    }
+
+    fn folder(&self, note: &str) -> PathBuf {
+        self.dir.path().join("data/meetings").join(note)
+    }
+
+    fn sound(&self, note: &str, side: &str) -> Vec<f32> {
+        read_wav(self.folder(note).join(format!("{side}.wav"))).unwrap()
+    }
+
+    fn keep_sound(&self) {
+        self.core.update_settings(&serde_json::json!({ "meetings": { "keepAudioDays": 7 } })).unwrap();
+    }
+
+    fn notes(&self) -> Vec<Note> {
+        self.core.store().unwrap().notes().unwrap()
+    }
+}
+
+impl Stage {
+    /// The files play from the moment the devices are open. In a fast test that
+    /// is seconds of the recording later.
+    fn late(&self, note: &str) -> u64 {
+        // After a new start nobody knows, but you always speak first.
+        let first = || self.said(note, LineSide::You).iter().map(|l| l.start_ms).min().unwrap() as u64 - 1_000;
+        self.late.lock().get(note).copied().unwrap_or_else(first)
+    }
+
+    /// How exact the times are is tested in the engine. Here they are 5 s apart.
+    fn is_at(&self, l: &Line, second: f64) -> bool {
+        let off = (l.start_ms as f64 - self.late(&self.note.lock()) as f64) / 1000.0 - second;
+        off.abs() < 2.0 && l.end_ms - l.start_ms < 4_500
+    }
+
+    /// This side speaks at each of these seconds and at no other.
+    fn check(&self, note: &str, side: LineSide, at: &[f64]) {
+        *self.note.lock() = note.into();
+        let lines = self.said(note, side);
+        assert!(lines.iter().all(|l| at.iter().any(|a| self.is_at(l, *a))), "{side:?} at another time than {at:?}: {lines:?}");
+        for want in at {
+            assert!(lines.iter().any(|l| self.is_at(l, *want)), "nothing of {side:?} at {want} s: {lines:?}");
+        }
+    }
+}
+
+fn loudest(pcm: &[f32], from_ms: u64, to_ms: u64) -> f32 {
+    let at = |ms: u64| (ms as usize * S / 1000).min(pcm.len());
+    pcm[at(from_ms)..at(to_ms)].iter().fold(0.0, |a, s| a.max(s.abs()))
+}
+
+#[test]
+fn both_sides_become_lines_with_their_times() {
+    let s = stage();
+    let id = s.start();
+    assert!(s.notes()[0].title.starts_with("Meeting ") && s.notes()[0].id == id);
+    s.record(LONG as u64 * 1000);
+    until("live words", || !s.lines(&id).is_empty());
+    assert!(matches!(s.core.meeting_state(), MeetingState::Recording { .. }), "they come while it records");
+    let m = s.finish(&id);
+    assert_eq!((m.status, m.ended, m.error.clone(), m.speakers), (MeetingStatus::Ready, Some(Ended::Stopped), None, false));
+    assert!((29_900..45_000).contains(&m.duration_ms), "{}", m.duration_ms);
+    let (you, them) = (s.said(&id, LineSide::You), s.said(&id, LineSide::Them));
+    assert!(you.iter().all(|l| l.text.contains("ine")) && them.iter().all(|l| l.text.contains("heirs")), "{you:?} {them:?}");
+    s.check(&id, LineSide::You, &YOU);
+    s.check(&id, LineSide::Them, &THEM);
+    assert!(m.missing.is_empty(), "{:?}", m.missing);
+    // N26: nobody needs the sound any more.
+    assert!(!m.has_audio);
+    until("without its sound", || !s.folder(&id).exists());
+    until("idle", || s.core.meeting_state() == MeetingState::Idle);
+    let kinds: Vec<String> = s.seen.meetings.lock().iter().map(|m| serde_json::to_value(m).unwrap()["kind"].as_str().unwrap().into()).collect();
+    let mut order = kinds.clone();
+    order.dedup();
+    assert_eq!(order, ["starting", "recording", "finishing", "idle"]);
+    assert!(s.seen.levels.load(SeqCst) > 10);
+    let top = *s.seen.loudest.lock();
+    assert!(top.you > 0.2 && top.them > 0.2, "{top:?}");
+    // Every line was announced.
+    let told = s.seen.lines.lock().iter().map(|l| l.after).min().unwrap();
+    assert_eq!(told, 0);
+}
+
+/// N14. The password is said between 11 and 14 seconds.
+#[test]
+fn what_is_dictated_is_neither_heard_nor_kept() {
+    let s = stage_at(2.0);
+    s.keep_sound();
+    let id = s.start();
+    s.record(10_000);
+    s.core.session().send(Event::Press(Slot::Hold));
+    s.record(15_000);
+    s.core.session().send(Event::Release(Slot::Hold));
+    s.record(25_000);
+    let m = s.finish(&id);
+    assert_eq!(m.status, MeetingStatus::Ready);
+    s.check(&id, LineSide::You, &[1.0, 21.0]);
+    s.check(&id, LineSide::Them, &[6.0, 16.0]);
+    let (you, late) = (s.sound(&id, "you"), s.late(&id));
+    assert!(loudest(&you, 1_000 + late, 4_000 + late) > 0.1 && loudest(&you, 21_000 + late, 24_000 + late) > 0.1, "there is sound in the file");
+    assert_eq!(loudest(&you, 10_500 + late, 15_000 + late), 0.0, "the dictation is on the disk");
+    let marks = s.said(&id, LineSide::Mark);
+    assert_eq!((marks.len(), marks[0].text.as_str()), (1, "dictated"));
+    assert!((9_500..12_500).contains(&(marks[0].start_ms - late as i64)), "{marks:?}");
+    until("inserted", || !s.room.pasted.lock().is_empty());
+    assert!(s.room.pasted.lock()[0].contains("Hello there"), "and the dictation works as always: {:?}", s.room.pasted.lock());
+}
+
+/// N15: dictation has the processor for itself.
+#[test]
+fn no_piece_begins_during_a_dictation() {
+    let s = stage();
+    s.model.slow.store(120, SeqCst);
+    let id = s.start();
+    s.record(3_000);
+    s.core.session().send(Event::Press(Slot::Hold));
+    std::thread::sleep(Duration::from_millis(300));
+    let before = s.model.begun.load(SeqCst);
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert!(matches!(s.core.meeting_state(), MeetingState::Recording { dictating: true, recorded_ms, .. } if recorded_ms > 10_000 + s.late(&id)));
+    assert_eq!(s.model.begun.load(SeqCst), before);
+    s.core.session().send(Event::Release(Slot::Hold));
+    let m = s.finish(&id);
+    assert_eq!(m.status, MeetingStatus::Ready);
+    assert!(s.model.begun.load(SeqCst) > before);
+}
+
+/// N6, with a program that really dies.
+#[test]
+fn after_a_crash_the_rest_is_written_down() {
+    const CHILD: &str = "UTTERED_TEST_CRASH_IN";
+    const NAME: &str = "after_a_crash_the_rest_is_written_down";
+    if let Some(dir) = std::env::var_os(CHILD) {
+        let dir = PathBuf::from(dir);
+        // Never removed by this side: the test wants what is left behind.
+        let s = stage_in(Arc::new(tempfile::Builder::new().disable_cleanup(true).rand_bytes(0).prefix("run").tempdir_in(dir).unwrap()), 2.0, &YOU, &THEM, LONG);
+        s.model.slow.store(150, SeqCst);
+        let id = s.start();
+        s.record(23_500);
+        until("two lines", || s.lines(&id).len() >= 2);
+        std::process::abort();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", NAME]).env(CHILD, dir.path()).output().unwrap();
+    assert!(!out.status.success(), "it should have crashed");
+
+    let run = Arc::new(tempfile::Builder::new().disable_cleanup(true).rand_bytes(0).prefix("back").tempdir_in(dir.path()).unwrap());
+    std::fs::rename(dir.path().join("run/data"), run.path().join("data")).unwrap();
+    let before = {
+        let (store, _) = uttered_core::store::Store::open(&run.path().join("data/uttered.db")).unwrap();
+        let all = store.meetings().unwrap();
+        assert_eq!((all.len(), all[0].status, all[0].ended), (1, MeetingStatus::Recording, None));
+        store.meeting_lines(&all[0].note_id, 0).unwrap()
+    };
+    assert!(!before.is_empty());
+    let s = stage_in(run, 8.0, &YOU, &THEM, LONG);
+    let id = s.core.list_meetings().unwrap()[0].note_id.clone();
+    let m = s.written(&id);
+    assert_eq!((m.status, m.ended), (MeetingStatus::Ready, Some(Ended::CutOff)));
+    // Twice as fast as real time, so this is one second.
+    assert!(m.duration_ms as u64 >= 22_500 + s.late(&id) - 1_000, "more than a second is lost: {}", m.duration_ms);
+    let now = s.lines(&id);
+    assert_eq!(now[..before.len()], before[..], "what was there stays as it was");
+    let mut times: Vec<i64> = now.iter().map(|l| l.start_ms).collect();
+    times.sort();
+    times.dedup();
+    assert_eq!(times.len(), now.len(), "nothing is there twice: {now:?}");
+    s.check(&id, LineSide::Them, &THEM[..2]);
+    s.check(&id, LineSide::You, &YOU[..s.said(&id, LineSide::You).len()]);
+    until("without its sound", || !s.folder(&id).exists());
+}
+
+/// N26a, the strict half: nothing that was said after that moment is left.
+fn check_gone_after(s: &Stage, id: &str, ms: i64) {
+    let after: Vec<Line> = s.lines(id).into_iter().filter(|l| l.start_ms >= ms).collect();
+    assert!(after.is_empty(), "{after:?}");
+    for side in ["you", "them"] {
+        assert!(loudest(&s.sound(id, side), ms as u64, u64::MAX / 32_000) == 0.0, "{side} still has sound");
+    }
+    assert!(s.core.get_meeting(id).unwrap().unwrap().written.is_none());
+}
+
+#[test]
+fn deleting_from_a_line_to_the_end_leaves_nothing_of_it_anywhere() {
+    let s = stage();
+    s.keep_sound();
+    // Slow, so that pieces wait and one is being recognised.
+    s.model.slow.store(700, SeqCst);
+    let id = s.start();
+    s.record(28_000);
+    s.core.stop_meeting();
+    until("two lines", || s.said(&id, LineSide::You).len() + s.said(&id, LineSide::Them).len() >= 2);
+    s.core.save_written(&id, Written { summary: vec!["A secret.".into()], ..Default::default() }).unwrap();
+    let first = s.lines(&id).into_iter().find(|l| l.start_ms as u64 > 5_000 + s.late(&id)).unwrap();
+    let begun = s.model.begun.load(SeqCst);
+    until("another piece under way", || s.model.begun.load(SeqCst) > begun);
+    let m = s.core.delete_meeting_lines(&id, first.n, None).unwrap();
+    assert_eq!(m.duration_ms, first.start_ms);
+    check_gone_after(&s, &id, first.start_ms);
+    let m = s.written(&id);
+    assert_eq!(m.status, MeetingStatus::Ready);
+    std::thread::sleep(Duration::from_millis(900));
+    check_gone_after(&s, &id, first.start_ms);
+    s.check(&id, LineSide::You, &YOU[..1]);
+    assert_eq!(s.seen.lines.lock().last().map(|l| l.after < first.n), Some(true));
+}
+
+#[test]
+fn deleting_to_the_end_works_while_it_records_and_the_rest_goes_on() {
+    let s = stage_at(3.0);
+    s.keep_sound();
+    let id = s.start();
+    until("their line", || s.said(&id, LineSide::Them).iter().any(|l| l.start_ms as u64 > 5_000 + s.late(&id)));
+    let first = s.said(&id, LineSide::Them).into_iter().find(|l| l.start_ms as u64 > 5_000 + s.late(&id)).unwrap();
+    // In the middle of your second sentence, so that it is still on its way.
+    s.record(12_500);
+    s.core.delete_meeting_lines(&id, first.n, None).unwrap();
+    let MeetingState::Recording { recorded_ms: now, .. } = s.core.meeting_state() else { panic!() };
+    s.record(24_500);
+    let m = s.finish(&id);
+    assert_eq!(m.status, MeetingStatus::Ready);
+    let between: Vec<Line> = s.lines(&id).into_iter().filter(|l| l.start_ms >= first.start_ms && (l.start_ms as u64) < 12_000 + s.late(&id)).collect();
+    assert!(between.is_empty(), "{between:?}");
+    for side in ["you", "them"] {
+        assert_eq!(loudest(&s.sound(&id, side), first.start_ms as u64, 12_400 + s.late(&id)), 0.0, "{side}");
+    }
+    assert!(now >= 12_000 + s.late(&id));
+    assert!(s.said(&id, LineSide::You).iter().any(|l| s.is_at(l, 21.0)), "what came later is there");
+    assert!(s.said(&id, LineSide::Them).iter().any(|l| s.is_at(l, 16.0)));
+}
+
+#[test]
+fn deleting_one_line_silences_its_sound_and_no_other() {
+    let s = stage();
+    s.keep_sound();
+    let id = s.start();
+    s.record(20_000);
+    s.finish(&id);
+    let [line, other] = &s.said(&id, LineSide::Them)[..] else { panic!("{:?}", s.lines(&id)) };
+    let own = s.said(&id, LineSide::You).remove(0);
+    s.core.delete_meeting_lines(&id, line.n, Some(line.n)).unwrap();
+    assert!(s.lines(&id).iter().all(|l| l.n != line.n));
+    let them = s.sound(&id, "them");
+    assert_eq!(loudest(&them, line.start_ms as u64, line.end_ms as u64), 0.0);
+    assert!(loudest(&them, other.start_ms as u64, other.end_ms as u64) > 0.1);
+    assert!(loudest(&s.sound(&id, "you"), own.start_ms as u64, own.end_ms as u64) > 0.1);
+}
+
+#[test]
+fn a_model_that_fails_costs_no_sound_and_can_be_tried_again() {
+    let s = stage();
+    s.model.fails.store(true, SeqCst);
+    let id = s.start();
+    s.record(15_000);
+    let m = s.finish(&id);
+    assert_eq!(m.status, MeetingStatus::Failed);
+    assert!(m.error.is_some() && m.has_audio && s.folder(&id).join("them.wav").is_file());
+    assert!(m.missing.is_empty(), "nothing is given up yet: {:?}", m.missing);
+    // A day later it is still there, and trying again works.
+    s.core.update_settings(&serde_json::json!({ "meetings": { "keepAudioDays": 7 } })).unwrap();
+    s.core.update_settings(&serde_json::json!({ "meetings": { "keepAudioDays": 0 } })).unwrap();
+    assert!(s.core.get_meeting(&id).unwrap().unwrap().has_audio);
+    s.model.fails.store(false, SeqCst);
+    s.core.write_meeting(&id).unwrap();
+    let m = s.written(&id);
+    assert_eq!((m.status, m.error.clone(), m.has_audio), (MeetingStatus::Ready, None, false));
+    s.check(&id, LineSide::You, &YOU[..2]);
+}
+
+#[test]
+fn a_model_that_cannot_be_loaded_does_not_stop_the_recording() {
+    let s = stage();
+    s.model.missing.store(true, SeqCst);
+    let id = s.start();
+    s.record(9_000);
+    s.model.missing.store(false, SeqCst);
+    let m = s.finish(&id);
+    assert_eq!(m.status, MeetingStatus::Ready, "after the end it is tried again");
+    s.check(&id, LineSide::You, &YOU[..1]);
+}
+
+/// One slow or broken part must never lose the others.
+#[test]
+fn one_bad_piece_loses_only_itself() {
+    let s = stage();
+    // You at 1, they at 6, and then you at 11.
+    s.model.bad.store(3, SeqCst);
+    let id = s.start();
+    s.record(LONG as u64 * 1000);
+    let m = s.finish(&id);
+    assert_eq!((m.status, m.missing.len()), (MeetingStatus::Ready, 1), "{m:?}");
+    let gap = m.missing[0];
+    assert_eq!(gap.side, Side::You);
+    assert!((9_000..12_500).contains(&(gap.from_ms - s.late(&id) as i64)) && gap.to_ms > gap.from_ms + 2_000, "{gap:?}");
+    s.check(&id, LineSide::You, &[1.0, 21.0]);
+    s.check(&id, LineSide::Them, &THEM);
+}
+
+/// N1.
+#[test]
+fn a_second_meeting_starts_while_the_first_is_being_finished() {
+    let s = stage();
+    s.model.slow.store(400, SeqCst);
+    let first = s.start();
+    assert_eq!(s.core.start_meeting(None).unwrap_err().code, "meetingBusy");
+    s.record(28_000);
+    s.core.stop_meeting();
+    until("closed", || matches!(s.core.meeting_state(), MeetingState::Finishing { .. }));
+    let end = Instant::now() + Duration::from_secs(5);
+    let second = loop {
+        match s.core.start_meeting(None) {
+            Ok(id) => {
+                s.started(&id);
+                break id;
+            }
+            Err(e) => assert!(e.code == "meetingBusy" && Instant::now() < end, "{e}"),
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_ne!(s.core.get_meeting(&first).unwrap().unwrap().status, MeetingStatus::Ready, "too early for this test");
+    s.record(9_000);
+    s.core.stop_meeting();
+    let (a, b) = (s.written(&first), s.written(&second));
+    assert_eq!((a.status, b.status), (MeetingStatus::Ready, MeetingStatus::Ready));
+    s.check(&first, LineSide::Them, &THEM);
+    s.check(&first, LineSide::You, &YOU);
+    s.check(&second, LineSide::You, &YOU[..1]);
+}
+
+/// N27 and N27a.
+#[test]
+fn deleting_the_note_of_a_running_meeting_stops_it_and_leaves_nothing() {
+    let s = stage();
+    let id = s.start();
+    s.record(7_000);
+    assert!(s.folder(&id).join("you.wav").is_file());
+    assert!(s.core.delete_note(&id).unwrap().is_empty());
+    assert!(!s.folder(&id).exists());
+    assert!(s.core.get_meeting(&id).unwrap().is_none() && s.lines(&id).is_empty());
+    until("idle", || s.core.meeting_state() == MeetingState::Idle);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(s.lines(&id).is_empty() && s.core.list_meetings().unwrap().is_empty());
+    let again = s.start();
+    s.record(2_000);
+    s.core.discard_meeting(&again).unwrap();
+    assert!(s.notes().is_empty() && !s.folder(&again).exists());
+}
+
+#[test]
+fn discarding_keeps_a_note_with_something_in_it() {
+    let s = stage();
+    let id = s.start();
+    let note = Note { body: "Ask for the price".into(), ..s.notes().remove(0) };
+    s.core.store().unwrap().save_note(note).unwrap();
+    s.record(2_000);
+    s.core.discard_meeting(&id).unwrap();
+    assert_eq!(s.notes()[0].body, "Ask for the price");
+    assert!(s.core.get_meeting(&id).unwrap().is_none() && !s.folder(&id).exists());
+    // And it can have a meeting again.
+    assert_eq!(s.core.start_meeting(Some(&id)).unwrap(), id);
+    s.started(&id);
+    s.record(1_000);
+    s.finish(&id);
+}
+
+/// N27a.
+#[test]
+fn the_model_in_use_can_be_neither_changed_nor_deleted() {
+    let s = stage();
+    let id = s.start();
+    let other = serde_json::json!({ "modelId": "parakeet-small" });
+    assert_eq!(s.core.update_settings(&other).unwrap_err().code, "meetingBusy");
+    assert_eq!(s.core.models.delete("test").unwrap_err().code, "meetingBusy");
+    s.core.update_settings(&serde_json::json!({ "theme": "dark" })).unwrap();
+    s.record(3_000);
+    s.finish(&id);
+    until("let go", || s.core.update_settings(&other).is_ok());
+}
+
+/// N27a: a clean end of the program, and the next start.
+#[test]
+fn closing_uttered_keeps_the_recording_for_the_next_start() {
+    let s = stage();
+    s.model.slow.store(300, SeqCst);
+    let id = s.start();
+    s.record(20_000);
+    let began = Instant::now();
+    s.core.shut_down();
+    assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
+    let m = s.core.get_meeting(&id).unwrap().unwrap();
+    assert_eq!((m.status, m.ended), (MeetingStatus::Transcribing, Some(Ended::CutOff)));
+    let s = stage_in(s.dir.clone(), 8.0, &YOU, &THEM, LONG);
+    let m = s.written(&id);
+    assert_eq!((m.status, m.ended), (MeetingStatus::Ready, Some(Ended::CutOff)));
+    s.check(&id, LineSide::You, &YOU[..2]);
+    s.check(&id, LineSide::Them, &THEM[..2]);
+}
+
+/// N18 and N19: the microphone hears the loudspeakers. From files that were
+/// left behind, because two devices never open at exactly the same moment.
+#[test]
+fn echoes_are_hidden_once_they_are_proven_and_then_all_of_them() {
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let data = dir.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let id = {
+        let (store, _) = uttered_core::store::Store::open(&data.join("uttered.db")).unwrap();
+        store.create_meeting(None, 1_798_000_000_000).unwrap()
+    };
+    let folder = data.join("meetings").join(&id);
+    std::fs::create_dir_all(&folder).unwrap();
+    // At 26 seconds only you say something.
+    track(&folder.join("them.wav"), &[1.0, 6.0, 11.0, 16.0, 21.0], LONG, 0.0);
+    track(&folder.join("you.wav"), &[1.1, 6.1, 11.1, 16.1, 21.1, 26.0], LONG, 0.0);
+    let s = stage_in(dir, 8.0, &YOU, &THEM, LONG);
+    s.model.same.store(true, SeqCst);
+    let m = s.written(&id);
+    assert_eq!((m.status, m.speakers, m.ended), (MeetingStatus::Ready, true, Some(Ended::CutOff)));
+    let you = s.said(&id, LineSide::You);
+    let echo = |l: &Line| (l.echo, l.start_ms < 25_000);
+    assert!(you.len() == 6 && you.iter().all(|l| echo(l).0 == echo(l).1), "{you:?}");
+    assert!(s.said(&id, LineSide::Them).iter().all(|l| !l.echo));
+    assert!(s.seen.lines.lock().iter().filter(|l| l.after == 0).count() >= 2, "the windows read all lines again");
+    let text = s.core.meeting_markdown(&id, MeetingPart::Transcript).unwrap();
+    assert_eq!((text.matches("**Them**").count(), text.matches("**You**").count()), (5, 1), "{text}");
+}
+
+/// N10 and N20.
+#[test]
+fn a_pause_is_not_recorded_and_the_dictionary_applies() {
+    let s = stage();
+    let word = |w: &str, h: &str| DictionaryEntry { id: "".into(), word: w.into(), sounds_like: vec![h.into()], starred: false, source: Source::Manual, created_at: 0 };
+    s.core.store().unwrap().save_dictionary(word("Zoë", "zoey")).unwrap();
+    *s.model.says.lock() = "um I think zoey will send it".into();
+    let id = s.start();
+    s.record(5_000);
+    s.core.pause_meeting();
+    until("paused", || matches!(s.core.meeting_state(), MeetingState::Recording { paused: true, .. }));
+    std::thread::sleep(Duration::from_millis(1_500));
+    let MeetingState::Recording { recorded_ms, .. } = s.core.meeting_state() else { panic!() };
+    assert!(recorded_ms < 7_500 + s.late(&id), "{recorded_ms}");
+    s.core.resume_meeting();
+    s.record(8_500);
+    assert_eq!(s.core.extend_meeting(), Ok(()));
+    assert_eq!(s.core.extend_meeting().unwrap_err().code, "invalid");
+    let m = s.finish(&id);
+    assert!((m.duration_ms as u64) < 12_500 + s.late(&id), "{}", m.duration_ms);
+    let lines = s.lines(&id);
+    assert!(lines.iter().any(|l| l.side == LineSide::Mark && l.text == "paused"));
+    let text = &lines.iter().find(|l| l.side == LineSide::You).unwrap().text;
+    assert!(text.contains("Zoë") && !text.to_lowercase().contains("um") && !text.contains("zoey"), "{text}");
+}
+
+/// Here is no microphone, and no computer sound outside Windows.
+#[test]
+fn a_meeting_that_cannot_start_says_why_and_leaves_nothing() {
+    let s = stage();
+    s.core.pretend_meetings(None);
+    let e = s.core.start_meeting(None).unwrap_err();
+    assert!(["micMissing", "micBlocked", "micLost", "meetingNoSound", "internal"].contains(&e.code.as_str()), "{e}");
+    assert!(s.notes().is_empty() && s.core.list_meetings().unwrap().is_empty());
+    assert_eq!(std::fs::read_dir(s.dir.path().join("data/meetings")).unwrap().count(), 0);
+    until("idle", || s.core.meeting_state() == MeetingState::Idle);
+    // A note that was there stays as it was.
+    let note = s.core.store().unwrap().save_note(Note { id: "".into(), title: "".into(), body: "".into(), updated_at: 0, pinned: false }).unwrap().remove(0);
+    s.core.start_meeting(Some(&note.id)).unwrap_err();
+}
+
+/// N26: how long sound is kept.
+#[test]
+fn old_sound_is_deleted_and_what_it_held_is_listed_as_missing() {
+    let s = stage();
+    s.keep_sound();
+    let good = s.start();
+    s.record(3_000);
+    assert!(s.finish(&good).has_audio);
+    s.model.fails.store(true, SeqCst);
+    until("idle", || s.core.meeting_state() == MeetingState::Idle);
+    let bad = s.start();
+    s.record(9_000);
+    assert_eq!(s.finish(&bad).status, MeetingStatus::Failed);
+    until("idle", || s.core.meeting_state() == MeetingState::Idle);
+    let set = |days| s.core.update_settings(&serde_json::json!({ "meetings": { "keepAudioDays": days } })).unwrap();
+    set(0);
+    assert!(!s.core.get_meeting(&good).unwrap().unwrap().has_audio && !s.folder(&good).exists());
+    assert!(s.core.get_meeting(&bad).unwrap().unwrap().has_audio, "seven days for what could not be written down");
+    let db = rusqlite::Connection::open(s.dir.path().join("data/uttered.db")).unwrap();
+    db.execute("UPDATE meetings SET started_at = started_at - 8*86400000", []).unwrap();
+    set(7);
+    let m = s.core.get_meeting(&bad).unwrap().unwrap();
+    assert_eq!((m.status, m.has_audio, m.missing.len()), (MeetingStatus::Ready, false, 2), "{m:?}");
+    assert!(!s.folder(&bad).exists());
+}
+
+/// The settings page says "now".
+#[test]
+fn a_shorter_time_deletes_older_sound_at_once() {
+    let s = stage();
+    let set = |days| s.core.update_settings(&serde_json::json!({ "meetings": { "keepAudioDays": days } })).unwrap();
+    set(30);
+    let [old, new] = [(); 2].map(|()| {
+        let id = s.start();
+        s.record(2_000);
+        assert!(s.finish(&id).has_audio);
+        until("idle", || s.core.meeting_state() == MeetingState::Idle);
+        id
+    });
+    let db = rusqlite::Connection::open(s.dir.path().join("data/uttered.db")).unwrap();
+    for (id, days) in [(&old, 8), (&new, 6)] {
+        db.execute("UPDATE meetings SET started_at = started_at - ?2*86400000 WHERE note_id=?1", rusqlite::params![id, days]).unwrap();
+    }
+    set(7);
+    let has = |id: &str| (s.core.get_meeting(id).unwrap().unwrap().has_audio, s.folder(id).exists());
+    assert_eq!((has(&old), has(&new)), ((false, false), (true, true)));
+    set(30);
+    assert_eq!(has(&new), (true, true));
+}

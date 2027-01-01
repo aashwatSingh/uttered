@@ -898,8 +898,13 @@ fn a_cancelled_recording_is_kept_whatever_comes_next() {
                     assert_eq!(h.len(), 1, "{what}");
                     assert_eq!((h[0].status, h[0].has_audio), (Status::Cancelled, true), "{what}: {:?}", h[0]);
                     let sounds = s.sounds();
-                    assert_eq!(sounds.len(), 1, "{what}: {sounds:?}");
-                    assert!(sounds[0].starts_with(s.dir.path().join("audio")), "{what}: {sounds:?}");
+                    // On a very busy computer the other key comes more than a
+                    // second after the first. Then it does not cancel, and the
+                    // second recording goes on and has its file, as it should.
+                    let goes_on = matches!(s.core.session().state(), SessionState::Listening { .. });
+                    assert_eq!(sounds.len(), 1 + usize::from(goes_on), "{what}: {sounds:?}");
+                    let kept = sounds.iter().filter(|p| p.starts_with(s.dir.path().join("audio"))).count();
+                    assert_eq!(kept, 1, "{what}: {sounds:?}");
                 });
             }
         }

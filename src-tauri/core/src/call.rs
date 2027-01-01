@@ -14,12 +14,12 @@ pub fn in_call() -> bool {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn others_recording() -> Result<bool, String> {
+pub(crate) fn others_recording() -> Result<bool, String> {
     Ok(false)
 }
 
 #[cfg(target_os = "windows")]
-fn others_recording() -> windows::core::Result<bool> {
+pub(crate) fn others_recording() -> windows::core::Result<bool> {
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
     // SAFETY: paired, and everything that uses COM is dropped before it ends.
     unsafe {

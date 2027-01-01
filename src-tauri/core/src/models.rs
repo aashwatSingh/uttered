@@ -7,7 +7,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use uttered_engine as engine;
 use uttered_engine::{
-    CancelToken, EngineError, ErrorKind, Health, InstalledModel, ModelStore, Transcriber, COULD_NOT_OPEN,
+    CancelToken, EngineError, ErrorKind, Health, InstalledModel, LineMaker, ModelState, ModelStore, Recognizer,
+    Transcriber, COULD_NOT_OPEN,
 };
 
 enum Loaded {
@@ -16,6 +17,10 @@ enum Loaded {
     Ready(String, Transcriber),
     Failed(String, EngineError),
 }
+
+/// Loads the copy of a model that writes down meetings.
+pub type OpenSecond = Box<dyn FnOnce() -> Result<LineMaker, EngineError> + Send>;
+type Pretend = dyn Fn() -> Box<dyn Recognizer> + Send + Sync;
 
 type Open = dyn Fn(&InstalledModel) -> Result<Transcriber, EngineError> + Send + Sync;
 
@@ -43,6 +48,15 @@ struct Inner {
     loaded: Mutex<Loaded>,
     changed: Condvar,
     downloads: Mutex<HashMap<String, CancelToken>>,
+    /// The model that a meeting needs until it is written down.
+    held: Mutex<Option<String>>,
+    /// Instead of a real second copy, for tests.
+    pretend: Mutex<Option<Arc<Pretend>>>,
+}
+
+/// N27a.
+pub(crate) fn in_use() -> AppError {
+    AppError::new("meetingBusy", "A meeting is being written down with this speech model. Try again when that is done.")
 }
 
 #[derive(Clone)]
@@ -61,6 +75,8 @@ impl Models {
             loaded: Mutex::new(Loaded::Nothing),
             changed: Condvar::new(),
             downloads: Mutex::default(),
+            held: Mutex::default(),
+            pretend: Mutex::default(),
         }))
     }
 
@@ -258,7 +274,65 @@ impl Models {
         !self.0.downloads.lock().is_empty()
     }
 
+    // --- for meetings ---------------------------------------------------
+
+    /// The model to write down a meeting with: the one for dictation if it can
+    /// tell when each word was said, otherwise the best one on the disk that
+    /// can. `None` if there is none (N19a).
+    pub fn for_meetings(&self, settings: &Settings) -> Option<String> {
+        if self.0.pretend.lock().is_some() {
+            return Some("test".into());
+        }
+        let can = |id: &str| engine::gives_word_times(id) && self.0.store.installed(id).is_ok();
+        if can(&settings.model_id) {
+            return Some(settings.model_id.clone());
+        }
+        let language = spoken(&settings.language).unwrap_or_default();
+        let code = language.split(['-', '_']).next().unwrap_or_default().to_lowercase();
+        self.list(&settings.model_id, &settings.language)
+            .into_iter()
+            .filter(|m| m.state == ModelState::Ready && can(&m.id))
+            .max_by_key(|m| (code.is_empty() || m.languages.iter().any(|l| *l == code), m.recommended, m.accuracy))
+            .map(|m| m.id)
+    }
+
+    /// Nobody may delete or change models until [`Self::let_go`].
+    pub(crate) fn hold(&self, id: &str) {
+        *self.0.held.lock() = Some(id.into());
+    }
+
+    pub(crate) fn let_go(&self) {
+        *self.0.held.lock() = None;
+    }
+
+    pub(crate) fn is_held(&self) -> bool {
+        self.0.held.lock().is_some()
+    }
+
+    /// How to load the copy for meetings. The caller does it, on its own thread.
+    pub(crate) fn second(&self, settings: &Settings) -> Result<OpenSecond, EngineError> {
+        let held = self.0.held.lock().clone();
+        let id = held.or_else(|| self.for_meetings(settings)).ok_or_else(|| {
+            EngineError::new(ErrorKind::ModelMissing, "Writing down a meeting needs one of the Parakeet speech models. Download one, then try again.")
+        })?;
+        self.hold(&id);
+        if let Some(pretend) = self.0.pretend.lock().clone() {
+            return Ok(Box::new(move || Ok(LineMaker::new(pretend()))));
+        }
+        let model = self.0.store.installed(&id)?;
+        Ok(Box::new(move || LineMaker::load(&model)))
+    }
+
+    /// Meetings are written down by this recogniser instead of a real one.
+    #[doc(hidden)]
+    pub fn pretend_second(&self, make: impl Fn() -> Box<dyn Recognizer> + Send + Sync + 'static) {
+        *self.0.pretend.lock() = Some(Arc::new(make));
+    }
+
     pub fn delete(&self, id: &str) -> Result<()> {
+        if self.0.held.lock().as_deref() == Some(id) {
+            return Err(in_use());
+        }
         self.unload(id);
         Ok(self.0.store.delete(id)?)
     }
@@ -354,6 +428,37 @@ mod tests {
             let _ = tell.send(());
         });
         Room { models, dir, fails, blocks, checked, hold }
+    }
+
+    /// N19a: any Parakeet model on the disk will do, whatever dictation uses.
+    #[test]
+    fn a_meeting_finds_a_model_that_can_tell_when_words_were_said() {
+        let dir = tempfile::tempdir().unwrap();
+        // As large as the real ones, without anything in them.
+        let put = |id: &str, files: &[(&str, u64)]| {
+            fs::create_dir(dir.path().join(id)).unwrap();
+            for (name, bytes) in files {
+                fs::File::create(dir.path().join(id).join(name)).unwrap().set_len(*bytes).unwrap();
+            }
+        };
+        let models = Models::open(dir.path()).unwrap();
+        let pick = |id: &str, language: &str| {
+            models.for_meetings(&Settings { model_id: id.into(), language: language.into(), ..Default::default() })
+        };
+        put("whisper-turbo", &[("turbo-encoder.int8.onnx", 674_716_297), ("turbo-decoder.int8.onnx", 361_080_764), ("turbo-tokens.txt", 816_730)]);
+        assert!(models.has("whisper-turbo"));
+        assert_eq!(pick("whisper-turbo", "en"), None);
+        let small = [("encoder.int8.onnx", 131_113_202), ("decoder.int8.onnx", 3_955_863), ("joiner.int8.onnx", 1_411_403), ("tokens.txt", 9_953)];
+        put("parakeet-small", &small);
+        assert_eq!(pick("whisper-turbo", "en").as_deref(), Some("parakeet-small"));
+        assert_eq!(pick("whisper-turbo", "de").as_deref(), Some("parakeet-small"), "better than none");
+        let many = [
+            ("encoder.int8.onnx", 42_455_741), ("encoder.int8.weights", 610_897_920), ("decoder.int8.onnx", 11_845_274),
+            ("joiner.int8.onnx", 6_355_277), ("tokens.txt", 93_939), ("bpe.vocab", 117_408), ("README.md", 5_413),
+        ];
+        put("parakeet-ultra", &many);
+        assert_eq!(pick("whisper-turbo", "de-AT").as_deref(), Some("parakeet-ultra"));
+        assert_eq!(pick("parakeet-small", "de").as_deref(), Some("parakeet-small"), "the one in use, which is loaded already");
     }
 
     impl Room {

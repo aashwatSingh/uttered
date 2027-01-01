@@ -164,6 +164,9 @@ pub enum Effect {
     KeysInUse(bool),
     /// A recording started or ended, for pausing media.
     Recording(bool),
+    /// Something is being recorded or turned into text, or no longer. Others
+    /// leave the processor alone meanwhile.
+    Busy(bool),
     PasteLast,
     /// Check that this shortcut is still held down (S19). Answer with `Release` if not.
     CheckHeld(Slot),
@@ -229,6 +232,11 @@ impl Stage {
         }
     }
 
+    /// There is no text yet.
+    fn is_work(self) -> bool {
+        matches!(self, Stage::Clip { .. } | Stage::Queued | Stage::Working { .. })
+    }
+
     fn can_cancel(self) -> bool {
         !matches!(self, Stage::Delivering { .. } | Stage::Failing { .. })
     }
@@ -278,6 +286,7 @@ pub struct Machine {
     cancel_key: bool,
     keys_in_use: bool,
     recording: bool,
+    busy: bool,
     shown: Option<SessionState>,
 }
 
@@ -901,6 +910,11 @@ impl Machine {
         if recording != self.recording {
             self.recording = recording;
             fx.push(Effect::Recording(recording));
+        }
+        let busy = recording || self.jobs.iter().any(|j| j.stage.is_work());
+        if busy != self.busy {
+            self.busy = busy;
+            fx.push(Effect::Busy(busy));
         }
         let cancel_key =
             recording || self.jobs.front().is_some_and(|j| j.stage.can_cancel());

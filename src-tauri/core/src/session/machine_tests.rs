@@ -11,6 +11,30 @@ struct World {
 
 const T0: u64 = 1_000_000;
 
+/// N15: from the key down until there is text, also with a second one waiting.
+#[test]
+fn it_is_busy_from_the_key_to_the_text() {
+    let mut w = World::new();
+    let busy = |fx: &[Effect]| fx.iter().filter_map(|e| if let Effect::Busy(on) = e { Some(*on) } else { None }).collect::<Vec<_>>();
+    assert_eq!(busy(&w.send(Event::Press(Slot::Hold))), [true]);
+    w.send(Event::MicOpen { id: 1 });
+    w.wait(2_000);
+    w.send(Event::Release(Slot::Hold));
+    w.send(Event::Clip { id: 1, ms: 2_000 });
+    w.hold_and_talk(2, 2_000);
+    w.send(Event::Ready { tag: tag(1) });
+    w.insert(1);
+    assert_eq!(busy(&w.log), [true], "the second one is not text yet");
+    w.finish_work(2);
+    assert_eq!(busy(&w.log), [true, false], "before it is inserted");
+    w.insert(2);
+    w.send(Event::Press(Slot::Hold));
+    w.send(Event::Cancel);
+    w.send(Event::Release(Slot::Hold));
+    w.wait(60_000);
+    assert_eq!(busy(&w.log), [true, false, true, false], "also when nothing came of it");
+}
+
 impl World {
     fn new() -> Self {
         Self { m: Machine::new(true), t: T0, log: vec![] }
