@@ -169,7 +169,7 @@ impl Core {
         }
         if sound && settings.sound_paused() {
             let message = "Uttered no longer knows how long to keep the sound of your meetings, so it keeps all of it until you choose that again in settings.";
-            start_notices.push(Notice::new(NoticeCode::Internal, message).action(NoticeAction::OpenSettings));
+            start_notices.push(Notice::new(NoticeCode::Internal, message).action(NoticeAction::OpenMeetings));
         }
         let models = Models::open(&paths.models)?;
         let writers = crate::writing::Writers::open(&paths.writers)?;

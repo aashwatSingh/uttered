@@ -1028,7 +1028,7 @@ fn sound_that_was_to_be_kept_survives_damaged_settings() {
         let m = s.core.get_meeting(id).unwrap().unwrap();
         assert!(m.has_audio && m.audio_until.is_none() && s.folder(id).join("you.wav").is_file(), "{m:?}");
     }
-    until("told", || s.seen.dictation.lock().iter().any(|d| matches!(d, SessionState::Notice(n) if n.message.contains("sound of your meetings"))));
+    until("told", || s.seen.dictation.lock().iter().any(|d| matches!(d, SessionState::Notice(n) if n.message.contains("sound of your meetings") && n.action == Some(NoticeAction::OpenMeetings))));
     // The same value as the default is a choice like any other.
     until("idle", || s.core.meeting_state() == MeetingState::Idle);
     s.core.update_settings(&serde_json::json!({ "meetings": { "keepAudioDays": 0 } })).unwrap();

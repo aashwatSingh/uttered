@@ -16,7 +16,7 @@ type SessionState =
   | { kind: "inserted"; words: number; entryId: string } // shown ~1.2 s, then idle
   | { kind: "copied"; text: string; entryId: string; reason: CopiedReason } // stays until dismissed or 8 s
   | { kind: "cancelled"; canUndo: boolean }              // shown ~4 s with Undo
-  | { kind: "notice"; code: NoticeCode; message: string; action?: "openSettings" | "openPolish" | "openModels" | "openPermissions" | "retry"; entryId?: string };
+  | { kind: "notice"; code: NoticeCode; message: string; action?: "openSettings" | "openPolish" | "openModels" | "openPermissions" | "openMeetings" | "retry"; entryId?: string };
 type CopiedReason = "noTextField" | "insertFailed" | "passwordField" | "elevatedWindow" | "focusChanged" | "selectionChanged" | "micLost" | "noPasteTool";
 type NoticeCode = "nothingHeard" | "tooShort" | "micMissing" | "micBlocked" | "micLost" | "micSilent" | "modelMissing" | "modelFailed" | "accessibility" | "polishFailed" | "polishNotSetUp" | "micFallback" | "noSelection" | "busy" | "internal";
 ```

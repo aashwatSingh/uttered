@@ -21,7 +21,7 @@ names!(NoticeCode {
     NothingHeard, TooShort, MicMissing, MicBlocked, MicLost, MicSilent, ModelMissing, ModelFailed,
     Accessibility, PolishFailed, PolishNotSetUp, MicFallback, NoSelection, Busy, Internal,
 });
-names!(NoticeAction { OpenSettings, OpenPolish, OpenModels, OpenPermissions, Retry });
+names!(NoticeAction { OpenSettings, OpenPolish, OpenModels, OpenPermissions, OpenMeetings, Retry });
 names!(CopiedReason {
     NoTextField, InsertFailed, PasswordField, ElevatedWindow, FocusChanged, SelectionChanged,
     MicLost, NoPasteTool,
