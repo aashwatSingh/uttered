@@ -12,8 +12,10 @@ use crate::store::{Store, Stored};
 use crate::writing::{self, WriteError};
 use parking_lot::{Condvar, Mutex};
 use std::sync::{Arc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+/// How long to leave it alone when the database cannot save.
+const LATER: Duration = Duration::from_secs(5);
 /// How often to look whether a dictation or a recording has begun.
 const LOOK: Duration = Duration::from_millis(50);
 
@@ -51,10 +53,19 @@ pub(super) type Writer = (String, Arc<Begin>);
 
 struct Now {
     note: String,
-    pen: Arc<dyn Pen>,
+    /// `None` until it begins to write.
+    pen: Option<Arc<dyn Pen>>,
     done: f32,
     /// The person has stopped it.
     stopped: bool,
+}
+
+impl Now {
+    fn cancel(&self) {
+        if let Some(pen) = &self.pen {
+            pen.cancel();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -82,7 +93,7 @@ impl Scribe {
         let mut i = self.inner.lock();
         i.quit = true;
         if let Some(now) = &i.now {
-            now.pen.cancel();
+            now.cancel();
         }
         self.changed.notify_all();
     }
@@ -96,14 +107,14 @@ impl Scribe {
         let mut i = self.inner.lock();
         let Some(now) = i.now.as_mut().filter(|n| n.note == note) else { return false };
         now.stopped = true;
-        now.pen.cancel();
+        now.cancel();
         true
     }
 
     /// Its lines have changed, so what is written for it is out of date.
     pub fn outdated(&self, note: &str) {
         if let Some(now) = self.inner.lock().now.as_ref().filter(|n| n.note == note) {
-            now.pen.cancel();
+            now.cancel();
         }
     }
 
@@ -112,31 +123,49 @@ impl Scribe {
     pub fn let_go<T>(&self, f: impl FnOnce() -> T) -> T {
         let mut i = self.inner.lock();
         while let Some(now) = &i.now {
-            now.pen.cancel();
+            now.cancel();
             self.changed.wait_for(&mut i, LOOK);
         }
         f()
     }
 
-    /// Waits until there may be something to do. False if Uttered closes.
-    fn wait(&self) -> bool {
+    /// Waits until there may be something to do, or for so long. False if
+    /// Uttered closes.
+    fn wait(&self, at_most: Option<Duration>) -> bool {
+        let end = at_most.map(|t| Instant::now() + t);
         let mut i = self.inner.lock();
         while !i.look && !i.quit {
-            self.changed.wait(&mut i);
+            match end {
+                Some(end) if self.changed.wait_until(&mut i, end).timed_out() => break,
+                Some(_) => {}
+                None => self.changed.wait(&mut i),
+            }
         }
         i.look = false;
         !i.quit
     }
+
+    fn over(&self) -> Option<Now> {
+        let now = self.inner.lock().now.take();
+        self.changed.notify_all();
+        now
+    }
 }
 
 pub(super) fn start(core: Weak<Core>) -> std::io::Result<()> {
-    std::thread::Builder::new().name("meeting writing".into()).spawn(move || loop {
-        let Some(core) = core.upgrade() else { return };
-        if !core.meetings.scribe.wait() {
-            return;
-        }
-        while let Some(m) = next(&core) {
-            write(&core, &m);
+    std::thread::Builder::new().name("meeting writing".into()).spawn(move || {
+        let mut later = None;
+        loop {
+            let Some(core) = core.upgrade() else { return };
+            if !core.meetings.scribe.wait(later.take()) {
+                return;
+            }
+            while let Some(m) = next(&core) {
+                if !write(&core, &m) {
+                    later = Some(LATER);
+                    break;
+                }
+            }
         }
     })?;
     Ok(())
@@ -148,7 +177,10 @@ fn next(core: &Core) -> Option<Stored> {
         return None;
     }
     let all = core.store()?.meetings().ok()?;
-    all.into_iter().filter(|m| m.status == MeetingStatus::Waiting).min_by_key(|m| m.started_at)
+    // One that is being written according to the database is not: this is the
+    // only thread that writes, so its end could not be saved.
+    let waits = |m: &Stored| matches!(m.status, MeetingStatus::Waiting | MeetingStatus::Writing);
+    all.into_iter().filter(waits).min_by_key(|m| m.started_at)
 }
 
 /// What the model gets: neither marks nor echoes.
@@ -176,25 +208,33 @@ fn converted(w: writing::Written) -> Written {
     Written { summary: w.summary, decisions: items(w.decisions), actions: items(w.actions), questions: items(w.questions) }
 }
 
-fn write(core: &Arc<Core>, m: &Stored) {
+/// Writes the notes of one meeting. False if the database could not save.
+fn write(core: &Arc<Core>, m: &Stored) -> bool {
     let note = m.note_id.as_str();
     let scribe = &core.meetings.scribe;
-    let ready = |m: &mut Stored| {
-        if m.status == MeetingStatus::Waiting {
-            m.status = MeetingStatus::Ready;
+    let given = core.store().and_then(|s| lines(s, note)).unwrap_or_default();
+    // Without a model, which was deleted meanwhile, or without a word.
+    let (Some((name, begin)), false) = (core.meeting_writer(), given.is_empty()) else {
+        let ready = |m: &mut Stored| {
+            if matches!(m.status, MeetingStatus::Waiting | MeetingStatus::Writing) {
+                m.status = MeetingStatus::Ready;
+            }
+        };
+        return core.try_to_change(note, ready).is_ok();
+    };
+    scribe.inner.lock().now = Some(Now { note: note.into(), pen: None, done: 0.0, stopped: false });
+    // First of all it has to be saved that it begins. A model takes gigabytes
+    // and is not started for nothing.
+    let begun = core.try_to_change(note, |m| {
+        if matches!(m.status, MeetingStatus::Waiting | MeetingStatus::Writing) {
+            (m.status, m.error) = (MeetingStatus::Writing, None);
         }
-    };
-    let (Some(store), Some((name, begin))) = (core.store(), core.meeting_writer()) else {
-        // The model was deleted meanwhile.
-        core.change_meeting(note, ready);
-        return;
-    };
-    let Some(given) = lines(store, note).filter(|l| !l.is_empty()) else {
-        core.change_meeting(note, ready);
-        return;
-    };
-    let heard = Arc::downgrade(core);
-    let id = note.to_string();
+    });
+    if !matches!(&begun, Ok(Some(m)) if m.status == MeetingStatus::Writing) {
+        scribe.over();
+        return begun.is_ok();
+    }
+    let (heard, id) = (Arc::downgrade(core), note.to_string());
     let pen = begin(
         &given,
         Box::new(move |done| {
@@ -205,28 +245,36 @@ fn write(core: &Arc<Core>, m: &Stored) {
             core.meetings.show_changed();
         }),
     );
-    scribe.inner.lock().now = Some(Now { note: note.into(), pen: pen.clone(), done: 0.0, stopped: false });
-    // Stopped by the person just now, or deleted.
-    let begun = core.change_meeting(note, |m| {
-        if m.status == MeetingStatus::Waiting {
-            (m.status, m.error) = (MeetingStatus::Writing, None);
+    {
+        let mut i = scribe.inner.lock();
+        let quit = i.quit;
+        if let Some(now) = &mut i.now {
+            now.pen = Some(pen.clone());
+            // Stopped while it was about to begin.
+            if now.stopped || quit {
+                pen.cancel();
+            }
         }
-    });
-    let result = if begun.is_some_and(|m| m.status == MeetingStatus::Writing) {
-        wait(core, &*pen)
-    } else {
-        pen.cancel();
-        let _ = pen.wait();
-        scribe.inner.lock().now = None;
-        scribe.changed.notify_all();
-        return;
+    }
+    let result = wait(core, &*pen);
+    let stopped = || scribe.inner.lock().now.as_ref().is_some_and(|n| n.stopped);
+    let saved = loop {
+        {
+            // While a line is being deleted nothing is saved, and the other way round.
+            let _saving = core.meetings.words.pause_saving();
+            let same = core.store().and_then(|s| lines(s, note)).is_some_and(|now| now == given);
+            let (result, stopped) = (result.clone(), stopped());
+            if core.try_to_change(note, |m2| settle(m2, m, result, same, stopped, &name)).is_ok() {
+                break true;
+            }
+        }
+        // What it has written took minutes, so it is not given up easily.
+        if !core.meetings.words.before_saving_again() {
+            break false;
+        }
     };
-    // While a line is being deleted nothing is saved, and the other way round.
-    let _saving = core.meetings.words.pause_saving();
-    let same = lines(store, note).is_some_and(|now| now == given);
-    let stopped = scribe.inner.lock().now.take().is_some_and(|n| n.stopped);
-    scribe.changed.notify_all();
-    core.change_meeting(note, |m2| settle(m2, m, result, same, stopped, &name));
+    scribe.over();
+    saved
 }
 
 /// Lets it write, except while the person dictates, and ends it when a

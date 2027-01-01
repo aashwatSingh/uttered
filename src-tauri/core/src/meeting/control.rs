@@ -405,9 +405,9 @@ impl Control {
             }
             let duration = if cut { at } else { length };
             log::info!("meeting: ended after {duration} ms: {ended:?}");
-            core.change_meeting(&note, |m| {
+            core.save_meeting(&note, |m| {
                 m.duration_ms = duration as i64;
-                (m.ended, m.status, m.missing) = (Some(ended), MeetingStatus::Transcribing, merged(&m.missing, missing));
+                (m.ended, m.status, m.missing) = (Some(ended), MeetingStatus::Transcribing, merged(&m.missing, missing.clone()));
             });
             core.meetings.words.finish(&note, ended, cut);
             core.meetings.send(Event::Finishing(core.meetings.words.rest()));

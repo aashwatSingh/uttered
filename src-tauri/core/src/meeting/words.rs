@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
-use uttered_engine::{EchoCheck, EngineError, ErrorKind, Piece, Side as Track, SpokenLine};
+use uttered_engine::{EchoCheck, EngineError, Piece, Side as Track, SpokenLine};
 
 /// While a dictation is recorded or recognised no new piece is begun, but not
 /// for longer than this (N15).
@@ -31,6 +31,8 @@ const HOLD: u64 = 30_000;
 const BEYOND: u64 = 500;
 /// How often a piece is tried. Before the last time the model is loaded again.
 const TRIES: u32 = 3;
+/// How long to wait before the database is asked again after it could not save.
+const SAVE_AGAIN: Duration = Duration::from_secs(2);
 /// How long to wait for the model of dictation, which goes first.
 const FIRST_MODEL: Duration = Duration::from_secs(60);
 
@@ -314,6 +316,15 @@ impl Words {
     pub fn dictation(&self, busy: bool) {
         let since = if busy { self.now().max(1) } else { 0 };
         self.busy.store(since, SeqCst);
+    }
+
+    /// Something could not be saved. Waits a moment before the next try. Holds no
+    /// lock meanwhile. False if Uttered closes.
+    pub fn before_saving_again(&self) -> bool {
+        let end = Instant::now() + SAVE_AGAIN;
+        let mut i = self.inner.lock();
+        while !i.quit && !self.changed.wait_until(&mut i, end).timed_out() {}
+        !i.quit
     }
 
     pub fn is_busy(&self) -> bool {
@@ -613,7 +624,7 @@ impl Worker {
     fn blame_the_piece(&mut self, core: &Core, note: &str) {
         let Some(bad) = self.memory.get_mut(note).and_then(|m| m.aside.take()) else { return };
         let gap = Missing { side: side(bad.side), from_ms: bad.piece.from_ms as i64, to_ms: bad.piece.to_ms as i64, unwritten: true };
-        core.change_meeting(note, |m| m.missing.push(gap));
+        core.save_meeting(note, |m| m.missing.push(gap));
     }
 
     fn attempt(&mut self, core: &Core, t: &PieceTask) -> Result<(), Trouble> {
@@ -647,14 +658,22 @@ impl Worker {
                 echo: if you { Echo::Open } else { Echo::No },
             })
             .collect();
-        let before = {
-            let _saving = self.words.saving.lock();
-            if !self.words.is_current(t) {
+        let before = loop {
+            {
+                let _saving = self.words.saving.lock();
+                if !self.words.is_current(t) {
+                    return Err(Trouble::Void);
+                }
+                // A full disk is no fault of this piece, so it waits with it.
+                if let Ok(before) = store.add_meeting_lines(&t.note, &new, Some((side(t.side), t.piece.to_ms as i64))) {
+                    break before;
+                }
+            }
+            if !self.words.before_saving_again() {
                 return Err(Trouble::Void);
             }
-            store.add_meeting_lines(&t.note, &new, Some((side(t.side), t.piece.to_ms as i64)))
         };
-        let Some(before) = before.map_err(|e| Trouble::Failed(EngineError::new(ErrorKind::Io, e.message)))? else {
+        let Some(before) = before else {
             // The note was deleted behind our back.
             self.over(&t.note);
             return Err(Trouble::Void);
@@ -679,17 +698,23 @@ impl Worker {
     /// Judges the lines of "you" that "them" has caught up with.
     fn judge(&mut self, core: &Core, note: &str) {
         let (Some(store), Some(m)) = (core.store(), self.memory.get_mut(note)) else { return };
-        // Nothing may be deleted between what is found out here and what follows.
-        let _saving = self.words.saving.lock();
         let until = self.words.them_until(note);
         let mut judged = Vec::new();
         while m.open.front().is_some_and(|(_, l)| l.end_ms + BEYOND <= until) {
             judged.extend(m.open.pop_front().map(|(n, line)| (n, m.echo.you(&line))));
         }
         let Some((first, _)) = judged.first().copied() else { return };
-        if let Err(e) = store.judge_lines(note, &judged) {
-            log::warn!("meeting: echoes were not saved: {}", e.code);
-        }
+        // Nothing may be deleted between this and what follows from it.
+        let _saving = loop {
+            let saving = self.words.saving.lock();
+            if store.judge_lines(note, &judged).is_ok() {
+                break saving;
+            }
+            drop(saving);
+            if !self.words.before_saving_again() {
+                return;
+            }
+        };
         let (echoes, folder) = self.words.change(|i| i.job(note).map(|j| (j.echoes.clone(), j.folder.clone()))).unwrap_or_default();
         let after = if m.echo.proven() && !m.speakers {
             m.speakers = true;

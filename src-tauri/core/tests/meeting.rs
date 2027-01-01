@@ -1292,3 +1292,87 @@ fn a_real_model_writes_down_both_sides() {
     // The model is free again when nobody needs it.
     until("let go", || core.models.delete("parakeet-v2").is_ok());
 }
+
+/// Nothing can be saved, as on a full disk, until the test says so.
+fn refuse(s: &Stage, what: &str) -> rusqlite::Connection {
+    let db = rusqlite::Connection::open(s.dir.path().join("data/uttered.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    db.execute_batch(&format!("CREATE TRIGGER no BEFORE {what} BEGIN SELECT raise(ABORT,'full'); END")).unwrap();
+    db
+}
+
+/// A full disk for a few seconds is no reason to lose what was said in them.
+#[test]
+fn words_wait_for_a_database_that_cannot_save() {
+    let s = stage();
+    let id = s.start();
+    s.record(3_000);
+    let db = refuse(&s, "INSERT ON meeting_lines");
+    s.record(20_000);
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert!(s.lines(&id).is_empty());
+    db.execute_batch("DROP TRIGGER no; CREATE TRIGGER no BEFORE UPDATE ON meetings BEGIN SELECT raise(ABORT,'full'); END").unwrap();
+    s.core.stop_meeting();
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert!(s.folder(&id).join("you.wav").is_file(), "the sound is needed as long as the words are not saved");
+    db.execute_batch("DROP TRIGGER no").unwrap();
+    let m = s.written(&id);
+    assert_eq!((m.status, m.missing.len(), m.ended), (MeetingStatus::Ready, 0, Some(Ended::Stopped)), "{m:?}");
+    // The files have come to their end meanwhile.
+    s.check(&id, LineSide::You, &YOU);
+    s.check(&id, LineSide::Them, &THEM);
+}
+
+/// And it is not taken for a bad piece when the next one can be saved again.
+#[test]
+fn a_piece_is_not_to_blame_for_a_database_that_could_not_save() {
+    let (s, id) = left_behind_with(&[1.0, 11.3], &[6.1], 20.0, |folder| {
+        let db = rusqlite::Connection::open(folder.join("../../uttered.db")).unwrap();
+        db.execute_batch("CREATE TRIGGER no BEFORE INSERT ON meeting_lines BEGIN SELECT raise(ABORT,'full'); END").unwrap();
+    }, |_| {});
+    // Longer than a piece is tried for, and not so long that the next one fails too.
+    std::thread::sleep(Duration::from_millis(1_700));
+    let db = rusqlite::Connection::open(s.dir.path().join("data/uttered.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    db.execute_batch("DROP TRIGGER no").unwrap();
+    let m = s.written(&id);
+    assert_eq!((m.status, m.missing.len(), s.lines(&id).len()), (MeetingStatus::Ready, 0, 3), "{m:?}");
+}
+
+/// A model of some gigabytes must not be started again and again for nothing.
+#[test]
+fn nothing_is_written_while_the_database_cannot_save_that_it_is() {
+    let s = stage();
+    let id = s.start();
+    s.record(10_000);
+    s.finish(&id);
+    let desk = s.writes(1);
+    let db = rusqlite::Connection::open(s.dir.path().join("data/uttered.db")).unwrap();
+    // Both at once, or it could be written in between.
+    db.execute_batch(
+        "BEGIN; UPDATE meetings SET status='waiting';
+         CREATE TRIGGER no BEFORE UPDATE ON meetings BEGIN SELECT raise(ABORT,'full'); END; COMMIT",
+    )
+    .unwrap();
+    s.core.update_settings(&serde_json::json!({ "meetings": { "writer": "other" } })).unwrap();
+    std::thread::sleep(Duration::from_millis(1_000));
+    assert_eq!(desk.given.lock().len(), 0);
+    db.execute_batch("DROP TRIGGER no").unwrap();
+    until("written", || s.core.get_meeting(&id).unwrap().unwrap().written.is_some());
+    assert_eq!(desk.given.lock().len(), 1);
+}
+
+/// What took minutes to write is not thrown away because of a moment.
+#[test]
+fn notes_wait_for_a_database_that_cannot_save() {
+    let s = stage();
+    let desk = s.writes(60);
+    let id = s.short();
+    let db = refuse(&s, "UPDATE ON meetings");
+    until("finished writing", || desk.done.load(SeqCst) == 60);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(s.core.get_meeting(&id).unwrap().unwrap().written.is_none());
+    db.execute_batch("DROP TRIGGER no").unwrap();
+    until("saved", || s.core.get_meeting(&id).unwrap().unwrap().written.is_some());
+    assert_eq!(desk.given.lock().len(), 1, "written once");
+}

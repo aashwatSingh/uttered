@@ -575,15 +575,29 @@ impl Core {
     }
 
     /// Changes a meeting in the database and tells the windows.
+    fn try_to_change(&self, note_id: &str, change: impl FnOnce(&mut Stored)) -> Result<Option<Stored>> {
+        let changed = self.store_or_error()?.change_meeting(note_id, change);
+        match &changed {
+            Ok(_) => self.meetings.show_changed(),
+            Err(e) => log::error!("meeting: not saved: {}", e.code),
+        }
+        changed
+    }
+
+    /// The same when nothing depends on it. `None` if the meeting is gone or
+    /// could not be saved.
     fn change_meeting(&self, note_id: &str, change: impl FnOnce(&mut Stored)) -> Option<Stored> {
-        match self.store()?.change_meeting(note_id, change) {
-            Ok(m) => {
-                self.meetings.show_changed();
-                m
-            }
-            Err(e) => {
-                log::error!("meeting: not saved: {}", e.code);
-                None
+        self.try_to_change(note_id, change).ok().flatten()
+    }
+
+    /// The same when it must not be lost: tries again until it is saved or
+    /// Uttered closes. Not for threads that anybody waits for.
+    fn save_meeting(&self, note_id: &str, change: impl Fn(&mut Stored)) -> Option<Stored> {
+        loop {
+            match self.try_to_change(note_id, &change) {
+                Ok(m) => return m,
+                Err(_) if self.meetings.words.before_saving_again() => {}
+                Err(_) => return None,
             }
         }
     }
@@ -666,12 +680,12 @@ impl Core {
         log::info!("meeting: written down");
         let goes = self.sound_days() == Some(0);
         let writes = self.meeting_writer().is_some();
-        self.change_meeting(note_id, |m| {
+        let saved = self.save_meeting(note_id, |m| {
             (m.status, m.error) = (if writes { MeetingStatus::Waiting } else { MeetingStatus::Ready }, None);
             m.audio &= !goes;
             (m.done_you, m.done_them) = (m.done_you.max(m.duration_ms), m.done_them.max(m.duration_ms));
         });
-        if goes {
+        if goes && saved.is_some() {
             keep::erase(&self.meeting_folder(note_id));
         }
         self.meetings.scribe.look();
@@ -679,7 +693,7 @@ impl Core {
 
     fn meeting_failed(&self, note_id: &str, error: &EngineError) {
         log::error!("meeting: not written down: {:?}", error.kind());
-        self.change_meeting(note_id, |m| (m.status, m.error) = (MeetingStatus::Failed, Some(error.message().into())));
+        self.save_meeting(note_id, |m| (m.status, m.error) = (MeetingStatus::Failed, Some(error.message().into())));
     }
 
     /// Deletes the sound. What was not written down by then is missing for good.
