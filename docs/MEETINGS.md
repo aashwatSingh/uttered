@@ -56,7 +56,7 @@ name the rules below by their number.
 
 ### Keeping and deleting
 
-- N26 The sound is deleted as soon as the transcript is complete and saved. The summary is written from the text and does not need it. A setting keeps the sound for 7 or 30 days. If recognition failed it is kept for 7 days or for the setting, whichever is longer, and deleting it earlier asks first. Nothing is deleted while the settings cannot be read.
+- N26 The sound is deleted as soon as the transcript is complete and saved. The summary is written from the text and does not need it. A setting keeps the sound for 7 or 30 days. If recognition failed it is kept for 7 days or for the setting, whichever is longer, and deleting it earlier asks first. If the settings were lost, all sound stays until somebody chooses again, and Uttered says so.
 - N26a "Delete from here to the end" on a transcript line goes by time: that line, every line that started at the same moment or later (hidden ones and marks too), the sound from there and anything still waiting to be recognised are gone, and the summary is written again. "Delete this line" removes one line and silences its stretch of sound. Hidden echoes of a deleted line go with it.
 - N27 Deleting the note deletes the meeting, its lines and its sound, after the usual undo. Clearing the history does not touch meetings, and says so.
 - N27a Deleting the note of a running meeting stops it first. The speech model in use by a meeting cannot be deleted or switched until it is done. Quit, an update and a crash leave files that the next start can finish. A file that cannot be opened is never deleted, and after two attempts that ended in a crash the next one waits for the person.
