@@ -1009,6 +1009,34 @@ fn old_sound_is_deleted_and_what_it_held_is_listed_as_missing() {
     assert!(!s.folder(&bad).exists());
 }
 
+/// The settings were lost, and the default is to delete sound at once.
+#[test]
+fn sound_that_was_to_be_kept_survives_damaged_settings() {
+    let s = stage();
+    s.core.update_settings(&serde_json::json!({ "meetings": { "keepAudioDays": 30 } })).unwrap();
+    let id = s.start();
+    s.record(3_000);
+    assert!(s.finish(&id).has_audio);
+    s.core.shut_down();
+    std::fs::write(s.dir.path().join("data/settings.json"), b"{\"theme\":").unwrap();
+    let s = stage_in(s.dir.clone(), 8.0, &YOU, &THEM, LONG);
+    let new = s.start();
+    s.record(3_000);
+    s.finish(&new);
+    s.core.update_settings(&serde_json::json!({ "theme": "dark" })).unwrap();
+    for id in [&id, &new] {
+        let m = s.core.get_meeting(id).unwrap().unwrap();
+        assert!(m.has_audio && m.audio_until.is_none() && s.folder(id).join("you.wav").is_file(), "{m:?}");
+    }
+    until("told", || s.seen.dictation.lock().iter().any(|d| matches!(d, SessionState::Notice(n) if n.message.contains("sound of your meetings"))));
+    // The same value as the default is a choice like any other.
+    until("idle", || s.core.meeting_state() == MeetingState::Idle);
+    s.core.update_settings(&serde_json::json!({ "meetings": { "keepAudioDays": 0 } })).unwrap();
+    for id in [&id, &new] {
+        assert!(!s.core.get_meeting(id).unwrap().unwrap().has_audio && !s.folder(id).exists());
+    }
+}
+
 /// The settings page says "now".
 #[test]
 fn a_shorter_time_deletes_older_sound_at_once() {

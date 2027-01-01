@@ -569,7 +569,7 @@ impl Core {
             MeetingStatus::Writing => self.meetings.scribe.progress(&m.note_id),
             _ => self.meetings.words.progress(&m.note_id),
         };
-        let audio_until = audio_until(&m, self.settings().meetings.keep_audio_days);
+        let audio_until = self.sound_days().and_then(|days| audio_until(&m, days));
         let auto_title = self.store().and_then(|s| s.meeting_title(m.started_at).ok()).unwrap_or_default();
         Meeting { audio_until, auto_title, ..m.shown(progress) }
     }
@@ -664,7 +664,7 @@ impl Core {
     /// unless the person wants to keep it (N26).
     fn meeting_complete(&self, note_id: &str) {
         log::info!("meeting: written down");
-        let goes = self.settings().meetings.keep_audio_days == 0;
+        let goes = self.sound_days() == Some(0);
         let writes = self.meeting_writer().is_some();
         self.change_meeting(note_id, |m| {
             (m.status, m.error) = (if writes { MeetingStatus::Waiting } else { MeetingStatus::Ready }, None);
@@ -705,7 +705,7 @@ impl Core {
     pub(crate) fn tidy_meetings(&self) {
         let Some(store) = self.store() else { return };
         let now = crate::session::runner::unix_ms() as i64;
-        let days = self.settings().meetings.keep_audio_days;
+        let Some(days) = self.sound_days() else { return };
         for m in store.meetings().unwrap_or_default() {
             if audio_until(&m, days).is_some_and(|until| now >= until) && !self.meetings.words.has(&m.note_id) {
                 self.drop_sound(&m.note_id);

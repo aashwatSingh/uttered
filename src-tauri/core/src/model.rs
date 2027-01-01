@@ -485,7 +485,8 @@ pub struct Meeting {
     /// in every other state, also when only the summary failed.
     pub unwritten_from_ms: Option<i64>,
     /// When the sound is deleted by itself, as Unix time. The clean-up runs at
-    /// every start and once a day, so it can be up to a day later.
+    /// every start and once a day, so it can be up to a day later. `None` with
+    /// sound: it stays, because it is in use or the setting was lost.
     pub audio_until: Option<i64>,
     /// The title it was given. A note that has only this goes with its meeting.
     pub auto_title: String,

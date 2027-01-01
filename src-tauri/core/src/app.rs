@@ -163,6 +163,14 @@ impl Core {
                 None
             }
         };
+        let sound = store.as_ref().is_some_and(|s| s.meetings().unwrap_or_default().iter().any(|m| m.audio));
+        if sound {
+            settings.there_is_sound();
+        }
+        if sound && settings.sound_paused() {
+            let message = "Uttered no longer knows how long to keep the sound of your meetings, so it keeps all of it until you choose that again in settings.";
+            start_notices.push(Notice::new(NoticeCode::Internal, message).action(NoticeAction::OpenSettings));
+        }
         let models = Models::open(&paths.models)?;
         let writers = crate::writing::Writers::open(&paths.writers)?;
         if first_run {
@@ -310,8 +318,16 @@ impl Core {
         if other && self.models.is_held() {
             return Err(crate::models::in_use());
         }
-        let now = self.settings.lock().patch(patch)?;
+        let (now, chosen) = {
+            let mut settings = self.settings.lock();
+            let paused = settings.sound_paused();
+            (settings.patch(patch)?, paused && !settings.sound_paused())
+        };
         self.apply(&before, &now);
+        if chosen {
+            // Also if the choice is what the settings said meanwhile.
+            self.tidy_meetings();
+        }
         Ok(now)
     }
 
@@ -358,6 +374,13 @@ impl Core {
     /// Nobody knows how long history may be kept, so none of it is touched.
     pub(crate) fn history_paused(&self) -> bool {
         self.settings.lock().history_paused()
+    }
+
+    /// How many days the sound of a meeting is kept, or `None` while nobody
+    /// knows. Then none is deleted.
+    pub(crate) fn sound_days(&self) -> Option<u32> {
+        let s = self.settings.lock();
+        (!s.sound_paused()).then(|| s.get().meetings.keep_audio_days)
     }
 
     /// How long history may be kept, or `None` while nobody knows. A pause and

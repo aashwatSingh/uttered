@@ -14,8 +14,19 @@ pub struct SettingsFile {
     loaded: Loaded,
     /// The file in place could not be read. It must be kept before writing.
     unkept: bool,
-    /// How long history may be kept was lost, and not chosen again yet.
-    unknown: bool,
+    unknown: Unknown,
+    /// Written by a version that knew nothing of meetings.
+    before_meetings: bool,
+}
+
+/// What was lost, and not chosen again yet. Nothing is deleted because of a
+/// default that takes the place of a choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Unknown {
+    /// How long history may be kept.
+    history: bool,
+    /// How long the sound of meetings is to be kept.
+    sound: bool,
 }
 
 /// What happened while reading the file.
@@ -28,8 +39,9 @@ pub enum Loaded {
     Unreadable,
 }
 
-/// Written next to the settings while `unknown` is true.
+/// Written next to the settings while that is unknown.
 const PAUSED: &str = "historyPaused";
+const SOUND_PAUSED: &str = "meetingSoundPaused";
 
 impl SettingsFile {
     pub fn open(path: impl Into<PathBuf>) -> (Self, Loaded) {
@@ -46,8 +58,8 @@ impl SettingsFile {
                 None => break found,
             }
         };
-        let Found { settings, loaded, unkept, unknown } = found;
-        (Self { path, current: settings, drop_key, loaded: loaded.clone(), unkept, unknown }, loaded)
+        let Found { settings, loaded, unkept, unknown, before_meetings } = found;
+        (Self { path, current: settings, drop_key, loaded: loaded.clone(), unkept, unknown, before_meetings }, loaded)
     }
 
     /// After damage nobody knows how long history may be kept. Then nothing new
@@ -56,7 +68,7 @@ impl SettingsFile {
     /// What is in history already was kept with their consent, so the caller
     /// must not tidy or clear anything while [`Self::history_paused`] is true.
     pub fn pause_history(&mut self) -> Option<String> {
-        if !self.unknown {
+        if !self.unknown.history {
             return None;
         }
         self.current.history.keep = Keep::Never;
@@ -69,7 +81,19 @@ impl SettingsFile {
     }
 
     pub fn history_paused(&self) -> bool {
-        self.unknown
+        self.unknown.history
+    }
+
+    /// Nobody knows how long the sound of meetings is to be kept, so it stays
+    /// until somebody says so.
+    pub fn sound_paused(&self) -> bool {
+        self.unknown.sound
+    }
+
+    /// There is sound already. If an older version has written the settings
+    /// since, it has dropped what was chosen for it.
+    pub fn there_is_sound(&mut self) {
+        self.unknown.sound |= self.before_meetings;
     }
 
     pub fn get(&self) -> &Settings {
@@ -107,7 +131,10 @@ impl SettingsFile {
             // Even if saving fails: the key is gone.
             self.current.polish.has_key = false;
         }
-        let unknown = self.unknown && patch.pointer("/history/keep").is_none();
+        let unknown = Unknown {
+            history: self.unknown.history && patch.pointer("/history/keep").is_none(),
+            sound: self.unknown.sound && patch.pointer("/meetings/keepAudioDays").is_none(),
+        };
         self.store(next, unknown)
     }
 
@@ -132,7 +159,7 @@ impl SettingsFile {
         }
     }
 
-    fn store(&mut self, next: Settings, unknown: bool) -> Result<Settings> {
+    fn store(&mut self, next: Settings, unknown: Unknown) -> Result<Settings> {
         if next != self.current || unknown != self.unknown {
             if self.unkept {
                 match files::set_aside(&self.path) {
@@ -144,15 +171,17 @@ impl SettingsFile {
                 }
             }
             let mut json = serde_json::to_value(&next).expect("settings are plain data");
-            if unknown {
-                json[PAUSED] = true.into();
+            for (is_so, name) in [(unknown.history, PAUSED), (unknown.sound, SOUND_PAUSED)] {
+                if is_so {
+                    json[name] = true.into();
+                }
             }
             let json = serde_json::to_vec_pretty(&json).expect("settings are plain data");
             files::write_atomic(&self.path, &json).map_err(|e| {
                 log::error!("settings: {e}");
                 AppError::new("disk", "The settings could not be saved. Check that the disk is not full.")
             })?;
-            (self.current, self.unknown) = (next, unknown);
+            (self.current, self.unknown, self.before_meetings) = (next, unknown, false);
         }
         Ok(self.current.clone())
     }
@@ -172,11 +201,18 @@ struct Found {
     settings: Settings,
     loaded: Loaded,
     unkept: bool,
-    unknown: bool,
+    unknown: Unknown,
+    before_meetings: bool,
 }
 
 fn load(path: &Path) -> Found {
-    let nothing = |loaded, unkept, unknown| Found { settings: Settings::default(), loaded, unkept, unknown };
+    let nothing = |loaded, unkept, lost| Found {
+        settings: Settings::default(),
+        loaded,
+        unkept,
+        unknown: Unknown { history: lost, sound: lost },
+        before_meetings: false,
+    };
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -195,8 +231,9 @@ fn load(path: &Path) -> Found {
             return nothing(Loaded::Damaged, files::set_aside(path).is_err(), true);
         }
     };
-    let paused = value.as_object_mut().and_then(|v| v.remove(PAUSED));
-    let mut unknown = paused.is_some_and(|p| p != false);
+    let before_meetings = value.get("meetings").is_none();
+    let mut marked = |name| value.as_object_mut().and_then(|v| v.remove(name)).is_some_and(|p| p != false);
+    let mut unknown = Unknown { history: marked(PAUSED), sound: marked(SOUND_PAUSED) };
     let mut settings = Settings::default();
     for (key, bad) in leaves(&value) {
         let before = settings.clone();
@@ -204,11 +241,12 @@ fn load(path: &Path) -> Found {
             log::warn!("settings: ignored a bad value for {}", key.join("."));
             settings = before;
             // The defaults keep everything, which may not be what was chosen.
-            unknown |= matches!(key.join(".").as_str(), "history" | "history.keep" | "history.keepAudio");
+            unknown.history |= matches!(key.join(".").as_str(), "history" | "history.keep" | "history.keepAudio");
+            unknown.sound |= matches!(key.join(".").as_str(), "meetings" | "meetings.keepAudioDays");
         }
     }
     tidy(&mut settings);
-    Found { settings, loaded: Loaded::Fine, unkept: false, unknown }
+    Found { settings, loaded: Loaded::Fine, unkept: false, unknown, before_meetings }
 }
 
 fn was_set_aside(path: &Path) -> bool {
@@ -329,6 +367,39 @@ mod tests {
         let (_d, path) = file(r#"{"meetings":{"told":true,"maxHours":9,"keepAudioDays":30}}"#);
         let (s, _) = SettingsFile::open(&path);
         assert_eq!(s.get().meetings, MeetingSettings { told: true, keep_audio_days: 30, ..Default::default() });
+    }
+
+    /// The default is to delete the sound at once. It must not take the place of
+    /// a choice that was lost.
+    #[test]
+    fn how_long_sound_is_kept_is_unknown_until_it_is_chosen_again() {
+        let choose = |s: &mut SettingsFile| s.patch(&json!({ "meetings": { "keepAudioDays": 0 } })).unwrap();
+        for lost in [r#"{"theme":"da"#, r#"{"meetings":{"keepAudioDays":31}}"#, r#"{"meetings":7}"#] {
+            let (_d, path) = file(lost);
+            let (mut s, _) = SettingsFile::open(&path);
+            assert!(s.sound_paused(), "{lost}");
+            s.patch(&json!({ "theme": "dark" })).unwrap();
+            drop(s);
+            let (mut s, _) = SettingsFile::open(&path);
+            assert!(s.sound_paused(), "{lost}: also after another start");
+            choose(&mut s);
+            assert!(!s.sound_paused());
+            drop(s);
+            assert!(!SettingsFile::open(&path).0.sound_paused(), "{lost}");
+        }
+        // From a version without meetings. That says something only if there is
+        // sound, which that version cannot have made.
+        let (_d, path) = file(r#"{"theme":"dark"}"#);
+        let (mut s, _) = SettingsFile::open(&path);
+        assert!(!s.sound_paused());
+        s.there_is_sound();
+        assert!(s.sound_paused() && !s.history_paused());
+        choose(&mut s);
+        assert!(!s.sound_paused());
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, _) = SettingsFile::open(dir.path().join("settings.json"));
+        s.there_is_sound();
+        assert!(!s.sound_paused(), "a new one has nothing to lose");
     }
 
     #[test]
