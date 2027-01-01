@@ -99,7 +99,7 @@ pub use gate::{SpeechGate, SpeechSpan};
 pub use meeting::{
     cut_off_recording, cut_recording, free_space, is_echo, lowest_priority, repair_recording,
     silence_recording, Blanker, EchoCheck, LineMaker, MeetingClock, Piece, Side, Sleep, SpokenLine,
-    Track, TrackConfig, TrackEnd, TrackEvent, TrackEvents, TrackSource, TrackStatus, WavFile,
+    Track, TrackConfig, TrackEnd, TrackEvent, TrackEvents, TrackSource, TrackStatus, WallClock, WavFile,
 };
 pub use recognizer::{
     gives_word_times, load, load_with, Hints, LoadOptions, Recognizer, Transcript, Word,

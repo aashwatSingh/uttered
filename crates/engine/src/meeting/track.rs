@@ -207,6 +207,14 @@ impl Track {
     }
 }
 
+/// A place in the recording that is not before the moment `when`. The clock said
+/// `now` at `asked` or later; how much later nobody knows.
+fn not_before(now: u64, asked: Instant, when: Instant, samples: impl Fn(Duration) -> u64) -> u64 {
+    let before = samples(asked.saturating_duration_since(when));
+    let after = samples(when.saturating_duration_since(asked));
+    (now + after).saturating_sub(before)
+}
+
 fn internal() -> EngineError {
     EngineError::new(ErrorKind::Internal, "The recording could not start. Try again.")
 }
@@ -386,8 +394,9 @@ impl Worker {
     }
 
     fn turn(&mut self) -> std::io::Result<()> {
+        let asked = Instant::now();
         let (now, paused) = self.clock.now();
-        self.note_blanks(now);
+        self.note_blanks(asked, now);
         if paused {
             if !self.paused {
                 self.paused = true;
@@ -407,8 +416,9 @@ impl Worker {
     }
 
     fn finish(&mut self) -> std::io::Result<()> {
+        let asked = Instant::now();
         let (now, paused) = self.clock.now();
-        self.note_blanks(now);
+        self.note_blanks(asked, now);
         // After a sleep, what the devices gave since then is not wanted.
         if !paused {
             self.listen(now);
@@ -437,15 +447,17 @@ impl Worker {
         Ok(())
     }
 
-    fn note_blanks(&mut self, now: u64) {
+    /// `asked`: just before the clock said `now`. The computer may do something
+    /// else between any two lines here. That may only make a silence longer.
+    fn note_blanks(&mut self, asked: Instant, now: u64) {
         let Some(blanker) = &self.blanker else { return };
         for (when, on) in blanker.since(&mut self.blank_mark) {
-            let at = now.saturating_sub(self.samples(when.elapsed()));
             let around = self.samples(AROUND);
             if on {
+                let at = now.saturating_sub(self.samples(when.elapsed()));
                 self.blanks.start(at.saturating_sub(around));
             } else {
-                self.blanks.end(at + around);
+                self.blanks.end(not_before(now, asked, when, |t| self.samples(t)) + around);
             }
         }
     }

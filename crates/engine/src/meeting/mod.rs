@@ -26,7 +26,7 @@ mod wavfile;
 mod real_windows_tests;
 
 pub use blank::Blanker;
-pub use clock::{MeetingClock, Sleep};
+pub use clock::{MeetingClock, Sleep, WallClock};
 pub use echo::{is_echo, EchoCheck};
 pub use lines::{lowest_priority, LineMaker, Side, SpokenLine};
 pub use pieces::{cut_recording, Piece};

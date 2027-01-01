@@ -5,7 +5,7 @@
 
 use crate::SAMPLE_RATE;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// The tracks look at the clock about fifty times a second. When nobody looked
@@ -31,12 +31,41 @@ struct Shared {
     state: Mutex<State>,
 }
 
-/// Time since any fixed moment, and the part of it in which the computer was
-/// awake.
+/// What the clocks of this computer say, each since some fixed moment.
 #[derive(Debug, Clone, Copy)]
-struct Look {
-    total: Duration,
-    awake: Duration,
+pub(super) struct Look {
+    /// The exact one. Whether it goes on during a sleep depends on the computer.
+    pub exact: Duration,
+    /// Goes on during a sleep. Moves in steps of a few hundredths of a second.
+    pub wall: Duration,
+    /// Stands still during a sleep. Moves in such steps too.
+    pub awake: Duration,
+}
+
+/// Less than this is only the steps of the coarse clocks.
+const STEPS: Duration = Duration::from_millis(100);
+
+/// How much time is between two looks, and in how much of it the computer was
+/// awake. Right whichever way the exact clock behaves.
+fn passed(last: Look, now: Look) -> (Duration, Duration) {
+    let exact = now.exact.saturating_sub(last.exact);
+    let total = exact.max(now.wall.saturating_sub(last.wall));
+    let asleep = total.saturating_sub(now.awake.saturating_sub(last.awake));
+    (total, if asleep < STEPS { exact } else { total - asleep })
+}
+
+/// The time since this was made, with the time in which the computer slept.
+#[derive(Debug, Clone, Copy)]
+pub struct WallClock(Look);
+
+impl WallClock {
+    pub fn start() -> Self {
+        Self(look())
+    }
+
+    pub fn passed(&self) -> Duration {
+        passed(self.0, look()).0
+    }
 }
 
 struct State {
@@ -53,11 +82,10 @@ impl MeetingClock {
 
     /// For tests: a clock that runs faster than the one on the wall.
     pub fn at_speed(speed: f64) -> Self {
-        let origin = Instant::now();
-        Self::with(speed, move || look(origin))
+        Self::with(speed, look)
     }
 
-    fn with(speed: f64, look: impl Fn() -> Look + Send + Sync + 'static) -> Self {
+    pub(super) fn with(speed: f64, look: impl Fn() -> Look + Send + Sync + 'static) -> Self {
         let last = look();
         Self(Arc::new(Shared {
             speed,
@@ -75,8 +103,7 @@ impl MeetingClock {
     fn state(&self) -> MutexGuard<'_, State> {
         let mut state = self.0.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let now = (self.0.look)();
-        let total = now.total.saturating_sub(state.last.total);
-        let awake = now.awake.saturating_sub(state.last.awake);
+        let (total, awake) = passed(state.last, now);
         state.last = now;
         if state.paused {
             // Devices are closed, so a sleep changes nothing.
@@ -128,41 +155,42 @@ impl MeetingClock {
     }
 }
 
-/// Windows counts the time asleep for us. The exact clock may or may not
-/// include it, so both are asked.
+static ORIGIN: LazyLock<Instant> = LazyLock::new(Instant::now);
+
 #[cfg(windows)]
-fn look(origin: Instant) -> Look {
+fn look() -> Look {
     use windows::Win32::System::SystemInformation::GetTickCount64;
     use windows::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
-    let exact = origin.elapsed();
-    // Good to a hundredth of a second, which is enough to notice a sleep.
+    let exact = ORIGIN.elapsed();
     let mut hundred_nanos = 0u64;
     // SAFETY: the second call writes one number.
     let (ticks, known) =
         unsafe { (GetTickCount64(), QueryUnbiasedInterruptTime(&mut hundred_nanos).as_bool()) };
-    let asleep = Duration::from_millis(ticks)
-        .saturating_sub(Duration::from_nanos(hundred_nanos.saturating_mul(100)));
-    Look { total: if known { exact + asleep } else { exact }, awake: exact }
+    let wall = Duration::from_millis(ticks);
+    let awake = Duration::from_nanos(hundred_nanos.saturating_mul(100));
+    Look { exact, wall, awake: if known { awake } else { wall } }
 }
 
 /// Here a sleep is only noticed by the time in which nobody looked.
 #[cfg(not(windows))]
-fn look(origin: Instant) -> Look {
-    let exact = origin.elapsed();
-    Look { total: exact, awake: exact }
+fn look() -> Look {
+    let exact = ORIGIN.elapsed();
+    Look { exact, wall: exact, awake: exact }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const MS: fn(u64) -> Duration = Duration::from_millis;
+
     /// A clock whose time the test sets: (total, awake) in milliseconds.
-    fn by_hand() -> (MeetingClock, impl Fn(u64, u64)) {
+    fn by_hand(exact_sleeps_too: bool) -> (MeetingClock, impl Fn(u64, u64)) {
         let hands = Arc::new(Mutex::new((1_000, 1_000)));
         let read = hands.clone();
         let clock = MeetingClock::with(1.0, move || {
             let (total, awake) = *read.lock().unwrap();
-            Look { total: Duration::from_millis(total), awake: Duration::from_millis(awake) }
+            Look { exact: MS(if exact_sleeps_too { awake } else { total }), wall: MS(total), awake: MS(awake) }
         });
         let wait = move |total, awake| {
             let mut hands = hands.lock().unwrap();
@@ -171,9 +199,29 @@ mod tests {
         (clock, wait)
     }
 
+    /// Three minutes asleep are three minutes, and not six.
+    #[test]
+    fn a_sleep_is_as_long_as_it_was_whatever_the_exact_clock_does() {
+        let at = |exact, wall, awake| Look { exact: MS(exact), wall: MS(wall), awake: MS(awake) };
+        let before = at(500, 90_000, 70_000);
+        for (exact, what) in [(180_520, "goes on"), (520, "stands still")] {
+            let (total, awake) = passed(before, at(exact, 270_016, 70_015));
+            assert_eq!(total.as_secs(), 180, "{what}: {total:?}");
+            assert!(awake < MS(30), "{what}: {awake:?}");
+        }
+        // Awake: the exact clock counts, and not the steps of the others.
+        for (wall, awake) in [(0, 0), (16, 0), (0, 16), (16, 16), (32, 16)] {
+            let (total, was_awake) = passed(before, at(520, 90_000 + wall, 70_000 + awake));
+            assert!((MS(20)..=MS(32)).contains(&total) && was_awake == MS(20), "{wall} {awake}: {total:?} {was_awake:?}");
+        }
+        // Busy for a while, and asleep for a part of it.
+        let (total, awake) = passed(before, at(3_500, 93_000, 71_000));
+        assert_eq!((total, awake), (MS(3_000), MS(1_000)));
+    }
+
     #[test]
     fn pauses_do_not_count() {
-        let (clock, wait) = by_hand();
+        let (clock, wait) = by_hand(false);
         wait(3_000, 3_000);
         assert_eq!(clock.now_ms(), 3_000);
         clock.pause();
@@ -190,11 +238,11 @@ mod tests {
     fn after_a_sleep_the_clock_waits() {
         // Once with an exact clock that stands still while asleep, once with
         // one that goes on.
-        for awake in [20, 600_000] {
-            let (clock, wait) = by_hand();
+        for stands_still in [true, false] {
+            let (clock, wait) = by_hand(stands_still);
             wait(2_000, 2_000);
             clock.now_ms();
-            wait(600_000, awake);
+            wait(600_000, 20);
             assert_eq!(clock.clone().now_ms(), 2_000);
             wait(1_000, 1_000);
             assert_eq!((clock.now_ms(), clock.is_paused()), (2_000, true));
@@ -213,5 +261,8 @@ mod tests {
         let now = clock.now_ms();
         assert!((500..5_000).contains(&now), "{now}");
         assert!(!clock.is_paused());
+        let wall = WallClock::start();
+        std::thread::sleep(MS(30));
+        assert!((MS(30)..MS(3_000)).contains(&wall.passed()));
     }
 }
