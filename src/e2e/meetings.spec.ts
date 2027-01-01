@@ -172,6 +172,9 @@ for (const theme of ["light", "dark"] as const) {
       await accessible(page, "transcript");
       await page.getByRole("button", { name: "Delete from here to the end" }).click();
       await accessible(page, "question");
+      await page.goto("/?mock=meetingStates&a=unfinished#/notes/m6");
+      await expect(page.locator(".pane-words .offer")).toContainText("The rest of the transcript is missing.");
+      await accessible(page, "unfinished transcript");
       await page.goto("/?mock=noWriter#/settings/meetings");
       await accessible(page, "settings");
       await page.goto("/#/notes");
@@ -200,7 +203,7 @@ for (const [width, height] of [[1080, 740], [720, 520], [360, 640]] as const) {
     await expect(page.getByRole("button", { name: "Stop" })).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole("textbox", { name: "My notes" })).toBeInViewport();
     await noSideways(page);
-    for (const hash of ["notes/m1", "notes/m3", "settings/meetings"]) {
+    for (const hash of ["notes/m1", "notes/m3", "notes/m6", "notes/m7", "settings/meetings"]) {
       await page.goto(`/?mock=meetingStates&a=${hash}#/${hash}`);
       await page.waitForTimeout(400);
       await noSideways(page);
