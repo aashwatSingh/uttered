@@ -121,3 +121,23 @@ fn a_damaged_model_is_an_error_and_not_the_end_of_the_app() {
     std::fs::write(&encoder, b"short").unwrap();
     assert_eq!(load(&copy).err().unwrap().kind(), ErrorKind::ModelFailed);
 }
+
+/// For meetings: the same words as in a dictation, each with its time.
+#[test]
+fn parakeet_tells_when_each_word_was_said() {
+    let _turn = turn();
+    for model in [SMALL, ENGLISH, MULTILINGUAL].into_iter().filter_map(model) {
+        // Two seconds of quiet first, so that a time of zero cannot pass.
+        let pcm = [vec![0.0; 32_000], speech()].concat();
+        let mut recognizer = load_with(&model, &LoadOptions { threads: Some(1), word_hints: false }).unwrap();
+        let text = recognizer.transcribe(&pcm, &Hints::default()).unwrap().text;
+        let words = recognizer.transcribe_timed(&pcm, &Hints::default()).unwrap();
+        let joined: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(joined.join(" "), text, "{}", model.id);
+        assert!(words.len() >= 7, "{}: {text}", model.id);
+        assert!(words.windows(2).all(|w| w[0].at_ms <= w[1].at_ms), "{}: {words:?}", model.id);
+        assert!((1_800..3_000).contains(&words[0].at_ms), "{}: {words:?}", model.id);
+        let end = words.last().unwrap().end_ms;
+        assert!((4_000..=5_200).contains(&end), "{}: {words:?}", model.id);
+    }
+}

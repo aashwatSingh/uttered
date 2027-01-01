@@ -212,7 +212,10 @@ fn check(run: Running, played: &[u64], late: u64) -> Vec<TrackEvent> {
     std::thread::sleep(Duration::from_secs(1));
     let now = run.clock.now_ms();
     let end = run.track.stop().unwrap();
-    let parts = loud(&run.path);
+    let mut parts = loud(&run.path);
+    // A card that is switched on or off gives what was left in its buffer,
+    // about 50 ms of it. Nothing was played at that moment.
+    parts.retain(|(from, to)| to - from >= 200);
     let events = run.events.lock().unwrap().clone();
     eprintln!("played from {played:?}, ended at {now}: {events:?}");
     assert_eq!(parts.len(), played.len(), "{parts:?}");
