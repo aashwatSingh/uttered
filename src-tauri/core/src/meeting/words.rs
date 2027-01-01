@@ -9,7 +9,7 @@
 //! whatever goes wrong, the rest can be done later from the last moment that is
 //! in the database.
 
-use super::hands::{model_stopped, Hands};
+use super::hands::{file_of, model_stopped, Hands};
 use super::keep;
 use super::machine::{Event, Rest};
 use crate::app::Core;
@@ -70,6 +70,8 @@ struct Job {
     done: u64,
     /// It cannot go on, and why.
     broken: Option<EngineError>,
+    /// Where the echoes of deleted lines are, in case they come out as such.
+    echoes: Vec<(i64, i64)>,
 }
 
 fn length(p: &Piece) -> u64 {
@@ -91,6 +93,7 @@ impl Job {
             total: 0,
             done: 0,
             broken: None,
+            echoes: Vec::new(),
         }
     }
 
@@ -300,6 +303,11 @@ impl Words {
             });
         }
         Ok(result)
+    }
+
+    /// Lines of "them" were deleted. Call it while nothing can be saved.
+    pub fn unwanted_echoes(&self, note: &str, stretches: &[(i64, i64)]) {
+        self.change_job(note, |j| j.echoes.extend(stretches));
     }
 
     /// A dictation is being recorded or recognised, or no longer. Never waits.
@@ -671,6 +679,8 @@ impl Worker {
     /// Judges the lines of "you" that "them" has caught up with.
     fn judge(&mut self, core: &Core, note: &str) {
         let (Some(store), Some(m)) = (core.store(), self.memory.get_mut(note)) else { return };
+        // Nothing may be deleted between what is found out here and what follows.
+        let _saving = self.words.saving.lock();
         let until = self.words.them_until(note);
         let mut judged = Vec::new();
         while m.open.front().is_some_and(|(_, l)| l.end_ms + BEYOND <= until) {
@@ -680,16 +690,26 @@ impl Worker {
         if let Err(e) = store.judge_lines(note, &judged) {
             log::warn!("meeting: echoes were not saved: {}", e.code);
         }
+        let (echoes, folder) = self.words.change(|i| i.job(note).map(|j| (j.echoes.clone(), j.folder.clone()))).unwrap_or_default();
         let after = if m.echo.proven() && !m.speakers {
             m.speakers = true;
             log::info!("meeting: the microphone hears the loudspeakers");
             core.change_meeting(note, |m| m.speakers = true);
+            for (from, to) in &echoes {
+                keep::silence(&file_of(&folder, Track::You), *from as u64, *to as u64);
+            }
             0
         } else if m.speakers {
             first - 1
         } else {
             return;
         };
+        let gone = if echoes.is_empty() { Ok(None) } else { store.delete_echoes(note, &echoes) };
+        let gone = gone.unwrap_or_else(|e| {
+            log::error!("meeting: an echo was not deleted: {}", e.code);
+            None
+        });
+        let after = gone.map_or(after, |before| before.min(after));
         core.meetings.show_lines(MeetingLines { note_id: note.into(), after });
     }
 

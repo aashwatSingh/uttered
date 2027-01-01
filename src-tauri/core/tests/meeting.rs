@@ -908,6 +908,36 @@ fn echoes_are_hidden_once_they_are_proven_and_then_all_of_them() {
     assert_eq!((text.matches("**Them**").count(), text.matches("**You**").count()), (5, 1), "{text}");
 }
 
+/// N26a with loudspeakers: what they said is in your recording too, and may be
+/// recognised there after their line was deleted.
+#[test]
+fn a_deleted_line_does_not_come_back_as_its_echo() {
+    let at = [1.0, 6.0, 11.0, 16.0, 21.0];
+    let heard = at.map(|a| a + 0.1);
+    let (s, id) = left_behind(&heard, &at, LONG, |m| {
+        m.same.store(true, SeqCst);
+        m.slow.store(700, SeqCst);
+    });
+    s.keep_sound();
+    let theirs = |ms: i64| s.said(&id, LineSide::Them).into_iter().find(|l| (l.start_ms - ms).abs() < 1_000);
+    // Before its echo is written down, and one whose echo is there already.
+    for ms in [16_000, 6_000] {
+        until("their line", || theirs(ms).is_some());
+        let line = theirs(ms).unwrap();
+        s.core.delete_meeting_lines(&id, line.n, Some(line.n)).unwrap();
+    }
+    assert!(s.written(&id).speakers);
+    let left: Vec<i64> = s.lines(&id).iter().map(|l| (l.start_ms + 500) / 1_000).collect();
+    assert!(left.iter().all(|second| [1, 11, 21].contains(second)) && left.len() == 6, "{:?}", s.lines(&id));
+    for side in ["you", "them"] {
+        let sound = s.sound(&id, side);
+        for gone in [6_100, 16_100] {
+            assert_eq!(loudest(&sound, gone, gone + 2_500), 0.0, "{side} {gone}");
+        }
+        assert!(loudest(&sound, 11_000, 14_000) > 0.1, "{side}");
+    }
+}
+
 /// N10 and N20.
 #[test]
 fn a_pause_is_not_recorded_and_the_dictionary_applies() {

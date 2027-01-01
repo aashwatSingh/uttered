@@ -112,6 +112,20 @@ pub struct Removed {
     /// Everything from this moment on, or only the stretches below.
     pub from_ms: Option<i64>,
     pub stretches: Vec<(Side, i64, i64)>,
+    /// Where the microphone may have heard what "them" said in these lines. A
+    /// line of "you" from there that turns out to be an echo has to go too.
+    pub echoes: Vec<(i64, i64)>,
+}
+
+/// An echo is heard between so long before and so long after the words it
+/// repeats, in milliseconds. The times are those of `echo.rs` in the engine.
+const ECHO_BEFORE: i64 = 300;
+const ECHO_AFTER: i64 = 500;
+
+/// Whether the microphone heard this line from the loudspeakers in one of these
+/// stretches.
+fn repeats(l: &Line, stretches: &[(i64, i64)]) -> bool {
+    l.echo && stretches.iter().any(|(from, to)| l.start_ms <= *to && l.end_ms >= *from)
 }
 
 impl Store {
@@ -250,13 +264,17 @@ impl Store {
             None => Some(all.iter().find(|l| l.n == from).ok_or_else(|| deleted("line"))?.start_ms),
             Some(_) => None,
         };
-        let out: Vec<&Line> = all
+        let meant = |l: &Line| match (from_ms, to) {
+            (Some(ms), _) => l.start_ms >= ms,
+            (None, to) => l.n >= from && to.is_some_and(|to| l.n <= to),
+        };
+        let echoes: Vec<(i64, i64)> = all
             .iter()
-            .filter(|l| match (from_ms, to) {
-                (Some(ms), _) => l.start_ms >= ms,
-                (None, to) => l.n >= from && to.is_some_and(|to| l.n <= to),
-            })
+            .filter(|l| meant(l) && l.side == LineSide::Them)
+            .map(|l| ((l.start_ms - ECHO_BEFORE).max(0), l.end_ms + ECHO_AFTER))
             .collect();
+        // The same words are in the hidden echo, one click away and in every export.
+        let out: Vec<&Line> = all.iter().filter(|l| meant(l) || repeats(l, &echoes)).collect();
         let first = out.iter().map(|l| l.n).min().ok_or_else(|| deleted("line"))?;
         for l in &out {
             tx.execute("DELETE FROM meeting_lines WHERE note_id=?1 AND n=?2", params![note_id, l.n]).map_err(fail)?;
@@ -265,6 +283,8 @@ impl Store {
         put(&tx, &m).map_err(fail)?;
         tx.commit().map_err(fail)?;
         empty_log(&db);
+        // Also where no line was made of an echo so far.
+        let heard = echoes.iter().filter(|_| m.speakers).map(|(from, to)| (Side::You, *from, *to));
         let stretches = out
             .iter()
             .filter_map(|l| match l.side {
@@ -272,8 +292,25 @@ impl Store {
                 LineSide::Them => Some((Side::Them, l.start_ms, l.end_ms)),
                 LineSide::Mark => None,
             })
+            .chain(heard)
             .collect();
-        Ok(Removed { after: first - 1, from_ms, stretches })
+        Ok(Removed { after: first - 1, from_ms, stretches, echoes })
+    }
+
+    /// Deletes the echoes of lines that were deleted before anybody knew that
+    /// these are echoes. Returns the last number before the first, if any went.
+    pub fn delete_echoes(&self, note_id: &str, stretches: &[(i64, i64)]) -> Result<Option<i64>> {
+        let mut db = self.db.lock();
+        let tx = db.transaction().map_err(fail)?;
+        let all = lines(&tx, note_id, 0, "1").map_err(fail)?;
+        let gone: Vec<i64> = all.iter().filter(|l| repeats(l, stretches)).map(|l| l.n).collect();
+        let Some(first) = gone.iter().min() else { return Ok(None) };
+        for n in &gone {
+            tx.execute("DELETE FROM meeting_lines WHERE note_id=?1 AND n=?2", params![note_id, n]).map_err(fail)?;
+        }
+        tx.commit().map_err(fail)?;
+        empty_log(&db);
+        Ok(Some(first - 1))
     }
 
     /// Deletes the meeting and keeps the note, unless nobody wrote anything in

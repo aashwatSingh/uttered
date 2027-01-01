@@ -419,6 +419,7 @@ impl Core {
         let after = self.meetings.words.while_deleting(note_id, || {
             let removed = store.delete_meeting_lines(note_id, from, to)?;
             self.meetings.scribe.outdated(note_id);
+            self.meetings.words.unwanted_echoes(note_id, &removed.echoes);
             Ok((self.silence_meeting(note_id, &removed), removed.after))
         })?;
         // The summary went with them, so it is written again.

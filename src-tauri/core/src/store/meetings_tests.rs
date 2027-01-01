@@ -226,6 +226,38 @@ fn deleting_from_here_goes_by_time_and_takes_the_summary() {
     assert_eq!(s.delete_meeting_lines(&id, 2, None).unwrap_err().code, "notFound");
 }
 
+/// What the other side said is in its echo as well.
+#[test]
+fn an_echo_goes_with_the_line_it_repeats() {
+    let (_d, s) = store();
+    let echo = |at, text| NewLine { echo: Echo::Yes, ..you(at, text) };
+    let all = [them(1_000, "a"), echo(800, "A"), you(1_200, "mine"), them(5_000, "b"), echo(5_300, "B"), them(9_000, "c"), echo(8_750, "C")];
+    let fill = |speakers: bool| {
+        let id = s.create_meeting(None, 1).unwrap();
+        s.add_meeting_lines(&id, &all, None).unwrap();
+        s.change_meeting(&id, |m| m.speakers = speakers).unwrap();
+        id
+    };
+    let left = |id: &str| texts(&s, id).into_iter().map(|t| t.1).collect::<String>();
+    let id = fill(true);
+    let r = s.delete_meeting_lines(&id, 1, Some(1)).unwrap();
+    assert_eq!((left(&id).as_str(), r.after), ("minebBcC", 0));
+    assert!(r.stretches.contains(&(Side::You, 700, 2_400)), "its sound too, also where nobody made a line of it: {:?}", r.stretches);
+    // The echo of the first deleted line may begin before that line.
+    let r = s.delete_meeting_lines(&id, 6, None).unwrap();
+    assert_eq!((left(&id).as_str(), r.from_ms), ("minebB", Some(9_000)));
+    assert!(r.stretches.contains(&(Side::You, 8_750, 9_650)));
+    // With headphones these are the person's own words.
+    let id = fill(false);
+    let r = s.delete_meeting_lines(&id, 1, Some(1)).unwrap();
+    assert_eq!((left(&id).as_str(), r.stretches.len()), ("AminebBcC", 1));
+    // And if it turns out later that they are not, they go.
+    assert_eq!(s.delete_echoes(&id, &r.echoes).unwrap(), None);
+    s.change_meeting(&id, |m| m.speakers = true).unwrap();
+    assert_eq!(s.delete_echoes(&id, &r.echoes).unwrap(), Some(1));
+    assert_eq!(left(&id), "minebBcC");
+}
+
 #[test]
 fn deleting_one_line_takes_what_came_only_from_it() {
     let (_d, s) = store();
