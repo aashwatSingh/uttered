@@ -136,13 +136,14 @@ pub fn write(lines: &[Line], model: &mut dyn Model, progress: &mut dyn FnMut(f32
     Ok(found.written(summary, &turns))
 }
 
-/// What a check decided, for a person who tunes the rules. Not for the app.
+/// What the checks make of one answer about all of the lines, and why the rest was left out.
+/// For a person who tunes the rules. Not for the app.
 #[doc(hidden)]
-pub fn explain(lines: &[Line], answer: &str) -> Vec<String> {
+pub fn judge(lines: &[Line], answer: &str) -> (Written, Vec<String>) {
     let turns = turns::join(lines);
     let lang = lang::of(&turns);
-    let Ok(a) = serde_json::from_str::<prompt::Answer>(answer) else { return vec!["not an answer".into()] };
     let mut found = check::Found::default();
-    found.take(a, &turns, 0..turns.len(), lang);
-    found.dropped
+    found.take(serde_json::from_str(answer).unwrap_or_default(), &turns, 0..turns.len(), lang);
+    let dropped = std::mem::take(&mut found.dropped);
+    (found.written(vec![], &turns), dropped)
 }
