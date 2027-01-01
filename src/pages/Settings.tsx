@@ -7,12 +7,14 @@ import { hrefFor, useRoute } from "../lib/route";
 import { addressProblem, hostOf, isLocal } from "../lib/address";
 import { toast } from "../lib/toast";
 import type { CleanupLevel, HistoryKeep, Platform, PolishProvider, PolishTest, Settings, Theme } from "../lib/types";
-import { Button, Field, Keys, Pick, Select, Switch } from "../ui/controls";
+import { MeetingsSection } from "../meeting/MeetingsSection";
+import { Button, Field, Keys, Pick, Select } from "../ui/controls";
 import { Confirm } from "../ui/Dialog";
 import { Glide } from "../ui/Glide";
 import { MicTest } from "../ui/MicTest";
 import { MicHelp } from "../ui/MicHelp";
 import { Models, WrongLanguage } from "../ui/Models";
+import { Row, Section, Toggle } from "../ui/Setting";
 import { ShortcutField } from "../ui/ShortcutField";
 
 const SECTIONS = [
@@ -22,6 +24,7 @@ const SECTIONS = [
   ["cleanup", "Clean-up"],
   ["polish", "AI polish"],
   ["bar", "Bar and sounds"],
+  ["meetings", "Meetings"],
   ["privacy", "Privacy"],
   ["app", "App"],
   ["about", "About"],
@@ -120,60 +123,10 @@ export function SettingsPage() {
         <Cleanup />
         <Polish />
         <BarAndSounds />
+        <MeetingsSection />
         <Privacy />
         <AppSection />
         <About />
-      </div>
-    </div>
-  );
-}
-
-function Section({ id, title, about, children }: { id: SectionId; title: string; about?: ReactNode; children: ReactNode }) {
-  return (
-    <section className="setting-section" id={`s-${id}`} aria-labelledby={`s-${id}-title`}>
-      <h2 id={`s-${id}-title`} tabIndex={-1}>
-        {title}
-      </h2>
-      {about && <p className="hint section-about">{about}</p>}
-      <div className="setting-rows">{children}</div>
-    </section>
-  );
-}
-
-interface RowProps {
-  title: string;
-  about?: ReactNode;
-  /** Put the control under the words instead of beside them. */
-  tall?: boolean;
-  children: ReactNode;
-}
-
-function Row({ title, about, tall, children }: RowProps) {
-  return (
-    <div className="setting" data-tall={tall || undefined}>
-      <div className="setting-say">
-        <h3>{title}</h3>
-        {about && <p className="hint">{about}</p>}
-      </div>
-      <div className="setting-do">{children}</div>
-    </div>
-  );
-}
-
-function Toggle({ title, about, on, disabled, onChange }: { title: string; about?: ReactNode; on: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
-  const id = useId();
-  return (
-    <div className="setting setting-toggle" data-off={disabled || undefined}>
-      <div className="setting-say">
-        <h3>{title}</h3>
-        {about && (
-          <p className="hint" id={id}>
-            {about}
-          </p>
-        )}
-      </div>
-      <div className="setting-do">
-        <Switch on={on} label={title} describedBy={about ? id : undefined} disabled={disabled} onChange={onChange} />
       </div>
     </div>
   );
@@ -691,7 +644,7 @@ function Privacy() {
       title="Privacy"
       about={
         <>
-          Your voice is turned into text on this computer and is never uploaded. Uttered goes online only to download a speech model, to look for a new version if you allow it, and for AI polish if you turn it on. It collects nothing about you.
+          Your voice is turned into text on this computer and is never uploaded. Uttered goes online only to download a model, to look for a new version if you allow it, and for AI polish if you turn it on. It collects nothing about you.
         </>
       }
     >
@@ -706,12 +659,12 @@ function Privacy() {
         onChange={(keepAudio) => void change({ history: { keepAudio } })}
       />
       <Toggle title="Put my clipboard back" about="Uttered writes by pasting. This restores what you had copied before." on={settings.restoreClipboard} onChange={(restoreClipboard) => void change({ restoreClipboard })} />
-      <Row title="Save a copy" about="History, dictionary, snippets, notes and settings in one JSON file. API keys are left out.">
+      <Row title="Save a copy" about="History, dictionary, snippets, notes, meetings and settings in one JSON file. API keys are left out.">
         <Button small busy={exporting} onClick={() => void exportAll()}>
           Export
         </Button>
       </Row>
-      <Row title="Clear history" about="Removes every entry and recording. Your dictionary, snippets and notes stay.">
+      <Row title="Clear history" about="Removes every dictation and its recording. Your dictionary, snippets, notes and meetings stay.">
         <Button small onClick={() => setAsking("clear")}>
           Clear
         </Button>

@@ -4,7 +4,8 @@ import { bytes } from "../lib/format";
 import { useApp, useEvent, useResource } from "../lib/store";
 import { toast } from "../lib/toast";
 import type { MeetingSettings, Writer } from "../lib/types";
-import { Button, Progress } from "../ui/controls";
+import { Button, Ghosts, Problem, Progress } from "../ui/controls";
+import { Confirm } from "../ui/Dialog";
 import { downloadText } from "../ui/Models";
 
 /** The models that can write a summary, and what can be done with them. */
@@ -44,6 +45,88 @@ export function useWriters() {
 export function writerInUse(writers: readonly Writer[] | undefined, settings: MeetingSettings): Writer | undefined {
   const there = writers?.filter((w) => w.state === "ready") ?? [];
   return there.find((w) => w.id === settings.writer) ?? there.find((w) => w.recommended) ?? there[0];
+}
+
+/** Every writing model, for the settings page. */
+export function WriterList({ settings, onUse }: { settings: MeetingSettings; onUse: (id: string) => void }) {
+  const state = useWriters();
+  const { progress } = useApp();
+  const [deleting, setDeleting] = useState<Writer | null>(null);
+  const { writers, busy } = state;
+  if (!writers) return state.error ? <Problem title="The list of writing models did not load" message={state.error} onRetry={state.reload} /> : <Ghosts rows={2} what="the writing models" />;
+  const used = writerInUse(writers, settings);
+  return (
+    <ul className="models">
+      {writers.map((w) => {
+        const p = progress[w.id];
+        const coming = w.state === "downloading";
+        const checking = p?.phase === "verifying" || p?.phase === "unpacking";
+        const part = w.state === "absent" && (p?.phase === "cancelled" || p?.phase === "failed") ? p.receivedBytes : 0;
+        return (
+          <li key={w.id} className="model">
+            <div className="model-say">
+              <h3>
+                {w.name}
+                {w === used && <span className="chip chip-strong">In use</span>}
+                {w !== used && w.recommended && <span className="chip chip-faint">Suggested</span>}
+                {w.state === "broken" && <span className="chip chip-out">Damaged</span>}
+              </h3>
+              <p className="hint">{w.description}</p>
+              <p className="model-facts mono muted">{w.state === "ready" ? `${bytes(w.diskBytes)} on disk` : `${bytes(w.downloadBytes)} to download`}</p>
+              {coming && (
+                <div className="model-progress">
+                  <Progress label={`${w.name} download`} value={(p?.receivedBytes ?? 0) / w.downloadBytes} busy={checking} />
+                  <span className="mono muted">{downloadText(p, w)}</span>
+                </div>
+              )}
+              {!coming && w.state !== "ready" && p?.phase === "failed" && (
+                <p className="wrong" role="alert">
+                  {p.error || "The download stopped."}
+                </p>
+              )}
+              {w.state === "broken" && <p className="wrong">Some of it is missing or changed. Download it again.</p>}
+            </div>
+            <div className="model-do">
+              {coming ? (
+                !checking && (
+                  <Button small aria-label={`Stop downloading ${w.name}`} onClick={() => state.cancel(w.id)}>
+                    Stop
+                  </Button>
+                )
+              ) : w.state === "ready" ? (
+                <>
+                  {w !== used && (
+                    <Button small look="primary" aria-label={`Use this: ${w.name}`} onClick={() => onUse(w.id)}>
+                      Use this
+                    </Button>
+                  )}
+                  <Button small look="quiet" busy={busy === w.id} aria-label={`Delete ${w.name}`} onClick={() => setDeleting(w)}>
+                    Delete
+                  </Button>
+                </>
+              ) : (
+                <Button small look={w.recommended && !used ? "primary" : "plain"} busy={busy === w.id} aria-label={`${part ? "Carry on downloading" : "Download"} ${w.name}`} onClick={() => state.download(w.id)}>
+                  {part ? "Carry on" : w.state === "broken" ? "Download again" : "Download"}
+                </Button>
+              )}
+            </div>
+          </li>
+        );
+      })}
+      {deleting && (
+        <Confirm
+          title={`Delete ${deleting.name}?`}
+          text={`This frees ${bytes(deleting.diskBytes)}. Summaries you have stay. ${writers.some((w) => w !== deleting && w.state === "ready") ? "The other model writes the next ones." : "New meetings then have a transcript and no summary."}`}
+          confirm="Delete"
+          onClose={() => setDeleting(null)}
+          onConfirm={() => {
+            state.remove(deleting.id);
+            setDeleting(null);
+          }}
+        />
+      )}
+    </ul>
+  );
 }
 
 /** Without a model there is no summary. Says what it takes, and gets it. */

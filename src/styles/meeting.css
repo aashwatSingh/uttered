@@ -141,6 +141,11 @@ button.sum-say:focus-visible { outline-offset: -2px; }
 .told-notice p { color: var(--ink); font-size: 1rem; }
 
 .note-delete svg { display: none; }
+/* Settings */
+.writers { padding-bottom: 0.1rem; }
+.writers + .models .model { padding-block: 0.8rem; }
+.writers + .models .model .mono { margin-top: 0.15rem; }
+
 @media (max-width: 920px) {
   .record-word, .note-delete > span { display: none; }
   .note-delete { padding-inline: 0.5em; }
