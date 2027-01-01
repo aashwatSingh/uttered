@@ -11,6 +11,7 @@ import { useMeetingState } from "./data";
 import { Summary, Working } from "./Summary";
 import { Transcript } from "./Transcript";
 import { anyWords, isWorking, type NoteMeeting } from "./useNoteMeeting";
+import { sectionsOf } from "./written";
 import { ENDS, factsOf, missingText } from "./words";
 import { CANNOT_WRITE, WriterOffer } from "./Writers";
 
@@ -114,7 +115,9 @@ export function SummaryPane(props: PaneProps & { onOpen: (from: number[]) => voi
       {meeting.written ? (
         <>
           <Summary meeting={meeting} there={there} onOpen={onOpen} onSaved={onSaved} />
-          <p className="hint pane-foot">Written by a model on this computer, which can be wrong. Choose a line with a time to see where it was said.</p>
+          <p className="hint pane-foot">
+            Written by a model on this computer, which can be wrong.{sectionsOf(meeting.written).some((x) => x.items.some((i) => i.from.length)) && " Choose a line with a time to see where it was said."}
+          </p>
         </>
       ) : (
         empty && <Nothing />
