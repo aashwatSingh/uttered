@@ -32,6 +32,8 @@ pub struct Paths {
     /// there after a crash becomes a history entry.
     pub meetings: PathBuf,
     pub models: PathBuf,
+    /// Models that write the notes of meetings.
+    pub writers: PathBuf,
     pub log: PathBuf,
 }
 
@@ -45,6 +47,7 @@ impl Paths {
             audio: data.join("audio"),
             meetings: data.join("meetings"),
             models: data.join("models"),
+            writers: data.join("writers"),
             log: data.join("uttered.log"),
         }
     }
@@ -114,6 +117,7 @@ pub struct Core {
     pub ui: Arc<dyn Ui>,
     pub desktop: Arc<dyn Desktop>,
     pub models: Models,
+    pub writers: crate::writing::Writers,
     pub(crate) mic: Mic,
     pub(crate) meetings: Meetings,
     pub(crate) records: Records,
@@ -160,6 +164,7 @@ impl Core {
             }
         };
         let models = Models::open(&paths.models)?;
+        let writers = crate::writing::Writers::open(&paths.writers)?;
         if first_run {
             // Offer the model that suits the language of the computer.
             let id = models.recommended(&settings.get().language);
@@ -186,6 +191,7 @@ impl Core {
             ui,
             desktop: options.desktop,
             models,
+            writers,
             mic,
             meetings: Meetings::default(),
             records: Records::default(),
@@ -342,6 +348,9 @@ impl Core {
         }
         if before.meetings.keep_audio_days != now.meetings.keep_audio_days {
             self.tidy_meetings();
+        }
+        if before.meetings.writer != now.meetings.writer {
+            self.meetings.look_for_writing();
         }
         self.ui.settings_changed(now);
     }

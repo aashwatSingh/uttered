@@ -11,9 +11,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uttered_core::app::{Core, Options, Paths, Ui};
 use uttered_core::desktop::*;
-use uttered_core::meeting::Pretend;
+use uttered_core::meeting::{Pen, Pretend};
 use uttered_core::model::*;
 use uttered_core::session::{Event, Slot};
+use uttered_core::writing::{self, WriteError};
 use uttered_engine::{
     read_wav, EngineError, ErrorKind, Hints, Recognizer, Transcriber, Transcript, WavSource, Word, SAMPLE_RATE,
 };
@@ -828,4 +829,193 @@ fn a_shorter_time_deletes_older_sound_at_once() {
     assert_eq!((has(&old), has(&new)), ((false, false), (true, true)));
     set(30);
     assert_eq!(has(&new), (true, true));
+}
+
+/// A writing model that needs a number of steps, and writes what it was given.
+#[derive(Default)]
+struct Desk {
+    /// 10 ms each.
+    steps: AtomicU32,
+    done: AtomicU32,
+    fails: AtomicBool,
+    /// What it was given, each time.
+    given: Mutex<Vec<Vec<writing::Line>>>,
+}
+
+struct Notes {
+    desk: Arc<Desk>,
+    lines: Vec<writing::Line>,
+    paused: AtomicBool,
+    cancelled: AtomicBool,
+    heard: Mutex<Box<dyn Fn(f32) + Send>>,
+}
+
+impl Pen for Notes {
+    fn pause(&self) {
+        self.paused.store(true, SeqCst);
+    }
+    fn resume(&self) {
+        self.paused.store(false, SeqCst);
+    }
+    fn cancel(&self) {
+        self.cancelled.store(true, SeqCst);
+    }
+    fn wait(&self) -> Result<writing::Written, WriteError> {
+        let all = self.desk.steps.load(SeqCst);
+        let mut step = 0;
+        while step < all {
+            if self.cancelled.load(SeqCst) {
+                return Err(WriteError { cancelled: true, message: "Cancelled.".into() });
+            }
+            if !self.paused.load(SeqCst) {
+                step += 1;
+                self.desk.done.fetch_add(1, SeqCst);
+                (self.heard.lock())(step as f32 / all as f32);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if self.desk.fails.load(SeqCst) {
+            return Err(WriteError { cancelled: false, message: "Too little memory.".into() });
+        }
+        let text = self.lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>().join(" ");
+        let item = writing::Item { text: "Do it.".into(), owner: Some("You".into()), due: None, from: vec![self.lines[0].n] };
+        Ok(writing::Written { summary: vec![text], actions: vec![item], ..Default::default() })
+    }
+}
+
+impl Stage {
+    fn writes(&self, steps: u32) -> Arc<Desk> {
+        let desk = Arc::new(Desk { steps: AtomicU32::new(steps), ..Default::default() });
+        let theirs = desk.clone();
+        self.core.pretend_writer(Arc::new(move |lines, heard| {
+            theirs.given.lock().push(lines.to_vec());
+            Arc::new(Notes {
+                desk: theirs.clone(),
+                lines: lines.to_vec(),
+                paused: AtomicBool::default(),
+                cancelled: AtomicBool::default(),
+                heard: Mutex::new(heard),
+            }) as Arc<dyn Pen>
+        }));
+        desk
+    }
+
+    fn status(&self, note: &str) -> MeetingStatus {
+        self.core.get_meeting(note).unwrap().unwrap().status
+    }
+
+    /// A short meeting with a line of each side, which is being written about.
+    fn short(&self) -> String {
+        let id = self.start();
+        self.record(10_000);
+        self.core.stop_meeting();
+        until("writing", || self.status(&id) == MeetingStatus::Writing);
+        id
+    }
+}
+
+/// N24.
+#[test]
+fn notes_are_written_from_the_lines_and_wait_for_dictation() {
+    let s = stage();
+    let desk = s.writes(60);
+    let id = s.short();
+    until("half way", || s.core.get_meeting(&id).unwrap().unwrap().progress.is_some_and(|p| p > 0.3));
+    s.core.session().send(Event::Press(Slot::Hold));
+    std::thread::sleep(Duration::from_millis(300));
+    let before = desk.done.load(SeqCst);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(desk.done.load(SeqCst), before, "it stands still");
+    s.core.session().send(Event::Release(Slot::Hold));
+    let m = s.written(&id);
+    let w = m.written.unwrap();
+    assert_eq!((m.status, m.written_by.as_deref(), m.edited), (MeetingStatus::Ready, Some("test"), false));
+    assert!(w.summary[0].contains("ine1") && w.summary[0].contains("heirs1"), "{w:?}");
+    assert_eq!((w.actions[0].owner.as_deref(), w.actions[0].from.as_slice()), (Some("You"), &[desk.given.lock()[0][0].n][..]));
+    assert!(s.core.list_meetings().unwrap()[0].written.is_none(), "the list does not carry it");
+}
+
+#[test]
+fn a_new_recording_goes_before_writing() {
+    let s = stage();
+    let desk = s.writes(200);
+    let first = s.short();
+    desk.steps.store(20, SeqCst);
+    let second = s.start();
+    until("back in the queue", || s.status(&first) == MeetingStatus::Waiting);
+    let before = desk.done.load(SeqCst);
+    s.record(9_000);
+    assert_eq!((desk.done.load(SeqCst), s.status(&first)), (before, MeetingStatus::Waiting));
+    s.core.stop_meeting();
+    for id in [&first, &second] {
+        until("written", || s.core.get_meeting(id).unwrap().unwrap().written.is_some());
+    }
+}
+
+/// N23.
+#[test]
+fn a_failed_attempt_keeps_the_last_good_notes() {
+    let s = stage();
+    let desk = s.writes(1);
+    let id = s.start();
+    s.record(10_000);
+    let good = s.finish(&id).written;
+    assert!(good.is_some());
+    desk.fails.store(true, SeqCst);
+    s.core.write_meeting(&id).unwrap();
+    until("failed", || s.status(&id) == MeetingStatus::Failed);
+    let m = s.core.get_meeting(&id).unwrap().unwrap();
+    assert_eq!((m.written.clone(), m.error.as_deref()), (good.clone(), Some("Too little memory.")));
+    // Trying again means writing, for the words are all there.
+    desk.fails.store(false, SeqCst);
+    desk.steps.store(500, SeqCst);
+    s.core.write_meeting(&id).unwrap();
+    until("writing", || s.status(&id) == MeetingStatus::Writing);
+    s.core.cancel_writing(&id).unwrap();
+    until("stopped", || s.status(&id) == MeetingStatus::Ready);
+    let m = s.core.get_meeting(&id).unwrap().unwrap();
+    assert_eq!((m.written, m.error), (good, None));
+}
+
+/// N26a: what was deleted must not come back in the notes.
+#[test]
+fn notes_from_lines_that_were_deleted_meanwhile_are_thrown_away() {
+    let s = stage();
+    let desk = s.writes(40);
+    let id = s.short();
+    let theirs = s.said(&id, LineSide::Them).remove(0);
+    s.core.delete_meeting_lines(&id, theirs.n, None).unwrap();
+    until("written again", || s.core.get_meeting(&id).unwrap().unwrap().written.is_some());
+    let w = s.core.get_meeting(&id).unwrap().unwrap().written.unwrap();
+    assert!(!w.summary[0].contains("heirs") && w.summary[0].contains("ine1"), "{w:?}");
+    assert!(desk.given.lock().len() >= 2);
+    // The same when it was ready already: the summary goes at once and is written again.
+    s.core.update_settings(&serde_json::json!({ "theme": "dark" })).unwrap();
+    let mine = s.said(&id, LineSide::You).remove(0);
+    let m = s.core.delete_meeting_lines(&id, mine.n, Some(mine.n)).unwrap();
+    assert!(m.written.is_none());
+    until("nothing left to write about", || s.status(&id) == MeetingStatus::Ready);
+}
+
+/// What was being written when Uttered closed is written at the next start.
+#[test]
+fn writing_goes_on_after_a_restart() {
+    let s = stage();
+    s.writes(1_000);
+    let id = s.short();
+    s.core.shut_down();
+    until("stopped", || s.status(&id) == MeetingStatus::Waiting);
+    // And if it had no time even for that:
+    let db = rusqlite::Connection::open(s.dir.path().join("data/uttered.db")).unwrap();
+    db.execute("UPDATE meetings SET status='writing'", []).unwrap();
+    drop(db);
+    let s = stage_in(s.dir.clone(), 8.0, &YOU, &THEM, LONG);
+    s.writes(2);
+    s.core.update_settings(&serde_json::json!({ "meetings": { "writer": "other" } })).unwrap();
+    until("written or passed on", || s.status(&id) == MeetingStatus::Ready);
+    if s.core.get_meeting(&id).unwrap().unwrap().written.is_none() {
+        // The start found no writing model, because this test brings its own later.
+        s.core.write_meeting(&id).unwrap();
+        until("written", || s.core.get_meeting(&id).unwrap().unwrap().written.is_some());
+    }
 }

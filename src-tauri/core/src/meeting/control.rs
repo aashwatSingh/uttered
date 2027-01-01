@@ -223,12 +223,15 @@ impl Control {
             }
             Message::Opened(Err(e)) => {
                 self.recording.store(false, SeqCst);
+                core.meetings.scribe.look();
                 self.step(core, Event::NotOpened);
                 self.started(Err(e));
                 self.closed();
             }
             Message::Closed => {
                 self.recording.store(false, SeqCst);
+                // What waits to be written has waited for this.
+                core.meetings.scribe.look();
                 self.step(core, Event::Closed);
                 self.closed();
             }

@@ -12,6 +12,7 @@
 //! - [`words`]: the thread that turns pieces into lines; [`hands`] does the
 //!   heavy part of that with the lowest priority.
 //! - [`keep`]: the files.
+//! - [`write`]: when the notes are written, and what becomes of them.
 //!
 //! Dictation knows three things of all this: [`Meetings::dictation`],
 //! [`Meetings::busy`] and [`Meetings::is_recording`]. None of them waits.
@@ -22,6 +23,7 @@ mod keep;
 mod machine;
 mod markdown;
 mod words;
+mod write;
 
 use crate::app::Core;
 use crate::model::*;
@@ -37,6 +39,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uttered_engine::{free_space, repair_recording, Blanker, EngineError, Side as Track, WavFile};
 use words::Words;
+pub use write::{Begin, Pen};
+use write::{Scribe, Writer};
 
 /// Opening two devices takes five seconds at most, and closing as well.
 const PATIENCE: Duration = Duration::from_secs(15);
@@ -71,11 +75,14 @@ pub struct Meetings {
     /// For the thread, until it starts.
     messages: Mutex<Option<Receiver<Message>>>,
     words: Arc<Words>,
+    scribe: Scribe,
     blank: Blanker,
     recording: Arc<AtomicBool>,
     shown: Mutex<Option<Sender<Shown>>>,
     state: Mutex<MeetingState>,
     pretend: Mutex<Option<Pretend>>,
+    /// Writes the notes instead of a real model, for tests.
+    pretend_writer: Mutex<Option<Arc<Begin>>>,
     /// When the windows last heard of progress, in milliseconds after `origin`.
     told: AtomicU64,
     origin: Instant,
@@ -88,11 +95,13 @@ impl Default for Meetings {
             to,
             messages: Mutex::new(Some(messages)),
             words: Arc::new(Words::new()),
+            scribe: Scribe::default(),
             blank: Blanker::default(),
             recording: Arc::default(),
             shown: Mutex::default(),
             state: Mutex::new(MeetingState::Idle),
             pretend: Mutex::default(),
+            pretend_writer: Mutex::default(),
             told: AtomicU64::new(0),
             origin: Instant::now(),
         }
@@ -117,6 +126,11 @@ impl Meetings {
     /// Then Uttered makes no sounds and does not pause music (N12).
     pub(crate) fn is_recording(&self) -> bool {
         self.recording.load(SeqCst)
+    }
+
+    /// There may be a writing model now, or another one.
+    pub fn look_for_writing(&self) {
+        self.scribe.look();
     }
 
     // --- for the threads of this module ----------------------------------
@@ -185,6 +199,7 @@ impl Meetings {
             }
         })?;
         words::start(Arc::downgrade(core), self.words.clone())?;
+        write::start(Arc::downgrade(core))?;
         if let Some(messages) = self.messages.lock().take() {
             let (weak, to) = (Arc::downgrade(core), self.to.clone());
             let control = Control::new(weak, self.words.clone(), self.blank.clone(), to, self.recording.clone());
@@ -192,6 +207,11 @@ impl Meetings {
         }
         Ok(())
     }
+}
+
+/// The recording is not written down completely, and nobody is at it.
+fn is_unfinished(m: &Stored) -> bool {
+    m.status == MeetingStatus::Failed && m.done_you.min(m.done_them) < m.duration_ms
 }
 
 fn gone() -> AppError {
@@ -218,6 +238,7 @@ impl Core {
             }
         }
         keep::sweep(&self.paths.meetings, &self.paths.database, store);
+        self.meetings.scribe.look();
     }
 
     fn recover_meeting(&self, store: &Store, m: &Stored) {
@@ -247,6 +268,7 @@ impl Core {
     /// Before the program ends: closes the files. The next start goes on.
     pub(crate) fn close_meetings(&self) {
         self.meetings.words.quit();
+        self.meetings.scribe.quit();
         if self.meetings.ask(CLOSING, Message::Quit).is_none() {
             log::warn!("meeting: closing took too long");
         }
@@ -363,29 +385,100 @@ impl Core {
     /// still to be recognised, and the sound (N26a).
     pub fn delete_meeting_lines(&self, note_id: &str, from: i64, to: Option<i64>) -> Result<Meeting> {
         let store = self.store_or_error()?;
+        let had = store.meeting(note_id)?.is_some_and(|m| m.written.is_some());
         let after = self.meetings.words.while_deleting(note_id, || {
             let removed = store.delete_meeting_lines(note_id, from, to)?;
+            self.meetings.scribe.outdated(note_id);
             self.silence_meeting(note_id, &removed);
             Ok((removed.from_ms, removed.after))
         })?;
+        // The summary went with them, so it is written again.
+        if had && self.meeting_writer().is_some() {
+            self.change_meeting(note_id, |m| {
+                if m.written.is_none() && m.status == MeetingStatus::Ready {
+                    m.status = MeetingStatus::Waiting;
+                }
+            });
+            self.meetings.scribe.look();
+        }
         self.meetings.show_lines(MeetingLines { note_id: note_id.into(), after });
         self.meetings.show_changed();
         self.get_meeting(note_id)?.ok_or_else(gone)
     }
 
-    /// Tries again to write down what is missing of the recording.
+    /// Writes the notes, or writes them again. If the recording itself is not
+    /// written down yet, that comes first.
     pub fn write_meeting(&self, note_id: &str) -> Result<()> {
         let m = self.store_or_error()?.meeting(note_id)?.ok_or_else(gone)?;
         let folder = self.meeting_folder(note_id);
-        if m.status == MeetingStatus::Failed && m.audio && keep::has_sound(&folder) {
+        if self.meetings.words.has(note_id) {
+            return Err(AppError::new("meetingBusy", "This meeting is still being written down. The notes come after that."));
+        }
+        if is_unfinished(&m) && m.audio && keep::has_sound(&folder) {
             let model = self.models.for_meetings(&self.settings()).ok_or_else(|| {
                 AppError::new("meetingNoModel", "Writing down a meeting needs one of the Parakeet speech models. Download one first.")
             })?;
             self.change_meeting(note_id, |m| (m.status, m.error) = (MeetingStatus::Transcribing, None));
             self.meetings.words.resume(note_id, &folder, m.ended);
             self.models.hold(&model);
+            return Ok(());
+        }
+        if self.meeting_writer().is_none() {
+            return Err(AppError::new("meetingNoWriter", "Download a writing model first. It writes the notes on this computer."));
+        }
+        self.change_meeting(note_id, |m| {
+            if matches!(m.status, MeetingStatus::Ready | MeetingStatus::Failed) {
+                (m.status, m.error) = (MeetingStatus::Waiting, None);
+            }
+        });
+        self.meetings.scribe.look();
+        Ok(())
+    }
+
+    /// The transcript stays, and so does an earlier summary.
+    pub fn cancel_writing(&self, note_id: &str) -> Result<()> {
+        self.store_or_error()?;
+        if !self.meetings.scribe.stop(note_id) {
+            self.change_meeting(note_id, |m| {
+                if m.status == MeetingStatus::Waiting {
+                    m.status = MeetingStatus::Ready;
+                }
+            });
         }
         Ok(())
+    }
+
+    /// Writing models, the best first. None if this computer cannot run them.
+    pub fn list_writers(&self) -> Vec<crate::writing::Writer> {
+        self.writers.list()
+    }
+
+    /// Starts to download a writing model. `progress` and `done` run on a thread
+    /// of the download, as with the speech models.
+    pub fn download_writer(
+        self: &Arc<Self>,
+        id: &str,
+        progress: impl Fn(uttered_engine::DownloadProgress) + Send + Sync + 'static,
+        done: impl FnOnce(bool) + Send + 'static,
+    ) -> Result<()> {
+        let core = self.clone();
+        self.writers.download(id, progress, move |ok| {
+            // A meeting may have waited for it since another one was deleted.
+            core.meetings.scribe.look();
+            done(ok);
+        })
+    }
+
+    pub fn cancel_writer(&self, id: &str) {
+        self.writers.cancel(id);
+    }
+
+    /// Deletes a writing model. What is being written with it stops, and its
+    /// turn comes again if there is another one.
+    pub fn delete_writer(&self, id: &str) -> Result<Vec<crate::writing::Writer>> {
+        self.meetings.scribe.let_go(|| self.writers.delete(id))?;
+        self.meetings.scribe.look();
+        Ok(self.writers.list())
     }
 
     pub fn save_written(&self, note_id: &str, written: Written) -> Result<Meeting> {
@@ -424,8 +517,27 @@ impl Core {
         keep::folder(&self.paths.meetings, note_id)
     }
 
+    /// The writing model of the settings, or the best that is there.
+    fn meeting_writer(&self) -> Option<Writer> {
+        if let Some(begin) = self.meetings.pretend_writer.lock().clone() {
+            return Some(("test".into(), begin));
+        }
+        let model = self.writers.ready(&self.settings().meetings.writer)?;
+        let name = model.name.clone();
+        Some((name, Arc::new(move |lines, heard| Arc::new(crate::writing::write(&model, lines, heard)) as Arc<dyn Pen>)))
+    }
+
+    /// Notes are written by this instead of a real model.
+    #[doc(hidden)]
+    pub fn pretend_writer(&self, begin: Arc<Begin>) {
+        *self.meetings.pretend_writer.lock() = Some(begin);
+    }
+
     fn shown(&self, m: Stored) -> Meeting {
-        let progress = self.meetings.words.progress(&m.note_id);
+        let progress = match m.status {
+            MeetingStatus::Writing => self.meetings.scribe.progress(&m.note_id),
+            _ => self.meetings.words.progress(&m.note_id),
+        };
         m.shown(progress)
     }
 
@@ -452,6 +564,7 @@ impl Core {
             log::error!("meeting: the recording did not stop");
         }
         self.meetings.words.forget(note_id);
+        self.meetings.scribe.stop(note_id);
         keep::erase(&folder);
     }
 
@@ -512,10 +625,16 @@ impl Core {
     fn meeting_complete(&self, note_id: &str) {
         log::info!("meeting: written down");
         let goes = self.settings().meetings.keep_audio_days == 0;
-        self.change_meeting(note_id, |m| (m.status, m.error, m.audio) = (MeetingStatus::Ready, None, m.audio && !goes));
+        let writes = self.meeting_writer().is_some();
+        self.change_meeting(note_id, |m| {
+            (m.status, m.error) = (if writes { MeetingStatus::Waiting } else { MeetingStatus::Ready }, None);
+            m.audio &= !goes;
+            (m.done_you, m.done_them) = (m.done_you.max(m.duration_ms), m.done_them.max(m.duration_ms));
+        });
         if goes {
             keep::erase(&self.meeting_folder(note_id));
         }
+        self.meetings.scribe.look();
     }
 
     fn meeting_failed(&self, note_id: &str, error: &EngineError) {
@@ -527,7 +646,7 @@ impl Core {
     fn drop_sound(&self, note_id: &str) -> Option<Stored> {
         let m = self.change_meeting(note_id, |m| {
             m.audio = false;
-            if m.status != MeetingStatus::Failed {
+            if !is_unfinished(m) {
                 return;
             }
             for side in [Side::You, Side::Them] {
@@ -550,7 +669,7 @@ impl Core {
         for m in store.meetings().unwrap_or_default().into_iter().filter(|m| m.audio && !self.meetings.words.has(&m.note_id)) {
             let days = match m.status {
                 MeetingStatus::Recording | MeetingStatus::Transcribing => continue,
-                MeetingStatus::Failed => KEEP_FAILED,
+                _ if is_unfinished(&m) => KEEP_FAILED,
                 _ => wanted,
             };
             if days == 0 || now >= m.started_at + m.duration_ms + days * DAY_MS {

@@ -305,6 +305,15 @@ impl Words {
         self.busy.store(since, SeqCst);
     }
 
+    pub fn is_busy(&self) -> bool {
+        self.busy.load(SeqCst) != 0
+    }
+
+    /// No line is saved or deleted as long as the guard lives.
+    pub fn pause_saving(&self) -> parking_lot::MutexGuard<'_, ()> {
+        self.saving.lock()
+    }
+
     fn now(&self) -> u64 {
         self.origin.elapsed().as_millis() as u64
     }
