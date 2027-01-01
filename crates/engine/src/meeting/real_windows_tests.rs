@@ -372,12 +372,14 @@ fn real_windows_speech_becomes_words() {
     assert!(times as f32 >= rounds - 1.0, "{times} of {rounds}: {text}");
 }
 
-/// A meeting is recognised without a break, which is the worst case, while
-/// somebody dictates. Needs `UTTERED_TEST_MODEL`, see above, and no sound card.
+/// Somebody dictates while a meeting is recognised. Needs `UTTERED_TEST_MODEL`,
+/// see above, and no sound card.
 ///
-/// The app is kinder than this: it starts no piece of the meeting during a
-/// dictation. So the numbers it prints matter more than the limit, which is wide
-/// because shared machines are uneven.
+/// In turns, so that a machine that gets slower or faster does not count: alone,
+/// with a meeting that is recognised without a break, and as the app does it. The
+/// app starts no piece of the meeting from the key going down until the text is
+/// there, but one may be under way already. The limits are wide because shared
+/// machines are uneven; what it prints matters more.
 #[test]
 #[ignore]
 fn real_windows_dictation_stays_fast_during_a_meeting() {
@@ -387,23 +389,6 @@ fn real_windows_dictation_stays_fast_during_a_meeting() {
     };
     let model = InstalledModel { id: dir.file_name().unwrap().to_string_lossy().into_owned(), dir };
     let speech = crate::transcriber_tests::speech();
-    let transcriber = crate::Transcriber::new(crate::load(&model).unwrap()).unwrap();
-    let dictate = |what: &str| {
-        let mut times: Vec<u128> = (0..40)
-            .map(|_| {
-                std::thread::sleep(Duration::from_millis(60));
-                let asked = Instant::now();
-                transcriber.transcribe(&speech, &Hints::default()).unwrap();
-                asked.elapsed().as_millis()
-            })
-            .collect();
-        times.sort_unstable();
-        eprintln!("{what}: {} ms, 9 of 10 under {}, worst {}", times[20], times[36], times[39]);
-        times[20]
-    };
-    dictate("warming up");
-    let before = dictate("alone");
-
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("them.wav");
     let mut writer = wavfile::TrackWriter::create(&path).unwrap();
@@ -413,14 +398,41 @@ fn real_windows_dictation_stays_fast_during_a_meeting() {
     writer.sync().unwrap();
     let mut pieces = Vec::new();
     cut_recording(&path, 0, 20.0, &mut |p| pieces.push(p)).unwrap();
+
+    let transcriber = crate::Transcriber::new(crate::load(&model).unwrap()).unwrap();
     let mut maker = LineMaker::load(&model).unwrap();
-    let (stop, done) = (AtomicBool::new(false), AtomicU32::new(0));
-    let during = std::thread::scope(|scope| {
+    let (meeting, dictating, over) = (AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false));
+    let done = AtomicU32::new(0);
+    // Says the clip, and returns how long the text takes after the last word.
+    // With `hold`, the meeting knows about it.
+    let dictate = |hold: bool| {
+        std::thread::sleep(Duration::from_millis(60));
+        if hold {
+            dictating.store(true, SeqCst);
+            std::thread::sleep(Duration::from_secs_f32(speech.len() as f32 / 16_000.0));
+        }
+        let asked = Instant::now();
+        transcriber.transcribe(&speech, &Hints::default()).unwrap();
+        let took = asked.elapsed().as_millis();
+        dictating.store(false, SeqCst);
+        took
+    };
+    const KINDS: [(&str, bool, bool, usize); 4] = [
+        ("alone, at once", false, false, 10),
+        ("meeting without a break", true, false, 10),
+        ("alone, said first", false, true, 6),
+        ("meeting, as the app does it", true, true, 6),
+    ];
+    let mut times: [Vec<u128>; 4] = Default::default();
+    std::thread::scope(|scope| {
         scope.spawn(|| {
             lowest_priority();
             let mut wav = WavFile::open(&path).unwrap();
             for piece in pieces.iter().cycle() {
-                if stop.load(SeqCst) {
+                while !over.load(SeqCst) && (!meeting.load(SeqCst) || dictating.load(SeqCst)) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                if over.load(SeqCst) {
                     return;
                 }
                 maker.start_over();
@@ -428,12 +440,28 @@ fn real_windows_dictation_stays_fast_during_a_meeting() {
                 done.fetch_add(1, SeqCst);
             }
         });
-        std::thread::sleep(Duration::from_secs(1));
-        let during = dictate("during a meeting");
-        stop.store(true, SeqCst);
-        during
+        (0..20).for_each(|_| drop(dictate(false)));
+        for _ in 0..4 {
+            for (i, (_, with_meeting, hold, count)) in KINDS.into_iter().enumerate() {
+                meeting.store(with_meeting, SeqCst);
+                // Time for a piece to begin, or for the last one to end.
+                std::thread::sleep(Duration::from_millis(1_500));
+                times[i].extend((0..count).map(|_| dictate(hold)));
+            }
+        }
+        over.store(true, SeqCst);
     });
-    let after = dictate("alone again");
+    let middle: Vec<u128> = KINDS
+        .iter()
+        .zip(&mut times)
+        .map(|((what, ..), times)| {
+            times.sort_unstable();
+            let at = |share: usize| times[(times.len() - 1) * share / 10];
+            eprintln!("{what}: {} ms, 9 of 10 under {}, worst {} of {}", at(5), at(9), at(10), times.len());
+            at(5)
+        })
+        .collect();
     eprintln!("{} pieces of the meeting meanwhile, {} processors", done.load(SeqCst), num_cpus::get());
-    assert!(during * 2 <= before.max(after) * 3, "{during} ms instead of {before}");
+    assert!(middle[1] * 2 <= middle[0] * 3, "without a break: {middle:?}");
+    assert!(middle[3] * 4 <= middle[2] * 5, "as the app does it: {middle:?}");
 }
