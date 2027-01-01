@@ -6,64 +6,101 @@ import type { Meeting, Written, WrittenItem } from "../lib/types";
 import { Button, Progress } from "../ui/controls";
 import { CloseIcon, EditIcon } from "../ui/Icons";
 import { liveNote, useMeetingState } from "./data";
-import { sectionsOf, withItem, type SectionKey } from "./written";
+import { addItem, changeItem, placeOf, putBack, sectionsOf, type SectionKey } from "./written";
+
+/** A line that someone is working on. It is kept outside the list, because the list can be written again meanwhile. */
+export interface Editing {
+  key: SectionKey;
+  at: number;
+  item: WrittenItem;
+  draft: { text: string; owner: string; due: string };
+}
 
 interface SummaryProps {
-  meeting: Meeting;
+  noteId: string;
+  /** Null for the moment in which it is written again. */
+  written: Written | null;
   /** When each line that is still there was said, so nothing leads nowhere. */
   there: ReadonlyMap<number, number>;
+  editing: Editing | null;
+  onEdit: (editing: Editing | null) => void;
   onOpen: (from: number[]) => void;
   onSaved: (meeting: Meeting) => void;
 }
 
-const same = (a: { key: SectionKey; at: number } | null, key: SectionKey, at: number) => a?.key === key && a.at === at;
-
 /** What was written, on silver. Each line leads to where it was said, and can be changed or taken out. */
-export function Summary({ meeting, there, onOpen, onSaved }: SummaryProps) {
-  const [editing, setEditing] = useState<{ key: SectionKey; at: number } | null>(null);
-  const written = meeting.written!;
-  // A new summary has other lines in these places.
-  useEffect(() => setEditing(null), [meeting.writtenBy, meeting.status]);
-
-  const save = async (next: Written) => {
-    try {
-      onSaved(await api.saveWritten(meeting.noteId, next));
-      return true;
-    } catch (error) {
-      toast({ text: `${errorMessage(error)} Your change was not kept.`, tone: "problem" });
-      return false;
-    }
+export function Summary({ noteId, written, there, editing, onEdit, onOpen, onSaved }: SummaryProps) {
+  // One change after the other, each to the summary as it is by then.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const change = (make: (now: Written) => Written | null): Promise<boolean> => {
+    const job = queue.current.then(async () => {
+      try {
+        const now = (await api.getMeeting(noteId))?.written;
+        const next = now ? make(now) : null;
+        if (!next) {
+          toast({ text: "That line is not in the summary any more.", tone: "problem" });
+          return false;
+        }
+        onSaved(await api.saveWritten(noteId, next));
+        return true;
+      } catch (error) {
+        toast({ text: `${errorMessage(error)} Your change was not kept.`, tone: "problem" });
+        return false;
+      }
+    });
+    queue.current = job;
+    return job;
   };
-  const remove = async (key: SectionKey, at: number) => {
-    const before = written;
-    if (await save(withItem(written, key, at, null))) toast({ text: "Line removed.", action: { label: "Undo", run: () => void save(before) } });
+  const remove = async (key: SectionKey, at: number, item: WrittenItem) => {
+    const before = written!;
+    if (await change((now) => changeItem(now, key, item, at, null))) toast({ text: "Line removed.", action: { label: "Undo", run: () => void change((now) => putBack(now, key, at, before)) } });
   };
 
+  const place = editing && written ? placeOf(written, editing.key, editing.item, editing.at) : -1;
+  const form = editing && (
+    <Edit
+      draft={editing.draft}
+      who={editing.key === "actions"}
+      ready={written !== null}
+      onDraft={(draft) => onEdit({ ...editing, draft })}
+      onClose={() => onEdit(null)}
+      onSave={async (next) => {
+        // If it was written again meanwhile, the line is one more in the new summary.
+        if (await change((now) => changeItem(now, editing.key, editing.item, editing.at, next) ?? addItem(now, editing.key, { ...next, from: [] }))) onEdit(null);
+      }}
+      item={editing.item}
+    />
+  );
   return (
     <div className="summary">
-      {sectionsOf(written).map((s) => (
+      {editing && place < 0 && (
+        <section className="sum-kept" aria-label="The line you were changing">
+          <p className="hint">{written ? "The summary was written again while you were changing this line. Save it to add it to the new one." : "The summary is being written again. You can save this line when it is there."}</p>
+          {form}
+        </section>
+      )}
+      {(written ? sectionsOf(written) : []).map((s) => (
         <section key={s.key} data-key={s.key} aria-label={s.title ?? "Short summary"}>
           {s.title && <h2>{s.title}</h2>}
           <ul>
             {s.items.map((item, at) => (
               <li key={at} className="sum-line">
-                {same(editing, s.key, at) ? (
-                  <Edit
-                    item={item}
-                    who={s.key === "actions"}
-                    onClose={() => setEditing(null)}
-                    onSave={async (next) => {
-                      if (await save(withItem(written, s.key, at, next))) setEditing(null);
-                    }}
-                  />
+                {editing?.key === s.key && place === at ? (
+                  form
                 ) : (
                   <>
                     <Said item={item} there={there} onOpen={onOpen} />
                     <span className="sum-tools">
-                      <button type="button" className="icon-btn" aria-label={`Change: ${item.text}`} title="Change" onClick={() => setEditing({ key: s.key, at })}>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={`Change: ${item.text}`}
+                        title="Change"
+                        onClick={() => onEdit({ key: s.key, at, item, draft: { text: item.text, owner: item.owner ?? "", due: item.due ?? "" } })}
+                      >
                         <EditIcon />
                       </button>
-                      <button type="button" className="icon-btn" aria-label={`Remove: ${item.text}`} title="Remove" onClick={() => void remove(s.key, at)}>
+                      <button type="button" className="icon-btn" aria-label={`Remove: ${item.text}`} title="Remove" onClick={() => void remove(s.key, at, item)}>
                         <CloseIcon />
                       </button>
                     </span>
@@ -101,14 +138,26 @@ function Said({ item, there, onOpen }: { item: WrittenItem; there: ReadonlyMap<n
   );
 }
 
-function Edit({ item, who, onSave, onClose }: { item: WrittenItem; who: boolean; onSave: (item: WrittenItem) => Promise<void>; onClose: () => void }) {
-  const [text, setText] = useState(item.text);
-  const [owner, setOwner] = useState(item.owner ?? "");
-  const [due, setDue] = useState(item.due ?? "");
+interface EditProps {
+  item: WrittenItem;
+  draft: Editing["draft"];
+  who: boolean;
+  /** There is a summary to put it in. */
+  ready: boolean;
+  onDraft: (draft: Editing["draft"]) => void;
+  onSave: (item: WrittenItem) => Promise<void>;
+  onClose: () => void;
+}
+
+function Edit({ item, draft, who, ready, onDraft, onSave, onClose }: EditProps) {
+  const { text, owner, due } = draft;
   const [busy, setBusy] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const el = area.current!;
+    // It can come back in another place while the person is busy elsewhere in the note.
+    const at = document.activeElement;
+    if (at && at !== document.body && !el.closest(".summary")?.contains(at)) return;
     el.focus();
     el.setSelectionRange(el.value.length, el.value.length);
   }, []);
@@ -118,7 +167,7 @@ function Edit({ item, who, onSave, onClose }: { item: WrittenItem; who: boolean;
     el.style.height = `${el.scrollHeight}px`;
   }, [text]);
   const save = async () => {
-    if (!text.trim()) return;
+    if (!text.trim() || !ready) return;
     setBusy(true);
     await onSave({ ...item, text: text.trim(), owner: owner.trim() || null, due: due.trim() || null });
     setBusy(false);
@@ -141,19 +190,19 @@ function Edit({ item, who, onSave, onClose }: { item: WrittenItem; who: boolean;
         void save();
       }}
     >
-      <textarea ref={area} className="bare" aria-label="Line" rows={1} dir="auto" value={text} onChange={(ev) => setText(ev.target.value)} />
+      <textarea ref={area} className="bare" aria-label="Line" rows={1} dir="auto" value={text} onChange={(ev) => onDraft({ ...draft, text: ev.target.value })} />
       <div className="sum-edit-row">
         {who && (
           <>
-            <input className="bare mono" aria-label="Who" placeholder="Who" value={owner} onChange={(ev) => setOwner(ev.target.value)} />
-            <input className="bare mono" aria-label="When" placeholder="When" value={due} onChange={(ev) => setDue(ev.target.value)} />
+            <input className="bare mono" aria-label="Who" placeholder="Who" value={owner} onChange={(ev) => onDraft({ ...draft, owner: ev.target.value })} />
+            <input className="bare mono" aria-label="When" placeholder="When" value={due} onChange={(ev) => onDraft({ ...draft, due: ev.target.value })} />
           </>
         )}
         <span className="sum-edit-do">
           <Button small look="quiet" onClick={onClose}>
             Cancel
           </Button>
-          <Button small look="primary" type="submit" busy={busy} disabled={!text.trim()} onClick={undefined}>
+          <Button small look="primary" type="submit" busy={busy} disabled={!text.trim() || !ready} onClick={undefined}>
             Save
           </Button>
         </span>

@@ -23,6 +23,7 @@ HTMLCanvasElement.prototype.getContext = (() => null) as never;
 
 export const mock = api as MockApi;
 const asItWas = structuredClone((mock.meetings as unknown as { kept: Map<string, Meeting & { lines: Line[] }> }).kept.get("m1")!);
+const itsNote = { ...(mock as unknown as { notes: Note[] }).notes.find((n) => n.id === "m1")! };
 /** In small steps, because React only draws between them. */
 export const pass = async (ms: number) => {
   for (let gone = 0; gone < ms; gone += 50) await act(() => vi.advanceTimersByTimeAsync(Math.min(50, ms - gone)));
@@ -65,7 +66,8 @@ export function startClean() {
   beforeEach(() => {
     vi.useFakeTimers();
     inside.settings.meetings.told = true;
-    Object.assign(inside.meetings.kept.get("m1")!, structuredClone(asItWas));
+    inside.meetings.kept.set("m1", structuredClone(asItWas));
+    if (!saved("m1")) inside.notes.push(itsNote);
     forgetLists();
     clearToasts();
   });

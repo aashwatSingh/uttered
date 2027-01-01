@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { clockTime } from "../lib/format";
 import { go } from "../lib/route";
@@ -10,7 +10,7 @@ import { Confirm } from "../ui/Dialog";
 import { BackIcon } from "../ui/Icons";
 import { copyMeeting, tell, writeMeeting } from "./actions";
 import { useMeetingState } from "./data";
-import { Summary, Working } from "./Summary";
+import { Summary, Working, type Editing } from "./Summary";
 import { Transcript } from "./Transcript";
 import { anyWords, hasLostWords, isUnfinished, isWorking, type NoteMeeting } from "./useNoteMeeting";
 import { sectionsOf } from "./written";
@@ -39,10 +39,25 @@ interface PaneProps {
   writing: NoteMeeting["writing"];
 }
 
+/** Writing it again. Asks first if the person has changed what would be replaced. */
+function useWriteAgain(noteId: string, meeting: Meeting): { again: () => void; question: ReactNode } {
+  const [asking, setAsking] = useState(false);
+  const write = () => {
+    setAsking(false);
+    void writeMeeting(noteId);
+  };
+  return {
+    again: () => (meeting.written && meeting.edited ? setAsking(true) : write()),
+    question: asking && (
+      <Confirm title="Replace your summary?" text="You have changed this summary. Writing it again replaces it, and your changes are lost." confirm="Write it again" cancel="Keep mine" onConfirm={write} onClose={() => setAsking(false)} />
+    ),
+  };
+}
+
 /** What stands between this meeting and its summary. Nothing if there is one, or nothing to write. */
 function Next({ noteId, meeting, said, writing, quiet }: PaneProps & { quiet?: boolean }) {
   const lastWords = useMeetingState((s) => (s.kind === "finishing" && s.noteId === noteId ? s.done : null));
-  const write = () => void writeMeeting(noteId);
+  const { again, question } = useWriteAgain(noteId, meeting);
   if (lastWords !== null || isWorking(meeting)) return <Working meeting={meeting} lastWords={lastWords} onStop={writing.stop} />;
   if (isUnfinished(meeting)) {
     const { what, until } = unfinishedText(meeting, anyWords(said));
@@ -53,9 +68,10 @@ function Next({ noteId, meeting, said, writing, quiet }: PaneProps & { quiet?: b
             <b>{what}</b> {meeting.error} {until}
           </p>
         </div>
-        <Button small look="primary" onClick={write}>
+        <Button small look="primary" onClick={again}>
           Try again
         </Button>
+        {question}
       </div>
     );
   }
@@ -67,9 +83,10 @@ function Next({ noteId, meeting, said, writing, quiet }: PaneProps & { quiet?: b
             <b>{meeting.written ? "The new summary was not written, so the old one is still here." : "The summary was not written."}</b> {meeting.error}
           </p>
         </div>
-        <Button small onClick={write}>
+        <Button small onClick={again}>
           Try again
         </Button>
+        {question}
       </div>
     );
   }
@@ -83,7 +100,7 @@ function Next({ noteId, meeting, said, writing, quiet }: PaneProps & { quiet?: b
       <div className="offer-say">
         <p>There is no summary of this meeting yet.</p>
       </div>
-      <Button small look="primary" onClick={write}>
+      <Button small look="primary" onClick={again}>
         Write it
       </Button>
     </div>
@@ -105,13 +122,10 @@ function Nothing({ lost, onDelete }: { lost: boolean; onDelete?: () => void }) {
 
 export function SummaryPane(props: PaneProps & { onOpen: (from: number[]) => void; onSaved: (meeting: Meeting) => void }) {
   const { noteId, meeting, said, writing, onOpen, onSaved } = props;
-  const [asking, setAsking] = useState(false);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const { again, question } = useWriteAgain(noteId, meeting);
   const there = useMemo(() => new Map((said.lines ?? []).filter((l) => l.side !== "mark").map((l) => [l.n, l.startMs])), [said.lines]);
   const empty = said.lines !== null && !anyWords(said) && !isWorking(meeting) && !isUnfinished(meeting);
-  const again = () => {
-    setAsking(false);
-    void writeMeeting(noteId);
-  };
   return (
     <>
       {meeting.written && (
@@ -121,40 +135,42 @@ export function SummaryPane(props: PaneProps & { onOpen: (from: number[]) => voi
           </CopyButton>
           <CopyButton copy={() => copyMeeting(noteId, "all")}>Copy everything</CopyButton>
           {writing.able && !isWorking(meeting) && meeting.status !== "failed" && (
-            <Button small look="quiet" onClick={() => (meeting.edited ? setAsking(true) : again())}>
+            <Button small look="quiet" onClick={again}>
               Write again
             </Button>
           )}
         </div>
       )}
       <Next {...props} />
-      {meeting.written ? (
-        <>
-          <p className="hint sum-draft">
-            <b>Draft.</b> Written by a model on this computer, which can be wrong. The transcript is what counts.
-          </p>
-          <Summary meeting={meeting} there={there} onOpen={onOpen} onSaved={onSaved} />
-          {sectionsOf(meeting.written).some((x) => x.items.some((i) => i.from.length)) && (
-            <p className="hint pane-foot">Choose a line with a time to see where it was said.</p>
-          )}
-        </>
-      ) : (
-        empty && <Nothing lost={hasLostWords(meeting)} />
+      {meeting.written && (
+        <p className="hint sum-draft">
+          <b>Draft.</b> Written by a model on this computer, which can be wrong. The transcript is what counts.
+        </p>
       )}
-      {asking && (
-        <Confirm title="Replace your summary?" text="You have changed this summary. Writing it again replaces it, and your changes are lost." confirm="Write it again" cancel="Keep mine" onConfirm={again} onClose={() => setAsking(false)} />
-      )}
+      {(meeting.written || editing) && <Summary noteId={noteId} written={meeting.written} there={there} editing={editing} onEdit={setEditing} onOpen={onOpen} onSaved={onSaved} />}
+      {meeting.written && sectionsOf(meeting.written).some((x) => x.items.some((i) => i.from.length)) && <p className="hint pane-foot">Choose a line with a time to see where it was said.</p>}
+      {!meeting.written && !editing && empty && <Nothing lost={hasLostWords(meeting)} />}
+      {question}
     </>
   );
 }
 
-export function TranscriptPane(props: PaneProps & { marked: ReadonlySet<number> | null; typed: boolean; onBack: () => void }) {
-  const { noteId, meeting, said, marked, typed, onBack } = props;
+/** What in the note is the person's own. With any of it, the note stays without its meeting. */
+export interface Yours {
+  typed: boolean;
+  title: string;
+  pinned: boolean;
+  save: () => Promise<void>;
+}
+
+export function TranscriptPane(props: PaneProps & { marked: ReadonlySet<number> | null; yours: Yours; onBack: () => void }) {
+  const { noteId, meeting, said, marked, yours, onBack } = props;
   const [asking, setAsking] = useState(false);
   const [askingSound, setAskingSound] = useState(false);
   const [busy, setBusy] = useState(false);
   const words = anyWords(said);
   const unfinished = isUnfinished(meeting);
+  const title = yours.title.trim();
   const dropSound = () => {
     setAskingSound(false);
     api.deleteMeetingAudio(noteId).then(() => toast({ text: unfinished ? "The sound is deleted." : "The sound is deleted. The words stay." }), tell);
@@ -162,10 +178,12 @@ export function TranscriptPane(props: PaneProps & { marked: ReadonlySet<number> 
   const discard = async () => {
     setBusy(true);
     try {
+      // What was typed a moment ago counts too.
+      await yours.save();
       await api.discardMeeting(noteId);
-      toast({ text: typed ? "Recording and transcript deleted. Your own notes are still here." : "Recording deleted." });
-      // With nothing of the person's own in it, the note goes too.
-      if (!typed) go("notes");
+      const stays = (await api.listNotes()).some((n) => n.id === noteId);
+      toast({ text: `${words ? "Recording and transcript" : "Recording"} deleted.${stays ? " Your note is still here." : ""}` });
+      if (!stays) go("notes");
     } catch (error) {
       tell(error);
       setBusy(false);
@@ -213,7 +231,7 @@ export function TranscriptPane(props: PaneProps & { marked: ReadonlySet<number> 
       {asking && (
         <Confirm
           title={words ? "Delete recording and transcript?" : "Delete this recording?"}
-          text={`${words ? "The summary goes too. " : ""}${typed ? "What you typed in My notes stays." : "The note goes as well, because you typed nothing in it."} This cannot be undone.`}
+          text={`${words ? "The summary goes too. " : ""}${yours.typed ? "What you typed in My notes stays." : yours.pinned || (title && title !== meeting.autoTitle) ? "The note stays, with its title." : "The note goes as well, because nothing in it is from you."} This cannot be undone.`}
           confirm="Delete it"
           busy={busy}
           onConfirm={() => void discard()}

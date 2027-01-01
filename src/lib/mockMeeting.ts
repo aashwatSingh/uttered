@@ -123,7 +123,7 @@ export interface Host {
   settings(): MeetingSettings;
   modelReady(): boolean;
   addNote(id: string, title: string, body: string, updatedAt: number): void;
-  noteText(id: string): { title: string; body: string } | null;
+  noteText(id: string): { title: string; body: string; pinned: boolean } | null;
   removeNote(id: string): void;
   copy(text: string): Promise<void>;
 }
@@ -399,8 +399,10 @@ export class MockMeetings {
       this.halt();
       this.set({ kind: "idle" });
     }
+    const auto = this.kept.get(noteId)?.autoTitle;
     this.forget(noteId);
-    if (!this.host.noteText(noteId)?.body.trim()) this.host.removeNote(noteId);
+    const note = this.host.noteText(noteId);
+    if (note && !note.pinned && !note.body.trim() && ["", auto].includes(note.title)) this.host.removeNote(noteId);
   }
 
   /** Its note was deleted. */

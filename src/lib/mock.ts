@@ -253,7 +253,10 @@ export class MockApi implements Api {
           this.emit("notesChanged", null);
         },
         noteText: (id) => this.notes.find((n) => n.id === id) ?? null,
-        removeNote: (id) => void this.deleteNote(id),
+        removeNote: (id) => {
+          this.notes = this.notes.filter((n) => n.id !== id);
+          this.emit("notesChanged", null);
+        },
         copy: (text) => this.copyText(text),
       },
       now,

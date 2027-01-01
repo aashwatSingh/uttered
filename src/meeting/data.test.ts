@@ -3,7 +3,7 @@ import { clockTime } from "../lib/format";
 import type { Line, Meeting, Written } from "../lib/types";
 import { LineFeed } from "./data";
 import { markText, missingText } from "./words";
-import { sectionsOf, withItem } from "./written";
+import { changeItem, putBack, sectionsOf } from "./written";
 
 const line = (n: number, startMs = n * 1000, text = `line ${n}`): Line => ({ n, side: n % 2 ? "them" : "you", startMs, endMs: startMs + 900, text, echo: false });
 const settle = () => new Promise((done) => setTimeout(done, 0));
@@ -97,11 +97,28 @@ describe("a summary as lines", () => {
     expect(sectionsOf(written).map((s) => s.key)).toEqual(["summary", "decisions", "questions"]);
   });
   it("changes or removes one line and nothing else", () => {
-    expect(withItem(written, "summary", 1, item("B")).summary).toEqual(["a", "B"]);
-    const less = withItem(written, "decisions", 0, null);
+    expect(changeItem(written, "summary", { ...item("b"), from: [] }, 1, item("B"))!.summary).toEqual(["a", "B"]);
+    const less = changeItem(written, "decisions", item("c"), 0, null)!;
     expect(less.decisions.map((d) => d.text)).toEqual(["d"]);
     expect({ ...less, decisions: [] }).toEqual({ ...written, decisions: [] });
     expect(written.decisions).toHaveLength(2);
+  });
+  it("finds a line where it is now, and says if it is gone", () => {
+    const less = changeItem(written, "decisions", item("c"), 0, null)!;
+    expect(changeItem(less, "decisions", item("d"), 1, item("D"))!.decisions.map((d) => d.text)).toEqual(["D"]);
+    expect(changeItem(less, "decisions", item("c"), 0, item("C"))).toBeNull();
+  });
+  it("puts lines back in their old order, whichever comes back first", () => {
+    const full: Written = { ...written, decisions: ["a", "b", "c", "d"].map(item) };
+    const one = changeItem(full, "decisions", item("b"), 1, null)!;
+    const two = changeItem(one, "decisions", item("c"), 1, null)!;
+    const names = (w: Written) => w.decisions.map((d) => d.text).join("");
+    expect(names(putBack(putBack(two, "decisions", 1, full), "decisions", 1, one))).toBe("abcd");
+    expect(names(putBack(putBack(two, "decisions", 1, one), "decisions", 1, full))).toBe("abcd");
+    // What was changed since stays changed.
+    const changed = changeItem(two, "decisions", item("d"), 1, item("D"))!;
+    expect(names(putBack(changed, "decisions", 1, full))).toBe("abD");
+    expect(names(putBack(full, "decisions", 1, full))).toBe("abcd");
   });
 });
 

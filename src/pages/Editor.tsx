@@ -222,7 +222,7 @@ export function Editor({ way, note, listed, onSaved, onMade, onRecord }: EditorP
             {!meeting.now ? null : recording ? (
               <LiveWords noteId={id} meeting={meeting.now} said={meeting.said} />
             ) : (
-              <TranscriptPane noteId={id} meeting={meeting.now} said={meeting.said} marked={meeting.marked} writing={meeting.writing} typed={Boolean(draft.body.trim())} onBack={() => meeting.choose("summary")} />
+              <TranscriptPane noteId={id} meeting={meeting.now} said={meeting.said} marked={meeting.marked} writing={meeting.writing} yours={{ typed: Boolean(draft.body.trim()), title: draft.title, pinned: draft.pinned, save: () => saver.flush() }} onBack={() => meeting.choose("summary")} />
             )}
           </section>
         )}

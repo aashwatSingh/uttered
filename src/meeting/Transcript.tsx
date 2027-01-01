@@ -99,7 +99,7 @@ export function Transcript({ noteId, meeting, said, marked = null, able = false,
           look="quiet"
           onClick={() => {
             setOpen(null);
-            deleteWithUndo(`line ${noteId}`, [String(line.n)], meeting.written && !meeting.edited ? `Line deleted. The summary ${able ? "is written again" : "goes too"}.` : "Line deleted.", () => api.deleteMeetingLines(noteId, line.n, line.n));
+            deleteWithUndo(`line ${noteId}`, [String(line.n)], `Line deleted.${!meeting.written ? "" : meeting.edited ? " Your summary may still repeat it." : ` The summary ${able ? "is written again" : "goes too"}.`}`, () => api.deleteMeetingLines(noteId, line.n, line.n));
           }}
         >
           Delete this line
