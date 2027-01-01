@@ -201,16 +201,24 @@ fn wait_for(what: &str, longest: Duration, ready: impl Fn() -> bool) {
     }
 }
 
-/// Checks a recording in which sound was played before and after a trouble.
-fn check_both(run: Running, second_from: u64, late: u64) -> Vec<TrackEvent> {
+/// Ids of the outputs that Windows offers now.
+fn outputs() -> Vec<String> {
+    super::inputs::Inputs::find(&mut super::outputs::Outputs).expect("Windows says what is there").there
+}
+
+/// Checks a recording in which sound was played at these moments, the last time
+/// after a trouble.
+fn check(run: Running, played: &[u64], late: u64) -> Vec<TrackEvent> {
     std::thread::sleep(Duration::from_secs(1));
     let now = run.clock.now_ms();
     let end = run.track.stop().unwrap();
     let parts = loud(&run.path);
     let events = run.events.lock().unwrap().clone();
-    eprintln!("played again from {second_from}, ended at {now}: {events:?}");
-    assert_eq!(parts.len(), 2, "{parts:?}");
-    assert!((second_from..second_from + late).contains(&parts[1].0), "{parts:?}");
+    eprintln!("played from {played:?}, ended at {now}: {events:?}");
+    assert_eq!(parts.len(), played.len(), "{parts:?}");
+    for (part, from) in parts.iter().zip(played) {
+        assert!((*from..from + late).contains(&part.0), "{parts:?}");
+    }
     assert!(end.duration_ms.abs_diff(now) <= 100, "{end:?} for {now} ms");
     events
 }
@@ -229,6 +237,7 @@ fn real_windows_sound_service_restarts() {
     });
     let run = record();
     std::thread::sleep(Duration::from_secs(1));
+    let first = run.clock.now_ms();
     play_elsewhere(Duration::from_secs(3));
     service("Stop");
     eprintln!("stopped at {}: {:?}", run.clock.now_ms(), run.track.status());
@@ -241,27 +250,47 @@ fn real_windows_sound_service_restarts() {
     play_elsewhere(Duration::from_secs(6));
     // The other program needs a moment to start, and a dead stream is noticed
     // after one or two looks.
-    check_both(run, again, 4_000);
+    check(run, &[first, again], 4_000);
 }
 
-/// The same, with an output that is switched off in the sound settings.
+/// An output is switched off in the sound settings, as if it was unplugged.
+/// While there is another one, it takes over and nothing is missing. Without any
+/// output there is a gap.
 #[test]
 #[ignore]
 fn real_windows_output_is_switched_off_and_on() {
-    let id = cpal::default_host().default_output_device().and_then(|d| d.id().ok()).expect("an output").id().to_string();
-    let _back = Afterwards(|| {
-        let _ = show_output(&id, true);
-    });
+    let default = cpal::default_host().default_output_device().and_then(|d| d.id().ok()).expect("an output").id().to_string();
+    let mut all = outputs();
+    eprintln!("outputs: {all:?}, default {default}");
+    assert!(all.contains(&default));
+    all.retain(|id| *id != default);
+    all.insert(0, default.clone());
+    let _back = Afterwards(|| all.iter().for_each(|id| drop(show_output(id, true))));
+    let switch_off = |id: &String| {
+        show_output(id, false).unwrap();
+        wait_for("Windows takes the output off its list", Duration::from_secs(5), || !outputs().contains(id));
+    };
+
     let run = record();
     std::thread::sleep(Duration::from_secs(1));
+    let mut played = vec![run.clock.now_ms()];
     play_elsewhere(Duration::from_secs(3));
-    show_output(&id, false).unwrap();
+    switch_off(&default);
+    if all.len() > 1 {
+        std::thread::sleep(Duration::from_secs(2));
+        assert!(!run.track.status().lost, "another output is there");
+        played.push(run.clock.now_ms());
+        play_elsewhere(Duration::from_secs(3));
+        assert!(run.events.lock().unwrap().iter().all(|e| matches!(e, TrackEvent::Piece(_))));
+        all[1..].iter().for_each(switch_off);
+    }
     wait_for("the loss is noticed", Duration::from_secs(10), || run.track.status().lost);
-    show_output(&id, true).unwrap();
-    wait_for("the output is found again", Duration::from_secs(20), || !run.track.status().lost);
-    let again = run.clock.now_ms();
+    all.iter().for_each(|id| show_output(id, true).unwrap());
+    wait_for("an output is found again", Duration::from_secs(20), || !run.track.status().lost);
+    std::thread::sleep(Duration::from_secs(2));
+    played.push(run.clock.now_ms());
     play_elsewhere(Duration::from_secs(4));
-    let events = check_both(run, again, 3_000);
+    let events = check(run, &played, 3_000);
     assert!(events.iter().any(|e| matches!(e, TrackEvent::Lost { .. })));
     assert!(events.iter().any(|e| matches!(e, TrackEvent::Gap { .. })));
 }
