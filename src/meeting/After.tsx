@@ -12,7 +12,7 @@ import { Summary, Working } from "./Summary";
 import { Transcript } from "./Transcript";
 import { anyWords, isWorking, type NoteMeeting } from "./useNoteMeeting";
 import { ENDS, factsOf, missingText } from "./words";
-import { WriterOffer } from "./Writers";
+import { CANNOT_WRITE, WriterOffer } from "./Writers";
 
 const tell = (error: unknown) => toast({ text: errorMessage(error), tone: "problem" });
 
@@ -38,10 +38,10 @@ interface PaneProps {
 }
 
 /** What stands between this meeting and its summary. Nothing if there is one, or nothing to write. */
-function Next({ noteId, meeting, said, writing }: PaneProps) {
+function Next({ noteId, meeting, said, writing, quiet }: PaneProps & { quiet?: boolean }) {
   const lastWords = useMeetingState((s) => (s.kind === "finishing" && s.noteId === noteId ? s.done : null));
   const write = () => api.writeMeeting(noteId).catch(tell);
-  if (lastWords !== null || isWorking(meeting)) return <Working meeting={meeting} lastWords={lastWords} onStop={() => void api.cancelWriting(noteId).catch(tell)} />;
+  if (lastWords !== null || isWorking(meeting)) return <Working meeting={meeting} lastWords={lastWords} onStop={writing.stop} />;
   if (meeting.status === "failed") {
     return (
       <div className="offer" role="alert">
@@ -57,6 +57,8 @@ function Next({ noteId, meeting, said, writing }: PaneProps) {
     );
   }
   if (meeting.written || !anyWords(said)) return null;
+  // The transcript is complete without these two, and the Summary part says them.
+  if (writing.never || writing.little) return quiet ? null : <p className="pane-none">{writing.never ? CANNOT_WRITE : "Too little was said for a summary."}</p>;
   if (writing.able === false) return <WriterOffer state={writing} />;
   if (!writing.able) return null;
   return (
@@ -167,8 +169,8 @@ export function TranscriptPane(props: PaneProps & { marked: ReadonlySet<number> 
           </Button>
         </div>
       )}
-      {!meeting.written && <Next {...props} />}
-      {empty ? <Nothing onDelete={() => setAsking(true)} /> : <Transcript noteId={noteId} meeting={meeting} said={said} marked={marked} />}
+      {!meeting.written && <Next {...props} quiet />}
+      {empty ? <Nothing onDelete={() => setAsking(true)} /> : <Transcript noteId={noteId} meeting={meeting} said={said} marked={marked} able={props.writing.able === true} />}
       {asking && (
         <Confirm
           title={words ? "Delete recording and transcript?" : "Delete this recording?"}

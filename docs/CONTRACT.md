@@ -93,6 +93,7 @@ type MeetingState =
 interface Meeting { noteId: string; startedAt: number; durationMs: number; status: "recording" | "transcribing" | "waiting" | "writing" | "ready" | "failed"; progress: number | null; error: string | null; hasAudio: boolean; written: Written | null; writtenBy: string | null; edited: boolean; ended: MeetingEnd | null; speakers: boolean; missing: { side: Side; fromMs: number; toMs: number }[] }
 interface Written { summary: string[]; decisions: WrittenItem[]; actions: WrittenItem[]; questions: WrittenItem[] }
 interface WrittenItem { text: string; owner: string | null; due: string | null; from: number[] }   // from: the numbers of the lines it came from
+interface Writer { id: string; name: string; description: string; downloadBytes: number; diskBytes: number; state: "absent" | "downloading" | "ready" | "broken"; recommended: boolean }   // a model that writes summaries
 interface Line { n: number; side: Side | "mark"; startMs: number; endMs: number; text: string; echo: boolean }   // n from 1, in the order of arrival: show by startMs. The text of a mark is "paused", "dictated", "asleep" or "device"
 
 interface AppError { code: string; message: string }   // every command rejects with this
@@ -137,7 +138,9 @@ interface AppError { code: string; message: string }   // every command rejects 
 | `get_meeting` | `{ noteId }` | `Meeting \| null` |
 | `get_meeting_lines` | `{ noteId, after: number }` | `Line[]`; 0 means all |
 | `delete_meeting_lines` | `{ noteId, from: number, to: number \| null }` | `Meeting`. With null: line `from`, every line that starts at the same time or later, and the sound from there |
-| `write_meeting` | `{ noteId }` | tries again what failed |
+| `write_meeting` | `{ noteId }` | writes the summary, now or when its turn comes, and finishes a recognition that failed first. Rejects with `meetingNoWriter`, `meetingBusy` or `meetingNoModel` |
+| `cancel_writing` | `{ noteId }` | an earlier summary stays |
+| `list_writers`, `download_writer`, `cancel_writer`, `delete_writer` | `{ id }` except list | `Writer[]`, empty if this computer cannot write summaries. Progress comes as `modelProgress`, and `settingsChanged` once the list is up to date |
 | `save_written` | `{ noteId, written: Written }` | `Meeting`, with `edited` true |
 | `delete_meeting_audio` | `{ noteId }` | `Meeting` |
 | `copy_meeting` | `{ noteId, what: "all" \| "summary" \| "transcript" }` | puts Markdown on the clipboard |

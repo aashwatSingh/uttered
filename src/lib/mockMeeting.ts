@@ -94,6 +94,8 @@ export const MEETING_FLAGS = [
   "echo", // the microphone hears the loudspeakers
   "onlyWhisper", // the speech model in use cannot do meetings
   "noWriter", // no model to write the summary
+  "cannotWrite", // and no way to run one
+  "tooLittle", // it finds nothing to write
   "writeFails", // it stops half way
   "nobodySpoke", // a meeting with no words
   "noSpace", // recording cannot start
@@ -171,7 +173,7 @@ export class MockMeetings {
     now: number,
     empty: boolean,
   ) {
-    const there = !this.host.has("noWriter");
+    const there = !this.host.has("noWriter") && !this.host.has("cannotWrite");
     this.writers = [
       { id: "writer-small", name: "Small", description: "For most computers. Takes a few minutes after an hour of talking.", downloadBytes: 1_117_320_736, diskBytes: 1_117_320_736, state: there ? "ready" : "absent", recommended: true },
       { id: "writer-large", name: "Large", description: "Finds more, and needs 16 GB of memory. Takes about twice as long.", downloadBytes: 2_497_280_256, diskBytes: 2_497_280_256, state: "absent", recommended: false },
@@ -428,14 +430,21 @@ export class MockMeetings {
     const gone = k.lines.filter((l) => (to === null ? l.startMs >= first.startMs : l.n >= from && l.n <= to));
     k.lines = k.lines.filter((l) => !gone.includes(l));
     if (to === null) k.durationMs = first.startMs;
+    // What was written may be about what is gone. Only single lines leave the person's own version alone.
+    const had = k.written;
+    if (to === null || !k.edited) k.written = null;
+    else if (had) {
+      const left = (items: Written["actions"]) => items.filter((i) => !i.from.length || i.from.some((n) => !gone.some((l) => l.n === n)));
+      k.written = { ...had, decisions: left(had.decisions), actions: left(had.actions), questions: left(had.questions) };
+    }
     this.host.emit("meetingLines", { noteId, after: Math.min(...gone.map((l) => l.n)) - 1 });
     this.host.emit("meetingsChanged", null);
-    if (to === null && k.written && this.writer()) this.write(noteId);
+    if (had && !k.written && this.writer()) this.write(noteId);
     return this.get(noteId)!;
   }
 
   private writer(): Writer | undefined {
-    const there = this.writers.filter((w) => w.state === "ready");
+    const there = this.listWriters().filter((w) => w.state === "ready");
     return there.find((w) => w.id === this.host.settings().writer) ?? there.find((w) => w.recommended) ?? there[0];
   }
 
@@ -455,6 +464,8 @@ export class MockMeetings {
         k.progress = (k.progress ?? 0) + 0.1;
         if (this.host.has("writeFails") && k.progress > 0.55) {
           this.end(k, { status: "failed", error: "The writing model ran out of memory. Close some programs and try again." });
+        } else if (k.progress >= 0.99 && this.host.has("tooLittle")) {
+          this.end(k, { status: "ready" });
         } else if (k.progress >= 0.99) {
           const there = new Set(k.lines.map((l) => l.n));
           const pick = (items: Written["actions"]) => items.filter((i) => i.from.every((n) => there.has(n)));
@@ -510,7 +521,7 @@ export class MockMeetings {
 
   // The writing model
 
-  listWriters = (): Writer[] => this.writers;
+  listWriters = (): Writer[] => (this.host.has("cannotWrite") ? [] : this.writers);
 
   private setWriter(id: string, state: Writer["state"]) {
     clearInterval(this.downloads.get(id));

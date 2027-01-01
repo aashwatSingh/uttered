@@ -144,6 +144,7 @@ button.sum-say:focus-visible { outline-offset: -2px; }
 .note-delete svg { display: none; }
 /* Settings */
 .writers { padding-bottom: 0.1rem; }
+.writers-none { padding: 0.5rem 1.4rem 1.1rem; }
 .writers + .models .model { padding-block: 0.8rem; }
 .writers + .models .model .mono { margin-top: 0.15rem; }
 

@@ -5,6 +5,7 @@ import { toast } from "../lib/toast";
 import type { Meeting, Written, WrittenItem } from "../lib/types";
 import { Button, Progress } from "../ui/controls";
 import { CloseIcon, EditIcon } from "../ui/Icons";
+import { liveNote, useMeetingState } from "./data";
 import { sectionsOf, withItem, type SectionKey } from "./written";
 
 interface SummaryProps {
@@ -165,6 +166,7 @@ function Edit({ item, who, onSave, onClose }: { item: WrittenItem; who: boolean;
 export function Working({ meeting, lastWords, onStop }: { meeting: Meeting; lastWords: number | null; onStop: () => void }) {
   const words = lastWords !== null || meeting.status === "transcribing";
   const value = words ? (lastWords ?? meeting.progress) : meeting.progress;
+  const other = useMeetingState((s) => liveNote(s) !== null);
   return (
     <div className="offer" role="status">
       <div className="offer-say">
@@ -172,7 +174,9 @@ export function Working({ meeting, lastWords, onStop }: { meeting: Meeting; last
           {words
             ? "Writing down the last words."
             : meeting.status === "waiting"
-              ? "The summary is written once the meeting that is being recorded now has ended."
+              ? other
+                ? "The summary is written once the meeting that is being recorded now has ended."
+                : "The summary is next. You can go on with something else."
               : "Writing the summary. You can go on with something else."}
         </p>
         {(words || meeting.status === "writing") && <Progress label={words ? "Last words" : "Summary"} value={value ?? 0} busy={value === null} />}

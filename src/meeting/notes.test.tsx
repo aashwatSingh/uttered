@@ -21,6 +21,7 @@ window.scrollTo = (() => undefined) as never;
 HTMLCanvasElement.prototype.getContext = (() => null) as never;
 
 const mock = api as MockApi;
+const asItWas = structuredClone((mock.meetings as unknown as { kept: Map<string, Meeting> }).kept.get("m1")!);
 /** In small steps, because React only draws between them. */
 const pass = async (ms: number) => {
   for (let gone = 0; gone < ms; gone += 50) await act(() => vi.advanceTimersByTimeAsync(Math.min(50, ms - gone)));
@@ -61,7 +62,7 @@ async function recording() {
 beforeEach(() => {
   vi.useFakeTimers();
   inside.settings.meetings.told = true;
-  inside.meetings.kept.get("m1")!.edited = false;
+  Object.assign(inside.meetings.kept.get("m1")!, structuredClone(asItWas));
   forgetLists();
   clearToasts();
 });
@@ -116,6 +117,31 @@ describe("starting", () => {
     expect(liveId()).toBe("n2");
     expect(mine().value).toBe("typed just now");
     expect(saved("n2")!.body).toBe("typed just now");
+  });
+
+  it("opens the note while the devices are still opening, and goes back if they do not", async () => {
+    await show("#/notes");
+    let answer: (error?: unknown) => void = () => undefined;
+    vi.spyOn(mock, "startMeeting").mockImplementation(
+      () =>
+        new Promise((_, no) => {
+          mock.meetings.start(null);
+          answer = no;
+        }),
+    );
+    press("Record a meeting");
+    await pass(300);
+    expect(window.location.hash).toBe(`#/notes/${liveId()}`);
+    expect(screen.getByRole("button", { name: "Stop" })).not.toBeNull();
+    const id = liveId();
+    await act(async () => {
+      mock.meetings.discard(id);
+      answer({ code: "micMissing", message: "No microphone found." });
+    });
+    await pass(300);
+    expect(window.location.hash).toBe("#/notes");
+    expect(document.body.textContent).toContain("No microphone found.");
+    expect(document.body.textContent).not.toContain("not here any more");
   });
 
   it("says why it could not start, and leaves the notes alone", async () => {
@@ -267,6 +293,44 @@ describe("afterwards", () => {
     await pass(9000);
     expect(pane("summary").textContent).toContain("the old one is still here");
     expect(pane("summary").textContent).toContain("The open day is on Saturday the sixteenth");
+  });
+
+  it("says when too little was said, and not when the writing was stopped", async () => {
+    mock.flags.add("tooLittle");
+    await show("#/notes");
+    await recording();
+    act(() => mock.meetings.arrive("them", "hello"));
+    press("Stop");
+    await pass(2200);
+    fireEvent.click(within(pane("summary")).getByRole("button", { name: "Stop" }));
+    await pass(300);
+    expect(pane("summary").textContent).toContain("There is no summary of this meeting yet.");
+    fireEvent.click(within(pane("summary")).getByRole("button", { name: "Write it" }));
+    await pass(9000);
+    expect(pane("summary").textContent).toContain("Too little was said for a summary.");
+    expect(within(pane("summary")).queryByRole("button")).toBeNull();
+  });
+
+  it("offers no download on a computer that cannot write, and says so", async () => {
+    mock.flags.add("cannotWrite");
+    const m1 = inside.meetings.kept.get("m1")!;
+    m1.written = null;
+    await show("#/notes/m1");
+    expect(openPart()).toEqual(["Transcript"]);
+    expect(pane("words").textContent).not.toContain("Download");
+    expect(pane("summary").textContent).toContain("This computer cannot run a writing model");
+    expect(pane("summary").textContent).not.toContain("Download");
+  });
+
+  it("says before a deletion that a changed summary is lost with it", async () => {
+    const m1 = inside.meetings.kept.get("m1")!;
+    m1.edited = true;
+    await show("#/notes/m1");
+    fireEvent.click(document.querySelector('[data-n="50"]')!);
+    press("Delete from here to the end");
+    expect(screen.getByRole("dialog").textContent).toContain("The summary is written again, and your changes to it are lost.");
+    press("Keep it");
+    expect(pane("summary").textContent).toContain("Book the small tent");
   });
 
   it("deletes from a line to the end by time, and only after a yes", async () => {

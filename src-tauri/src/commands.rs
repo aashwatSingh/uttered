@@ -9,6 +9,7 @@ use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use uttered_core::session::Event;
+use uttered_core::writing::Writer;
 use uttered_core::{permissions, update};
 
 type App<'a> = State<'a, Arc<Shell>>;
@@ -335,6 +336,39 @@ pub fn delete_meeting_lines(app: App<'_>, note_id: String, from: i64, to: Option
 #[tauri::command(async)]
 pub fn write_meeting(app: App<'_>, note_id: String) -> Result<()> {
     app.core.write_meeting(&note_id)
+}
+
+#[tauri::command(async)]
+pub fn cancel_writing(app: App<'_>, note_id: String) -> Result<()> {
+    app.core.cancel_writing(&note_id)
+}
+
+#[tauri::command(async)]
+pub fn list_writers(app: App<'_>) -> Vec<Writer> {
+    app.core.list_writers()
+}
+
+#[tauri::command(async)]
+pub fn download_writer(app: App<'_>, id: String) -> Result<Vec<Writer>> {
+    let (on_progress, on_done) = (app.inner().clone(), app.inner().clone());
+    app.core.download_writer(
+        &id,
+        move |p| on_progress.emit("modelProgress", &p),
+        // Only now does the list say what became of it, so the pages read it again.
+        move |_| on_done.emit("settingsChanged", on_done.core.settings()),
+    )?;
+    Ok(app.core.list_writers())
+}
+
+#[tauri::command(async)]
+pub fn cancel_writer(app: App<'_>, id: String) -> Vec<Writer> {
+    app.core.cancel_writer(&id);
+    app.core.list_writers()
+}
+
+#[tauri::command(async)]
+pub fn delete_writer(app: App<'_>, id: String) -> Result<Vec<Writer>> {
+    app.core.delete_writer(&id)
 }
 
 #[tauri::command(async)]

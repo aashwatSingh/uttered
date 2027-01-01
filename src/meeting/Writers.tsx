@@ -8,6 +8,9 @@ import { Button, Ghosts, Problem, Progress } from "../ui/controls";
 import { Confirm } from "../ui/Dialog";
 import { downloadText } from "../ui/Models";
 
+/** The list of models is empty: too little memory, or too old a processor. */
+export const CANNOT_WRITE = "This computer cannot run a writing model, so its meetings have a transcript and no summary.";
+
 /** The models that can write a summary, and what can be done with them. */
 export function useWriters() {
   const list = useResource("writers", api.listWriters);
@@ -16,6 +19,8 @@ export function useWriters() {
   useEvent("modelProgress", (p) => {
     if (["done", "failed", "cancelled"].includes(p.phase)) reload();
   });
+  // Sent once the list says what became of a download.
+  useEvent("settingsChanged", reload);
   const run = useCallback(
     async (id: string, action: (id: string) => Promise<Writer[]>) => {
       setBusy(id);
@@ -55,6 +60,7 @@ export function WriterList({ settings, onUse }: { settings: MeetingSettings; onU
   const { writers, busy } = state;
   if (!writers) return state.error ? <Problem title="The list of writing models did not load" message={state.error} onRetry={state.reload} /> : <Ghosts rows={2} what="the writing models" />;
   const used = writerInUse(writers, settings);
+  if (!writers.length) return <p className="hint writers-none">{CANNOT_WRITE}</p>;
   return (
     <ul className="models">
       {writers.map((w) => {

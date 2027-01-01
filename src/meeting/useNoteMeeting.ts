@@ -23,7 +23,8 @@ export interface NoteMeeting {
   /** All of it, once it has been read. */
   now: Meeting | null | undefined;
   said: Lines;
-  writing: ReturnType<typeof useWriters> & { able: boolean | null };
+  /** `able`: a model is there to write with. `never`: this computer cannot run any. `little`: too little was said the last time. */
+  writing: ReturnType<typeof useWriters> & { able: boolean | null; never: boolean; little: boolean; stop: () => void };
   /** The part that is open. Null for the moment it takes to read the meeting. */
   part: Part | null;
   way: number;
@@ -67,10 +68,19 @@ export function useNoteMeeting(noteId: string, listed: Meeting | undefined, reco
 
   // The summary came while another part is open. Say so, and leave the person where they are.
   const last = useRef<Meeting>(undefined);
+  const stopped = useRef(false);
+  const [little, setLittle] = useState(false);
+  const stop = useCallback(() => {
+    stopped.current = true;
+    api.cancelWriting(noteId).catch((error) => toast({ text: errorMessage(error), tone: "problem" }));
+  }, [noteId]);
   useEffect(() => {
     const old = last.current;
     last.current = now ?? undefined;
     if (!old || !now || old.noteId !== now.noteId || !isWorking(old) || isWorking(now)) return;
+    // It tried and wrote nothing, and nobody stopped it.
+    setLittle((old.status === "writing" || old.status === "waiting") && now.status === "ready" && !now.written && !stopped.current);
+    stopped.current = false;
     if (part === "summary") return;
     if (now.status === "failed") toast({ text: "The summary was not written.", tone: "problem", action: { label: "Show", run: () => choose("summary") } });
     else if (now.written) toast({ text: "The summary is ready.", action: { label: "Show", run: () => choose("summary") } });
@@ -87,5 +97,5 @@ export function useNoteMeeting(noteId: string, listed: Meeting | undefined, reco
   }, [able, now, words, noteId]);
 
   const way = useWay(part, PARTS.findIndex((p) => p.value === part));
-  return { any, now, said, writing: { ...writers, able }, part, way, choose, marked, open, set };
+  return { any, now, said, writing: { ...writers, able, never: writers.writers?.length === 0, little, stop }, part, way, choose, marked, open, set };
 }

@@ -66,11 +66,13 @@ interface TranscriptProps {
   said: Lines;
   /** Lines to show on gold, and to go to. */
   marked?: ReadonlySet<number> | null;
+  /** A model is there, so a summary that is out of date is written again. */
+  able?: boolean;
   /** Given while the meeting is recorded: the list scrolls by itself and follows the newest line. */
   live?: { talking: Record<Side, boolean> };
 }
 
-export function Transcript({ noteId, meeting, said, marked = null, live }: TranscriptProps) {
+export function Transcript({ noteId, meeting, said, marked = null, able = false, live }: TranscriptProps) {
   const isHidden = useHidden(`line ${noteId}`);
   const [echoes, setEchoes] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
@@ -97,7 +99,7 @@ export function Transcript({ noteId, meeting, said, marked = null, live }: Trans
           look="quiet"
           onClick={() => {
             setOpen(null);
-            deleteWithUndo(`line ${noteId}`, [String(line.n)], "Line deleted.", () => api.deleteMeetingLines(noteId, line.n, line.n));
+            deleteWithUndo(`line ${noteId}`, [String(line.n)], meeting.written && !meeting.edited ? `Line deleted. The summary ${able ? "is written again" : "goes too"}.` : "Line deleted.", () => api.deleteMeetingLines(noteId, line.n, line.n));
           }}
         >
           Delete this line
@@ -107,7 +109,7 @@ export function Transcript({ noteId, meeting, said, marked = null, live }: Trans
         </Button>
       </div>
     ),
-    [noteId],
+    [noteId, meeting.written, meeting.edited, able],
   );
 
   // One stop for the Tab key in the whole list. The arrows go from line to line.
@@ -186,7 +188,7 @@ export function Transcript({ noteId, meeting, said, marked = null, live }: Trans
             <>
               {plural(rest, "line")} {rest === 1 ? "goes" : "go"}
               {(live || meeting.hasAudio) && ", with the sound"}. What was said before that stays{live && ", and the recording goes on"}.
-              {meeting.written && (meeting.edited ? " The summary is written again, and your changes to it are lost." : " The summary is written again.")} This cannot be undone.
+              {meeting.written && ` The summary ${able ? "is written again" : "goes too"}${meeting.edited ? ", and your changes to it are lost" : ""}.`} This cannot be undone.
             </>
           }
           confirm="Delete"

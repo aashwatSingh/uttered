@@ -37,12 +37,25 @@ export function useRecord(started: (noteId: string) => void): { record: (into?: 
 
   const start = useCallback(async () => {
     setBusy(true);
-    try {
-      const noteId = await api.startMeeting(await target.current());
+    // Opening both sides can take seconds. The note is there before that, and has Stop.
+    let opened = "";
+    let fresh = false;
+    const off = api.on("meeting", (state) => {
+      if (state.kind !== "starting" || opened) return;
+      opened = state.noteId;
       setAsk(null);
-      started(noteId);
+      started(opened);
+    });
+    try {
+      const into = await target.current();
+      fresh = into === null;
+      const noteId = await api.startMeeting(into);
+      setAsk(null);
+      if (!opened) started(noteId);
     } catch (error) {
       const { code } = error as AppError;
+      // The note that was made for it is gone again.
+      if (opened && fresh) go("notes");
       if (code === "meetingNoModel") return setAsk("model");
       setAsk(null);
       // Stop was pressed before it began.
@@ -50,6 +63,7 @@ export function useRecord(started: (noteId: string) => void): { record: (into?: 
       const where = WHERE[code];
       toast({ text: errorMessage(error), tone: "problem", action: where && { label: where.label, run: () => go(where.page) }, ms: 9000 });
     } finally {
+      off();
       setBusy(false);
     }
   }, [started]);
