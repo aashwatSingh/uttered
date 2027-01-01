@@ -160,6 +160,8 @@ for (const theme of ["light", "dark"] as const) {
     test("every part of a meeting is accessible", async ({ page }) => {
       const app = await open(page, "/?mock=meeting,told,warn.nobodyTalking#/notes/live");
       await expect(page.locator(".word-line").first()).toBeAttached();
+      // Time stands still, so that nobody starts or stops talking while the page is read. A word that is half faded in has half the contrast.
+      await page.evaluate(() => void (window.__utteredMock!.meetings.rate = 0));
       await accessible(page, "recording");
       await page.goto("/?mock=meetingStates#/notes/m2");
       await accessible(page, "summary");
