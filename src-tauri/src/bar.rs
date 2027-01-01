@@ -287,7 +287,10 @@ pub fn set_interactive(shell: &Shell, on: bool) {
 #[cfg(not(target_os = "windows"))]
 mod native {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
     use tauri::{PhysicalPosition, PhysicalSize};
+
+    static THROUGH: AtomicBool = AtomicBool::new(false);
 
     pub fn prepare(_window: &WebviewWindow) {}
 
@@ -303,8 +306,13 @@ mod native {
         false
     }
 
+    /// GTK stops with an error when this is asked of a window that was never
+    /// shown, so it waits until the bar is.
     pub fn set_interactive(window: &WebviewWindow, on: bool) {
-        let _ = window.set_ignore_cursor_events(!on);
+        THROUGH.store(!on, SeqCst);
+        if window.is_visible().unwrap_or(false) {
+            let _ = window.set_ignore_cursor_events(!on);
+        }
     }
 
     pub fn describe(window: &WebviewWindow) -> String {
@@ -316,6 +324,7 @@ mod native {
         let _ = window.set_position(PhysicalPosition::new(r.x, r.y));
         let _ = window.show();
         let _ = window.set_always_on_top(true);
+        let _ = window.set_ignore_cursor_events(THROUGH.load(SeqCst));
     }
 }
 

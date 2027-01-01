@@ -118,16 +118,17 @@ function NeedsModel({ onClose, onReady }: { onClose: () => void; onReady: () => 
   const p = best && progress[best.id];
   const checking = p?.phase === "verifying" || p?.phase === "unpacking";
   const ready = best?.state === "ready";
+  const has = models?.some((m) => m.state === "ready" && !canListen(m));
   return (
-    <Dialog title="Meetings need another speech model" onClose={onClose}>
+    <Dialog title={has ? "Meetings need another speech model" : "Meetings need a speech model"} onClose={onClose}>
       {!best ? (
         <p>None of the models that can write down a meeting knows {languageName(language)} yet.</p>
       ) : (
         <div className="told-say">
           <p>
-            {active && !canListen(active) ? `${active.name} cannot tell when each word was said, and a meeting needs that. ` : "A meeting needs a model that can tell when each word was said. "}
+            {active?.state === "ready" && !canListen(active) ? `${active.name} cannot tell when each word was said, and a meeting needs that. ` : "A meeting needs a model that can tell when each word was said. "}
             {ready ? `${best.name} can, and it is here now.` : `${best.name} can.`}
-            {active && !canListen(active) && ` You can go on dictating with ${active.name}.`}
+            {active?.state === "ready" && !canListen(active) && ` You can go on dictating with ${active.name}.`}
           </p>
           {best.state === "downloading" && (
             <>
