@@ -412,7 +412,7 @@ function Polish() {
           <>
             {local ? (
               <>
-                {polish.enabled ? "Each dictation goes" : "When on, each dictation goes"} to the model on this computer, with your dictionary and the kind of app you are in. With a command, the text you selected goes too. Nothing is sent over the internet.
+                {polish.enabled ? "Each dictation goes" : "When on, each dictation goes"} to the model on this computer, with your dictionary and the kind of app you are in. With a command, the text you selected goes too. Uttered sends none of it over the internet, though the program that receives it may, for example Ollama with a cloud model.
               </>
             ) : (
               <>
