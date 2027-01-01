@@ -7,20 +7,20 @@ use crate::catalogue::{FileSpec, Kind, ModelSpec};
 pub const WRITER_FILE: &str = "model.gguf";
 
 pub(crate) static WRITERS: &[ModelSpec] = &[ModelSpec {
-    id: "writer-gemma-e2b",
-    name: "Gemma 4 E2B",
-    description: "Writes the notes in the language of the meeting.",
+    id: "writer-gemma-e4b",
+    name: "Gemma 4 E4B",
+    description: "Writes the notes in the language of the meeting. Needs about 4 GB of free memory while it writes.",
     languages: &["en", "de", "fr", "es", "it", "pt", "nl", "pl", "sv", "da", "fi", "cs", "uk", "ru", "ja", "zh", "ko", "hi", "ar"],
-    urls: &["https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/675cff42a74c774d6cb76f76d8eacb49b48c9b93/gemma-4-E2B_q4_0-it.gguf"],
-    archive_bytes: 3_349_516_256,
-    archive_sha256: "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634",
+    urls: &["https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/4b4a2c1d584be7264f87aac328a1bc739ce81b6c/gemma-4-E4B_q4_0-it.gguf"],
+    archive_bytes: 5_154_941_280,
+    archive_sha256: "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
     root: "",
-    files: &[FileSpec { name: WRITER_FILE, bytes: 3_349_516_256, sha256: "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634" }],
+    files: &[FileSpec { name: WRITER_FILE, bytes: 5_154_941_280, sha256: "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee" }],
     kind: Kind::Writer,
     max_seconds: 0.0,
     speed: 3,
     accuracy: 4,
-    credit: "Gemma 4 E2B by Google DeepMind, Apache 2.0",
+    credit: "Gemma 4 E4B by Google DeepMind, Apache 2.0",
 }];
 
 #[cfg(test)]

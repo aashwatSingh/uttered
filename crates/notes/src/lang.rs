@@ -17,10 +17,6 @@ pub enum Lang {
 pub struct Cues {
     /// Too common to show that two texts are about the same thing.
     pub common: &'static [&'static str],
-    /// Somebody settles something, or goes along with it.
-    pub settle: &'static [&'static str],
-    /// Somebody takes a task or hands it out.
-    pub task: &'static [&'static str],
     /// "I", to tell who took it.
     pub i: &'static [&'static str],
     pub maybe: &'static [&'static str],
@@ -42,17 +38,6 @@ static ENGLISH: Cues = Cues {
         "what", "when", "where", "how", "should", "would", "could", "can", "may", "must", "does", "did", "new", "more", "only",
         "also", "until", "before", "after", "during", "out", "over", "one", "per", "each", "use", "used", "using", "make", "made",
         "need", "needs", "team", "group", "decision", "decided", "agreed", "meeting", "whether", "some", "any", "all", "just", "been",
-    ],
-    settle: &[
-        "let's", "then we", "then no", "so we", "we'll", "we will", "we're going to", "we are going to", "we're going with", "we go with",
-        "go with", "going with", "agreed", "we agree", "decided", "decide", "it is", "settled", "stick with", "stay with", "works for me",
-        "fine by me", "i can live with that", "deal", "we launch", "we start", "we stop", "we keep", "we drop", "we take", "we move", "we need to focus",
-        "we have to", "we must", "we don't want", "final",
-    ],
-    task: &[
-        "i'll", "i will", "i'm going to", "i am going to", "i'm gonna", "let me", "i can", "can you", "could you", "would you", "will you",
-        "you'll", "you will", "you need to", "you have to", "someone has to", "somebody has to", "someone needs to", "somebody needs to",
-        "someone should", "somebody should", "has to be done", "needs to be done", "we'll have to", "email me", "send me", "please",
     ],
     i: &["i'll", "i will", "i'm going to", "i am going to", "i'm gonna", "let me", "i can"],
     maybe: &[
@@ -85,13 +70,6 @@ static GERMAN: Cues = Cues {
         "war", "wird", "werden", "wir", "ich", "sie", "ihr", "nicht", "ein", "eine", "einen", "einer", "einem", "noch", "auch", "aber",
         "dann", "dass", "wie", "was", "wer", "ob", "soll", "sollen", "hat", "haben", "zum", "zur", "you", "them",
     ],
-    settle: &[
-        "dann", "also", "nehmen wir", "machen wir", "wir nehmen", "wir machen", "wir kaufen", "lass uns", "lassen wir", "wir bleiben", "bleiben wir",
-        "einverstanden", "abgemacht", "beschlossen", "einigen", "okay", "passt", "sehe ich auch so", "ist gut",
-    ],
-    task: &[
-        "ich", "kannst du", "könntest du", "können sie", "könnten sie", "du musst", "jemand muss", "muss", "müssen", "bitte", "wir müssen",
-    ],
     i: &["ich"],
     maybe: &["vielleicht", "eventuell", "wenn ich zeit habe", "nicht versprechen", "nicht sicher", "nur eine idee", "könnte man"],
     put_off: &["später", "nächstes mal", "ein andermal", "offen lassen", "lassen wir offen", "verschieben"],
@@ -113,13 +91,6 @@ static FRENCH: Cues = Cues {
         "les", "des", "une", "pour", "avec", "que", "qui", "est", "sont", "dans", "sur", "pas", "nous", "vous", "ils", "elle", "aux", "par",
         "plus", "mais", "donc", "son", "ses", "leur", "cette", "you", "them",
     ],
-    settle: &[
-        "donc", "alors", "on fait", "on va", "on prend", "on garde", "on reste", "d'accord", "c'est décidé", "on est d'accord", "allons", "nous allons", "ça me va",
-    ],
-    task: &[
-        "je vais", "je m'en", "je m'occupe", "j'", "je", "tu peux", "peux tu", "pouvez vous", "vous pouvez", "il faut", "quelqu'un doit",
-        "on va", "s'il te plaît", "s'il vous plaît",
-    ],
     i: &["je vais", "je m'en", "je m'occupe", "je"],
     maybe: &["peut être", "si j'ai le temps", "pas sûr", "pas sûre", "juste une idée", "on pourrait"],
     put_off: &["plus tard", "la prochaine fois", "une autre fois", "on verra", "reporter"],
@@ -138,10 +109,6 @@ static SPANISH: Cues = Cues {
         "los", "las", "una", "del", "para", "con", "que", "por", "son", "está", "están", "pero", "como", "más", "nos", "ellos", "ella", "sus",
         "esta", "este", "esto", "you", "them",
     ],
-    settle: &[
-        "entonces", "vamos", "de acuerdo", "quedamos", "decidido", "nos quedamos", "lo hacemos", "hacemos", "vale", "me parece bien", "adelante",
-    ],
-    task: &["voy a", "yo", "me encargo", "puedes", "podrías", "puede", "hay que", "alguien tiene que", "tienes que", "vamos a", "por favor", "mando", "llamo", "envío"],
     i: &["voy a", "yo", "me encargo"],
     maybe: &["quizás", "quizá", "tal vez", "a lo mejor", "si tengo tiempo", "no estoy seguro", "no estoy segura", "podríamos"],
     put_off: &["más tarde", "la próxima vez", "otro día", "ya veremos", "dejar abierto"],
@@ -157,8 +124,6 @@ static SPANISH: Cues = Cues {
 
 static OTHER: Cues = Cues {
     common: &["you", "them"],
-    settle: &[],
-    task: &[],
     i: &[],
     maybe: &[],
     put_off: &[],

@@ -3,11 +3,13 @@
 //! 1. Place: a point names lines of the part it was made from, and is about what they say.
 //! 2. Facts: every number, date and name in it was said in those lines. If not, the words as
 //!    they were said stand in its place. A quote cannot be made up.
-//! 3. Kind: the words themselves must settle something, take a task or leave something open.
-//!    What was put off, a joke, done already or only a maybe is no decision and no task.
+//! 3. Kind: what was put off, a joke, done already or only a maybe is no decision and no
+//!    task, and a question is open only if somebody says so.
+//! 4. Second thoughts: the model is asked about each point that is left, and must be sure.
 //!
-//! Neither half is enough. On real meetings the cue words alone found 48 decisions of which one
-//! or two were real, and a model alone calls half of what is said a task.
+//! No part is enough alone. On real meetings, words like "let's" and "we will" found 48
+//! decisions of which one or two were real, and the model's first answer calls half of what
+//! is said a task.
 
 use crate::lang::{Cues, Lang};
 use crate::prompt::{Answer, Kind, Point};
@@ -129,7 +131,7 @@ fn made_up(text: &str, said: &str, lang: Lang) -> Vec<String> {
     bad.extend(cues.dates.iter().filter(|d| has(text, &[d]) && !has(said, &[d])).map(|d| d.to_string()));
     if lang != Lang::German {
         // A capital inside a sentence is a name. (In German it is any noun.)
-        let known = plain(said);
+        let known = plain(said) + &spelt_out(said);
         let mut start = true;
         for w in text.split_whitespace() {
             let bare = w.trim_matches(|c: char| !c.is_alphanumeric());
@@ -144,6 +146,20 @@ fn made_up(text: &str, said: &str, lang: Lang) -> Vec<String> {
         }
     }
     bad
+}
+
+/// "T V" as "tv": a recogniser writes letters apart, a model puts them together.
+fn spelt_out(text: &str) -> String {
+    let mut out = String::from(" ");
+    for w in plain(text).split_whitespace() {
+        if w.chars().count() > 1 && !out.ends_with(' ') {
+            out.push(' ');
+        } else if w.chars().count() == 1 {
+            out.push_str(w);
+        }
+    }
+    out.push(' ');
+    out
 }
 
 fn sentences(text: &str) -> impl Iterator<Item = &str> {
@@ -294,7 +310,13 @@ fn stands(p: &Point, turns: &[Turn], part: &Range<usize>, lang: Lang) -> Result<
         return Err("a joke");
     }
     let strange = gist(text, cues).difference(&gist(&around, cues)).count();
-    let text = if made_up(text, &said, lang).is_empty() && strange <= 3 { starts_big(text) } else { format!("\u{201c}{}\u{201d}", starts_big(quote)) };
+    let text = if made_up(text, &said, lang).is_empty() && strange <= 3 {
+        starts_big(text)
+    } else if share(&gist(text, cues), &gist(quote, cues)) < 0.4 {
+        return Err("no words to show for it");
+    } else {
+        format!("\u{201c}{}\u{201d}", starts_big(quote))
+    };
     Ok((at, text, quote.to_string()))
 }
 
@@ -316,9 +338,6 @@ fn decision(p: &Point, turns: &[Turn], part: &Range<usize>, lang: Lang) -> Resul
     if has(&quote, cues.now) || has(&p.text, cues.now) {
         return Err("part of the meeting");
     }
-    if !cues.settle.is_empty() && !at.iter().any(|i| has(&turns[*i].text, cues.settle)) {
-        return Err("nobody settles it");
-    }
     Ok(Kept { text, owner: None, due: None, at })
 }
 
@@ -335,12 +354,11 @@ fn task(p: &Point, turns: &[Turn], part: &Range<usize>, lang: Lang) -> Result<Ke
     if has(&quote, cues.now) || has(&p.text, cues.now) {
         return Err("part of the meeting");
     }
+    if has(&p.text, cues.put_off) {
+        return Err("put off");
+    }
     if text.chars().count() > LONGEST {
         return Err("too long");
-    }
-    // In the sentence itself: in a whole turn of talk there is always an "I can".
-    if !cues.task.is_empty() && !has(&quote, cues.task) {
-        return Err("nobody takes it");
     }
     // Who says "I'll" is known from the track, so the model is not asked to be right about it.
     let mut takers: Vec<Side> = at.iter().filter(|i| has(&turns[**i].text, cues.i)).map(|i| turns[*i].side).collect();

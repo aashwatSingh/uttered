@@ -191,14 +191,14 @@ fn each_check_does_its_own_work() {
         ("a", &["I'll say it again, the fence is painted already."], "The fence is painted.", 0),
         ("a", &["Maybe I'll paint the fence."], "Paint the fence.", 0),
         ("a", &["I'll show you the fence."], "Show the fence.", 0),
-        ("a", &["The fence looks terrible."], "Paint the terrible fence.", 0),
         ("d", &["Okay, let's keep the fence green."], "The fence stays green.", 1),
         ("d", &["Perhaps let's keep the fence green."], "The fence stays green.", 0),
-        ("d", &["The fence is green."], "The fence is green.", 0),
         ("d", &["Let's talk about the green fence next time."], "The green fence is for next time.", 10),
         ("q", &["What does the fence cost?", "No idea."], "What does the fence cost?", 10),
         ("q", &["What does the fence cost?", "Ninety euros."], "What does the fence cost?", 0),
         ("d", &["Let's keep the fence green."], "The roof is replaced by copper.", 0),
+        ("d", &["The fence is for the T V people only."], "The fence is for the TV people.", 1),
+        ("d", &["Well, yes. It stays. And then the fence."], "The green fence stays for Acme and its people.", 0),
     ] {
         assert_eq!(keeps(kind, said, text), count, "{kind} {said:?}");
     }
