@@ -12,6 +12,10 @@ use std::sync::Mutex;
 
 const SPEED: f64 = 4.0;
 
+/// One at a time: other tests in this program measure time, too, and a busy
+/// computer would fail them.
+static ALONE: Mutex<()> = Mutex::new(());
+
 type Ends = Arc<Mutex<Option<(SourceSink, SourceReporter)>>>;
 
 /// Devices by name. A test adds them, takes them away and plays on them.
@@ -88,9 +92,11 @@ struct Running {
     events: Arc<Mutex<Vec<TrackEvent>>>,
     path: PathBuf,
     _dir: tempfile::TempDir,
+    _alone: std::sync::MutexGuard<'static, ()>,
 }
 
 fn start(inputs: Box<dyn Inputs>, blank: Option<Blanker>) -> Running {
+    let alone = ALONE.lock().unwrap_or_else(|failed| failed.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("meeting").join("track.wav");
     let clock = MeetingClock::at_speed(SPEED);
@@ -98,7 +104,7 @@ fn start(inputs: Box<dyn Inputs>, blank: Option<Blanker>) -> Running {
     let log = events.clone();
     let config = TrackConfig { blank, ..TrackConfig::new(&path) };
     let track = Track::with(inputs, &clock, config, Arc::new(move |e| log.lock().unwrap().push(e))).unwrap();
-    Running { track, clock, events, path, _dir: dir }
+    Running { track, clock, events, path, _dir: dir, _alone: alone }
 }
 
 impl Running {
