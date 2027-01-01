@@ -9,6 +9,10 @@ import type {
   Events,
   HistoryEntry,
   HistoryPage,
+  Line,
+  Meeting,
+  MeetingPart,
+  MeetingState,
   Microphone,
   Mode,
   ModelInfo,
@@ -22,6 +26,8 @@ import type {
   Stats,
   Tone,
   UpdateInfo,
+  Writer,
+  Written,
 } from "./types";
 import { MockApi } from "./mock";
 import { tauriApi } from "./tauri";
@@ -79,6 +85,34 @@ export interface Api {
   listNotes(): Promise<Note[]>;
   saveNote(note: Note): Promise<Note[]>;
   deleteNote(id: string): Promise<Note[]>;
+
+  getMeetingState(): Promise<MeetingState>;
+  /** Resolves to the id of its note. Without one it makes a note. */
+  startMeeting(noteId: string | null): Promise<string>;
+  pauseMeeting(): Promise<void>;
+  resumeMeeting(): Promise<void>;
+  stopMeeting(): Promise<void>;
+  /** One more hour. */
+  extendMeeting(): Promise<void>;
+  /** The answer to "Still recording?" and "Call over?". */
+  keepRecording(): Promise<void>;
+  /** Deletes the words and the sound. The note stays if anything was typed in it. */
+  discardMeeting(noteId: string): Promise<void>;
+  /** Without `written`. */
+  listMeetings(): Promise<Meeting[]>;
+  getMeeting(noteId: string): Promise<Meeting | null>;
+  getMeetingLines(noteId: string, after: number): Promise<Line[]>;
+  /** `to` null means to the end. */
+  deleteMeetingLines(noteId: string, from: number, to: number | null): Promise<Meeting>;
+  writeMeeting(noteId: string): Promise<void>;
+  cancelWriting(noteId: string): Promise<void>;
+  saveWritten(noteId: string, written: Written): Promise<Meeting>;
+  deleteMeetingAudio(noteId: string): Promise<Meeting>;
+  copyMeeting(noteId: string, what: MeetingPart): Promise<void>;
+  listWriters(): Promise<Writer[]>;
+  downloadWriter(id: string): Promise<Writer[]>;
+  cancelWriter(id: string): Promise<Writer[]>;
+  deleteWriter(id: string): Promise<Writer[]>;
 
   exportData(): Promise<string | null>;
   previewCleanup(raw: string, category: Category, tone?: Tone): Promise<CleanupPreview>;

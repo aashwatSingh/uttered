@@ -44,6 +44,7 @@ export function mockSettings(platform: Platform): Settings {
     keepMicReady: false,
     checkForUpdates: true,
     onboarded: true,
+    meetings: { told: false, keepAudioDays: 0, maxHours: 2, writer: "auto" },
   };
 }
 

@@ -104,6 +104,7 @@ export interface Settings {
   keepMicReady: boolean;
   checkForUpdates: boolean;
   onboarded: boolean;
+  meetings: MeetingSettings;
 }
 
 export interface AppOverride {
@@ -248,6 +249,116 @@ export interface CleanupPreview {
   edits: Edit[];
 }
 
+// Meetings. See docs/MEETINGS.md.
+
+export type Side = "you" | "them";
+
+export type MeetingWarning =
+  | "youSilent"
+  | "themSilent"
+  | "youLost"
+  | "themLost"
+  | "diskLow"
+  | "diskFull"
+  | "nobodyTalking"
+  | "callOver"
+  | "nearLimit"
+  | "behind";
+
+export type MeetingState =
+  | { kind: "idle" }
+  | { kind: "starting"; noteId: string }
+  | {
+      kind: "recording";
+      noteId: string;
+      startedAt: number;
+      /** How much is recorded, without the pauses. */
+      recordedMs: number;
+      paused: boolean;
+      dictating: boolean;
+      talking: Record<Side, boolean>;
+      warning: MeetingWarning | null;
+      /** When it will stop by itself, if that is near. */
+      endsAt: number | null;
+    }
+  /** The last words. `done` goes from 0 to 1. */
+  | { kind: "finishing"; noteId: string; done: number };
+
+export type Recording = Extract<MeetingState, { kind: "recording" }>;
+
+export type MeetingStatus = "recording" | "transcribing" | "waiting" | "writing" | "ready" | "failed";
+
+export interface Meeting {
+  noteId: string;
+  startedAt: number;
+  durationMs: number;
+  status: MeetingStatus;
+  progress: number | null;
+  error: string | null;
+  hasAudio: boolean;
+  written: Written | null;
+  writtenBy: string | null;
+  /** The person changed the summary. */
+  edited: boolean;
+  /** The recording was cut off before anyone pressed Stop. */
+  interrupted: boolean;
+  /** The microphone hears the loudspeakers, so what they said is heard twice. */
+  speakers: boolean;
+  missing: { side: Side; fromMs: number; toMs: number }[];
+}
+
+export interface Written {
+  summary: string[];
+  decisions: WrittenItem[];
+  actions: WrittenItem[];
+  questions: WrittenItem[];
+}
+
+export interface WrittenItem {
+  text: string;
+  owner: string | null;
+  due: string | null;
+  /** The numbers of the lines it came from. */
+  from: number[];
+}
+
+/** What a mark in the transcript stands for. */
+export type MarkKind = "paused" | "dictated" | "asleep" | "device";
+
+export interface Line {
+  /** From 1 upwards, in the order they arrived. Show them by `startMs`. */
+  n: number;
+  side: Side | "mark";
+  startMs: number;
+  endMs: number;
+  /** For a mark: a MarkKind. */
+  text: string;
+  /** The other side, heard a second time through the loudspeakers. Left out unless asked for. */
+  echo: boolean;
+}
+
+export interface MeetingSettings {
+  /** The person has read that the others must be told. */
+  told: boolean;
+  keepAudioDays: 0 | 7 | 30;
+  maxHours: 1 | 2 | 3;
+  /** The id of a writing model, or "auto". */
+  writer: string;
+}
+
+/** A model that writes the summary. */
+export interface Writer {
+  id: string;
+  name: string;
+  description: string;
+  downloadBytes: number;
+  diskBytes: number;
+  state: ModelInfo["state"];
+  recommended: boolean;
+}
+
+export type MeetingPart = "all" | "summary" | "transcript";
+
 export type DeepPartial<T> = T extends (infer U)[]
   ? U[]
   : T extends object
@@ -268,6 +379,12 @@ export interface Events {
   updateAvailable: UpdateInfo;
   navigate: { page: string };
   shortcutCaptured: { shortcut: string };
+  meeting: MeetingState;
+  /** 0 to 1 for each side, ten times a second while a meeting is recorded. */
+  meetingLevel: Record<Side, number>;
+  /** Everything after this line is new, changed or gone. */
+  meetingLines: { noteId: string; after: number };
+  meetingsChanged: null;
 }
 
 export type EventName = keyof Events;

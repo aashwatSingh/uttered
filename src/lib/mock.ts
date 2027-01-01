@@ -8,6 +8,7 @@ import type { Api } from "./api";
 import { codeToPart, joinParts, parts } from "./keys";
 import { addressProblem, hostOf } from "./address";
 import { mockClean } from "./mockClean";
+import { MEETING_FLAGS, MockMeetings } from "./mockMeeting";
 import {
   AWKWARD,
   UTTERANCES,
@@ -32,6 +33,7 @@ import type {
   Events,
   HistoryEntry,
   Level,
+  MeetingPart,
   Microphone,
   Mode,
   ModelInfo,
@@ -46,6 +48,7 @@ import type {
   Snippet,
   Stats,
   Tone,
+  Written,
 } from "./types";
 
 const FLAGS = [
@@ -90,6 +93,7 @@ const FLAGS = [
   "nearLimit", // listening starts at 19 minutes
   "slowMic", // the microphone takes 2.5 s to open, as a Bluetooth headset does
   "noMics",
+  ...MEETING_FLAGS,
 ] as const;
 type Flag = (typeof FLAGS)[number];
 
@@ -194,6 +198,7 @@ export class MockApi implements Api {
   private held = new Set<string>();
   private captured = new Set<string>();
   private nextId = 1000;
+  readonly meetings: MockMeetings;
 
   constructor(search: string) {
     const query = new URLSearchParams(search);
@@ -222,6 +227,10 @@ export class MockApi implements Api {
       displayServer: this.platform === "linux" ? (this.has("wayland") ? "wayland" : "x11") : null,
     };
     this.models = mockModels(ready);
+    if (this.has("onlyWhisper")) {
+      this.models = this.models.map((m) => ({ ...m, active: m.id === "whisper-base-en", state: m.id === "whisper-base-en" ? "ready" : "absent" }));
+      this.settings.modelId = "whisper-base-en";
+    }
     this.history = empty ? [] : mockHistory(now, this.has("big") ? 10_000 : 140);
     if (this.has("awkward")) {
       this.history.unshift(
@@ -232,6 +241,25 @@ export class MockApi implements Api {
     this.dictionary = empty ? [] : mockDictionary(now);
     this.snippets = empty ? [] : mockSnippets(now);
     this.notes = empty ? [] : mockNotes(now);
+    if (this.has("told")) this.settings.meetings.told = true;
+    this.meetings = new MockMeetings(
+      {
+        has: (flag) => this.has(flag as Flag),
+        emit: (event, payload) => this.emit(event, payload),
+        settings: () => this.settings.meetings,
+        modelReady: () => this.models.some((m) => m.id.startsWith("parakeet") && m.state === "ready"),
+        addNote: (id, title, body, updatedAt) => {
+          this.notes = [{ id, title, body, updatedAt, pinned: false }, ...this.notes];
+          this.emit("notesChanged", null);
+        },
+        noteText: (id) => this.notes.find((n) => n.id === id) ?? null,
+        removeNote: (id) => void this.deleteNote(id),
+        copy: (text) => this.copyText(text),
+      },
+      now,
+      empty,
+    );
+    this.meetings.rate = Number(query.get("rate")) || 1;
 
     if (this.has("downloading")) setTimeout(() => void this.downloadModel("parakeet-v2"), 50);
     if (this.has("update")) setTimeout(() => this.emit("updateAvailable", this.updateInfo()), 300);
@@ -474,6 +502,7 @@ export class MockApi implements Api {
   setSession(state: SessionState) {
     this.session = state;
     this.emit("session", copy(state));
+    this.meetings.onSession(state);
   }
 
   private notice(code: NoticeCode, message = NOTICES[code].message) {
@@ -739,8 +768,33 @@ export class MockApi implements Api {
     this.write(() => {
       this.notes = this.notes.filter((n) => n.id !== id);
       this.emit("notesChanged", null);
+      this.meetings.forget(id);
       return this.notes;
     });
+
+  // Meetings. The pretending is in mockMeeting.ts.
+
+  getMeetingState = () => this.answer(this.meetings.current, 10);
+  startMeeting = (noteId: string | null) => this.write(() => this.meetings.start(noteId));
+  pauseMeeting = () => this.write(() => this.meetings.pause());
+  resumeMeeting = () => this.write(() => this.meetings.resume());
+  stopMeeting = () => this.write(() => this.meetings.stop());
+  extendMeeting = () => this.write(() => this.meetings.keep());
+  keepRecording = () => this.write(() => this.meetings.keep());
+  discardMeeting = (noteId: string) => this.write(() => this.meetings.discard(noteId));
+  listMeetings = () => this.read(() => this.meetings.list(), "your meetings");
+  getMeeting = (noteId: string) => this.read(() => this.meetings.get(noteId), "this meeting");
+  getMeetingLines = (noteId: string, after: number) => this.read(() => this.meetings.lines(noteId, after), "the transcript");
+  deleteMeetingLines = (noteId: string, from: number, to: number | null) => this.write(() => this.meetings.deleteLines(noteId, from, to));
+  writeMeeting = (noteId: string) => this.write(() => this.meetings.write(noteId));
+  cancelWriting = (noteId: string) => this.write(() => this.meetings.cancelWriting(noteId));
+  saveWritten = (noteId: string, written: Written) => this.write(() => this.meetings.saveWritten(noteId, written));
+  deleteMeetingAudio = (noteId: string) => this.write(() => this.meetings.deleteAudio(noteId));
+  copyMeeting = (noteId: string, what: MeetingPart) => this.meetings.copy(noteId, what);
+  listWriters = () => this.read(this.meetings.listWriters, "the writing models");
+  downloadWriter = (id: string) => this.write(() => this.meetings.downloadWriter(id));
+  cancelWriter = (id: string) => this.write(() => this.meetings.cancelWriter(id));
+  deleteWriter = (id: string) => this.write(() => this.meetings.deleteWriter(id));
 
   // Everything else
 
