@@ -79,6 +79,14 @@ pub(crate) struct NativeResult {
     pub text: String,
     #[serde(default)]
     pub lang: String,
+    /// Parts of words, each with its start and its length in seconds. Empty for
+    /// models that do not tell.
+    #[serde(default)]
+    pub tokens: Vec<String>,
+    #[serde(default)]
+    pub timestamps: Vec<f32>,
+    #[serde(default)]
+    pub durations: Vec<f32>,
 }
 
 /// Keeps the strings behind a config alive until the call is over.

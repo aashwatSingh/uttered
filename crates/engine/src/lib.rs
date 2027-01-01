@@ -94,7 +94,9 @@ pub use store::test_model;
 pub use devices::{list_microphones, Microphone};
 pub use error::{EngineError, ErrorKind, Result};
 pub use gate::{SpeechGate, SpeechSpan};
-pub use recognizer::{load, load_with, Hints, LoadOptions, Recognizer, Transcript};
+pub use recognizer::{
+    gives_word_times, load, load_with, Hints, LoadOptions, Recognizer, Transcript, Word,
+};
 pub use recorder::{
     AudioTap, EventSink, Level, Recorder, RecorderConfig, RecorderEvent, Recording, BANDS,
 };

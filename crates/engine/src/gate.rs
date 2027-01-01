@@ -147,6 +147,11 @@ pub(crate) struct Piece {
     /// The cut went through running speech, so this piece repeats the end of
     /// the one before.
     pub overlaps_previous: bool,
+    /// Where `audio` was in the recording, in samples, in order.
+    pub spans: Vec<Range<u64>>,
+    /// The cuts through running speech at its two ends. Sound on both sides of
+    /// one is in both pieces.
+    pub cut: (Option<u64>, Option<u64>),
 }
 
 /// What the chunker wants done after taking in audio.
@@ -176,6 +181,10 @@ pub(crate) struct Chunker {
     reported: Option<usize>,
     overlaps_previous: bool,
     longest: usize,
+    /// Windows that are gone: where `pcm` begins in the recording.
+    dropped: usize,
+    /// The cut that began this piece, if it went through running speech.
+    cut_before: Option<u64>,
 }
 
 /// A pause this long is reported: the person may be done.
@@ -201,6 +210,8 @@ impl Chunker {
             reported: None,
             overlaps_previous: false,
             longest: windows((max_seconds.clamp(5.0, 60.0) * 1000.0) as usize),
+            dropped: 0,
+            cut_before: None,
         }
     }
 
@@ -291,13 +302,46 @@ impl Chunker {
 
     /// Ends the current piece at window `at` and starts the next one there.
     fn cut(&mut self, at: usize, overlap: usize) -> Option<Piece> {
-        let piece = self.piece((at + overlap).min(self.voiced.len()));
+        let mut piece = self.piece((at + overlap).min(self.voiced.len()));
+        self.cut_before = (overlap > 0).then(|| self.place(at));
+        if let Some(piece) = &mut piece {
+            piece.cut.1 = self.cut_before;
+        }
         self.drop_front(at.saturating_sub(overlap));
         self.overlaps_previous = overlap > 0;
         piece
     }
 
+    /// Where a window of this piece begins in the recording, in samples.
+    fn place(&self, window: usize) -> u64 {
+        ((self.dropped + window) * VAD_WINDOW) as u64
+    }
+
+    /// The sound before this sample is only there to help with the first word.
+    pub fn begin_after(&mut self, sample: u64) {
+        self.cut_before = Some(sample);
+        self.overlaps_previous = true;
+    }
+
+    /// Somebody spoke a moment ago.
+    pub fn is_talking(&self) -> bool {
+        self.first.is_some() && self.voiced.len() - self.last <= PAUSE
+    }
+
+    /// The end of the last speech in the open piece, in samples.
+    pub fn last_speech(&self) -> Option<u64> {
+        self.first.map(|_| self.place(self.last + 1))
+    }
+
+    /// Everything that was said before this sample has been handed out.
+    pub fn settled(&self) -> u64 {
+        // Speech is noticed a little after it began, and loud sound just before
+        // it counts too. No piece begins longer before than this.
+        self.place(self.first.unwrap_or(self.voiced.len()).saturating_sub(LEAD))
+    }
+
     fn drop_front(&mut self, count: usize) {
+        self.dropped += count;
         self.pcm.drain(..count * VAD_WINDOW);
         self.voiced.drain(..count);
         self.loudness.drain(..count);
@@ -314,6 +358,7 @@ impl Chunker {
             return None;
         }
         let mut audio = Vec::with_capacity(spans.iter().map(|r| r.len() * VAD_WINDOW).sum());
+        let places = spans.iter().map(|r| self.place(r.start)..self.place(r.end)).collect();
         for span in spans {
             audio.extend_from_slice(&self.pcm[span.start * VAD_WINDOW..span.end * VAD_WINDOW]);
         }
@@ -323,6 +368,8 @@ impl Chunker {
             audio,
             speech_seconds: (count * VAD_WINDOW) as f32 / SAMPLE_RATE as f32,
             overlaps_previous: self.overlaps_previous,
+            spans: places,
+            cut: (self.cut_before, None),
         })
     }
 
@@ -352,7 +399,7 @@ impl Chunker {
 /// Lifts quiet speech and lowers loud speech to an even level.
 ///
 /// The level is that of the louder parts, so pauses do not count.
-fn normalise(pcm: &mut [f32]) {
+pub(crate) fn normalise(pcm: &mut [f32]) {
     let loud = upper_level(&mut pcm.chunks(VAD_WINDOW).map(rms).collect::<Vec<_>>());
     if loud < 1e-6 {
         return;

@@ -16,6 +16,8 @@ pub enum ErrorKind {
     MicLost,
     /// The microphone is open but delivers nothing but zeros.
     MicSilent,
+    /// There is no loudspeaker or headphone whose sound could be recorded.
+    NoOutput,
     /// There was sound, but no speech in it.
     NothingHeard,
     /// The recording is too short to hold a word.
@@ -80,6 +82,7 @@ impl EngineError {
             ErrorKind::MicBlocked => "micBlocked",
             ErrorKind::MicLost => "micLost",
             ErrorKind::MicSilent => "micSilent",
+            ErrorKind::NoOutput => "meetingNoSound",
             ErrorKind::NothingHeard => "nothingHeard",
             ErrorKind::TooShort => "tooShort",
             ErrorKind::ModelMissing => "modelMissing",
