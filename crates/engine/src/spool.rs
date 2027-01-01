@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Files being written end in this. It goes when the recording is finished.
 const PARTIAL: &str = "part";
-const HEADER: usize = 44;
+pub(crate) const HEADER: usize = 44;
 /// Audio reaches the disk at least this often.
 const FLUSH_SAMPLES: u64 = SAMPLE_RATE as u64 / 4;
 /// Largest file `read_wav` accepts: over two hours of 48 kHz stereo.
@@ -100,12 +100,12 @@ impl SpoolWriter {
     }
 }
 
-fn to_i16(sample: f32) -> i16 {
+pub(crate) fn to_i16(sample: f32) -> i16 {
     // `as` saturates and turns NaN into 0.
     (sample * 32_767.0).round() as i16
 }
 
-fn header(samples: u64) -> [u8; HEADER] {
+pub(crate) fn header(samples: u64) -> [u8; HEADER] {
     let data = (samples * 2).min(u64::from(u32::MAX) - 36) as u32;
     let mut h = [0u8; HEADER];
     h[0..4].copy_from_slice(b"RIFF");
@@ -124,7 +124,7 @@ fn header(samples: u64) -> [u8; HEADER] {
 }
 
 /// Only the user may read recordings. Windows profile folders already are private.
-fn create_private_dir(dir: &Path) -> io::Result<()> {
+pub(crate) fn create_private_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -134,7 +134,7 @@ fn create_private_dir(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)
 }
 
-fn private_file(path: &Path) -> io::Result<File> {
+pub(crate) fn private_file(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

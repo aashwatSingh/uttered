@@ -70,6 +70,7 @@ mod error;
 mod files;
 mod gate;
 mod level;
+mod meeting;
 mod native;
 #[cfg(test)]
 mod native_tests;
@@ -94,6 +95,11 @@ pub use store::test_model;
 pub use devices::{list_microphones, Microphone};
 pub use error::{EngineError, ErrorKind, Result};
 pub use gate::{SpeechGate, SpeechSpan};
+pub use meeting::{
+    cut_off_recording, cut_recording, free_space, is_echo, lowest_priority, repair_recording,
+    silence_recording, Blanker, EchoCheck, LineMaker, MeetingClock, Piece, Side, Sleep, SpokenLine,
+    Track, TrackConfig, TrackEnd, TrackEvent, TrackEvents, TrackSource, TrackStatus, WavFile,
+};
 pub use recognizer::{
     gives_word_times, load, load_with, Hints, LoadOptions, Recognizer, Transcript, Word,
 };

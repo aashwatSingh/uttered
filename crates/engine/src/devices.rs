@@ -72,7 +72,7 @@ fn is_clutter(microphone: &Microphone) -> bool {
 }
 
 /// Runs code that talks to audio drivers. A panic in there is an error here.
-fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(crate) fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| {
         Err(EngineError::new(
             ErrorKind::MicMissing,
@@ -84,7 +84,7 @@ fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
 /// E_ACCESSDENIED, as the text of a system error carries it.
 const ACCESS_DENIED: &str = "-2147024891";
 
-fn translate(error: &cpal::Error, name: Option<&str>) -> EngineError {
+pub(crate) fn translate(error: &cpal::Error, name: Option<&str>) -> EngineError {
     use cpal::ErrorKind as Cpal;
     let name = name.unwrap_or("The microphone");
     let text = error.to_string();
@@ -116,7 +116,7 @@ fn blocked_message() -> &'static str {
     }
 }
 
-fn no_microphone() -> EngineError {
+pub(crate) fn no_microphone() -> EngineError {
     EngineError::new(ErrorKind::MicMissing, "No microphone found. Plug one in and try again.")
 }
 
@@ -137,7 +137,7 @@ struct OpenDevice {
 /// cpal marks streams as `!Send` on some systems. The recorder keeps the source
 /// on one thread from `open` to `close`, and `MicrophoneSource` crosses threads
 /// only while `open` is `None`.
-struct SendStream(#[allow(dead_code)] cpal::Stream);
+pub(crate) struct SendStream(#[allow(dead_code)] pub(crate) cpal::Stream);
 
 // SAFETY: see above.
 unsafe impl Send for SendStream {}
@@ -145,6 +145,11 @@ unsafe impl Send for SendStream {}
 impl MicrophoneSource {
     pub fn new(device_id: Option<String>) -> Self {
         Self { wanted: device_id, open: None }
+    }
+
+    /// Id of the device that would be opened now. `None` when there is none.
+    pub fn current(&self) -> Option<String> {
+        guarded(|| self.resolve().map(|(device, _)| device.id().ok().map(|id| id.to_string()))).ok().flatten()
     }
 
     /// The device to use now, and whether it stands in for a missing one.
@@ -234,7 +239,7 @@ fn input_config(device: &cpal::Device) -> Result<cpal::SupportedStreamConfig, cp
     })
 }
 
-fn build_stream(
+pub(crate) fn build_stream(
     device: &cpal::Device,
     config: &cpal::SupportedStreamConfig,
     sink: SourceSink,

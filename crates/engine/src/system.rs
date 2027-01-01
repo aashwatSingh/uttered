@@ -25,6 +25,13 @@ pub(crate) fn is_bluetooth_endpoint(id: &str) -> bool {
     imp::is_bluetooth_endpoint(id)
 }
 
+/// True for the phone side of a Bluetooth headset. Using it takes the headset
+/// out of music quality.
+#[cfg(windows)]
+pub(crate) fn is_hands_free(id: &str) -> bool {
+    imp::bus_of(id).is_some_and(|bus| bus.starts_with("BTHHFENUM"))
+}
+
 /// Real processor cores this app may use.
 pub(crate) fn cores() -> usize {
     let logical = std::thread::available_parallelism().map_or(2, |n| n.get());
@@ -120,7 +127,13 @@ mod imp {
         }
     }
 
+    /// BTHENUM is the music profile, BTHHFENUM the headset profile.
     pub fn is_bluetooth_endpoint(id: &str) -> bool {
+        bus_of(id).is_some_and(|bus| bus.starts_with("BTH"))
+    }
+
+    /// What connects a sound device to the computer, such as `USB`.
+    pub fn bus_of(id: &str) -> Option<String> {
         // SAFETY: plain COM calls. Initialising twice is allowed, and the
         // objects are released before the function returns.
         let name = unsafe {
@@ -137,8 +150,7 @@ mod imp {
                 Ok(store.GetValue(&key)?.to_string())
             })()
         };
-        // BTHENUM is the music profile, BTHHFENUM the headset profile.
-        name.is_ok_and(|n| n.to_uppercase().starts_with("BTH"))
+        name.ok().map(|n| n.to_uppercase())
     }
 }
 
