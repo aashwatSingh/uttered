@@ -59,8 +59,45 @@ pub fn processor_will_do() -> bool {
     true
 }
 
+/// Memory that programs could have right now, in bytes.
+#[cfg(windows)]
+fn free_memory() -> Option<u64> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Status {
+        length: u32,
+        load: u32,
+        /// Total and available: memory, page file, address space, and one more.
+        bytes: [u64; 7],
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalMemoryStatusEx(status: *mut Status) -> i32;
+    }
+    let mut s = Status { length: std::mem::size_of::<Status>() as u32, ..Default::default() };
+    (unsafe { GlobalMemoryStatusEx(&mut s) } != 0).then(|| s.bytes[1])
+}
+
+#[cfg(not(windows))]
+fn free_memory() -> Option<u64> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let line = info.lines().find(|l| l.starts_with("MemAvailable:"))?;
+    line.split_whitespace().nth(1)?.parse::<u64>().ok().map(|kb| kb * 1024)
+}
+
+/// The library keeps about half of the file in a form that is faster to work with, and some
+/// room of its own. The rest stays on the disk, from where the system brings in what is needed.
+fn needed_memory(file: u64) -> u64 {
+    file * 55 / 100 + 700_000_000
+}
+
 impl Engine {
     pub fn load(path: &Path, threads: i32) -> Result<Self, &'static str> {
+        let file = std::fs::metadata(path).map_err(|_| "model")?.len();
+        // Without this, the computer would crawl for minutes before anything failed.
+        if free_memory().is_some_and(|free| free < needed_memory(file)) {
+            return Err("memory");
+        }
         let mut backend = LlamaBackend::init().map_err(|_| "model")?;
         backend.void_logs();
         // Both live until the process ends.

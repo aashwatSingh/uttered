@@ -35,6 +35,10 @@ pub struct Installed {
     pub file: PathBuf,
 }
 
+/// With less than this in the whole computer, a model would push out everything else. It is a
+/// little under what a computer sold with 8 GB says it has.
+const ENOUGH_MEMORY: u64 = 7_000_000_000;
+
 struct Inner {
     store: ModelStore,
     downloads: Mutex<HashMap<String, CancelToken>>,
@@ -51,7 +55,7 @@ impl Writers {
 
     /// The best first. Empty when this computer cannot run any of them.
     pub fn list(&self) -> Vec<Writer> {
-        if program().is_none() || !processor_will_do() {
+        if program().is_none() || !processor_will_do() || system::memory().is_some_and(|all| all < ENOUGH_MEMORY) {
             return vec![];
         }
         let first = |i: usize| i == 0;
@@ -366,6 +370,13 @@ mod system {
         OpenThread, ResumeThread, SuspendThread, BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, THREAD_SUSPEND_RESUME,
     };
 
+    /// Of the whole computer, in bytes.
+    pub fn memory() -> Option<u64> {
+        use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut s = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        unsafe { GlobalMemoryStatusEx(&mut s) }.ok().map(|()| s.ullTotalPhys)
+    }
+
     pub fn start(program: &Path) -> std::io::Result<Child> {
         let mut c: Command = super::command(program);
         c.creation_flags(CREATE_NO_WINDOW.0 | BELOW_NORMAL_PRIORITY_CLASS.0).spawn()
@@ -437,6 +448,10 @@ mod system {
 mod system {
     //! Here the program ends when its input closes, which it does when we are gone.
     use super::{Child, Command, Path};
+
+    pub fn memory() -> Option<u64> {
+        None
+    }
 
     pub fn start(program: &Path) -> std::io::Result<Child> {
         super::command(program).spawn()
