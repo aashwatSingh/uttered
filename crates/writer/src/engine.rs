@@ -35,10 +35,11 @@ pub struct Engine {
     context: LlamaContext<'static>,
     model: &'static LlamaModel,
     frame: &'static Frame,
-    /// What the model has read, and how it stood right after the rules. Such a model cannot
-    /// go back by itself, and reading the rules again for every part takes long.
+    /// What the model has read, and how it stood after the rules and after the transcript.
+    /// Such a model cannot go back by itself, and reading both again for every question
+    /// takes ten times as long.
     read: Vec<LlamaToken>,
-    after_rules: Option<(usize, SeqState)>,
+    marks: Vec<(usize, SeqState)>,
 }
 
 /// Physical cores, less one for the person. Threads wait for each other by spinning, so one
@@ -78,59 +79,71 @@ impl Engine {
             .with_n_threads(threads)
             .with_n_threads_batch(threads);
         let context = model.new_context(backend, params).map_err(|_| "memory")?;
-        Ok(Self { context, model, frame, read: vec![], after_rules: None })
+        Ok(Self { context, model, frame, read: vec![], marks: vec![] })
     }
 
-    /// Reads on from where the prompt differs from the last one. Ends with the last token's
-    /// outcome ready.
-    fn feed(&mut self, tokens: &[LlamaToken], rules: usize) -> Result<LlamaBatch<'static>, String> {
+    /// Reads on from where the prompt differs from the last one, and leaves a mark at each of
+    /// `stops`. Ends with the last token's outcome ready.
+    fn feed(&mut self, tokens: &[LlamaToken], stops: [usize; 2]) -> Result<LlamaBatch<'static>, String> {
+        let same = self.read.iter().zip(tokens).take_while(|(a, b)| a == b).count().min(tokens.len() - 1);
+        self.marks.retain(|(n, _)| *n <= same);
         let mut at = 0;
-        if let Some((n, state)) = &self.after_rules {
+        if let Some((n, state)) = self.marks.last() {
             let n = *n;
-            if n == rules && self.read.len() >= n && self.read[..n] == tokens[..n] && self.context.state_seq_set(state, 0).is_ok() && self.context.clear_kv_cache_seq(Some(0), Some(n as u32), None).unwrap_or(false) {
+            // The state first: until then the model refuses to forget what came after it.
+            if self.context.state_seq_set(state, 0).is_ok() && self.context.clear_kv_cache_seq(Some(0), Some(n as u32), None).unwrap_or(false) {
                 at = n;
             }
         }
         if at == 0 {
             self.context.clear_kv_cache();
-            self.after_rules = None;
+            self.marks.clear();
         }
+        self.read.clear();
         let mut batch = LlamaBatch::new(BATCH, 1);
-        while at < tokens.len() {
-            let stop = if at < rules { rules } else { tokens.len() };
-            batch.clear();
-            for i in at..stop.min(at + BATCH) {
-                batch.add(tokens[i], i as i32, &[0], i + 1 == tokens.len()).map_err(|e| e.to_string())?;
+        for stop in stops.into_iter().chain([tokens.len()]) {
+            while at < stop {
+                let to = stop.min(at + BATCH);
+                batch.clear();
+                for i in at..to {
+                    batch.add(tokens[i], i as i32, &[0], i + 1 == tokens.len()).map_err(|e| e.to_string())?;
+                }
+                self.context.decode(&mut batch).map_err(|e| e.to_string())?;
+                at = to;
             }
-            self.context.decode(&mut batch).map_err(|e| e.to_string())?;
-            at = stop.min(at + BATCH);
-            if at == rules {
-                self.after_rules = self.context.state_seq_get(0, LlamaStateSeqFlags::PARTIAL_ONLY).ok().map(|s| (rules, s));
+            if at == stop && stop < tokens.len() && self.marks.last().is_none_or(|(n, _)| *n < stop) {
+                if let Ok(state) = self.context.state_seq_get(0, LlamaStateSeqFlags::PARTIAL_ONLY) {
+                    self.marks.push((stop, state));
+                }
             }
         }
         self.read = tokens.to_vec();
         Ok(batch)
     }
-}
 
-impl Model for Engine {
-    fn ask(&mut self, p: &Prompt<'_>) -> Result<String, Stop> {
-        let vocab = self.model.vocab();
-        let f = self.frame;
-        let mut tokens = vec![];
-        let mut rules = 0;
-        // Only the frame may hold control tokens. What people said is read as plain text, so
-        // nothing said in a meeting can pass for the end of the meeting.
-        for (i, (text, control)) in [(f.rules, true), (p.rules, false), (f.person, true), (&p.material, false), (&p.question, false), (f.model, true)].into_iter().enumerate() {
+    /// Reads a prompt. Only the frame may hold control tokens: what people said is read as
+    /// plain text, so nothing said in a meeting can pass for the end of the meeting.
+    fn read(&mut self, p: &Prompt<'_>) -> Result<(usize, LlamaBatch<'static>), Stop> {
+        let (vocab, f) = (self.model.vocab(), self.frame);
+        let (mut tokens, mut ends) = (vec![], vec![]);
+        for (i, (text, control)) in
+            [(f.rules, true), (p.rules, false), (f.person, true), (&p.material, false), (&p.question, false), (f.model, true)].into_iter().enumerate()
+        {
             tokens.extend(vocab.tokenize(text.as_bytes(), i == 0, control));
-            if i == 2 {
-                rules = tokens.len();
-            }
+            ends.push(tokens.len());
         }
         if tokens.len() + p.max_tokens > CONTEXT as usize {
             return Err(Stop::Cut);
         }
-        let mut batch = self.feed(&tokens, rules).map_err(Stop::Broken)?;
+        let batch = self.feed(&tokens, [ends[2], ends[3]]).map_err(Stop::Broken)?;
+        Ok((tokens.len(), batch))
+    }
+}
+
+impl Model for Engine {
+    fn ask(&mut self, p: &Prompt<'_>) -> Result<String, Stop> {
+        let (length, mut batch) = self.read(p)?;
+        let vocab = self.model.vocab();
         let mut chain = vec![];
         if let Some(g) = p.grammar {
             chain.push(LlamaSampler::grammar(self.model, g, "root").map_err(|e| Stop::Broken(e.to_string()))?);
@@ -145,9 +158,18 @@ impl Model for Engine {
             }
             out.extend(vocab.token_to_piece(token, false, None));
             batch.clear();
-            batch.add(token, (tokens.len() + n) as i32, &[0], true).map_err(|e| Stop::Broken(e.to_string()))?;
+            batch.add(token, (length + n) as i32, &[0], true).map_err(|e| Stop::Broken(e.to_string()))?;
             self.context.decode(&mut batch).map_err(|e| Stop::Broken(e.to_string()))?;
         }
         Err(Stop::Cut)
+    }
+    fn sure(&mut self, p: &Prompt<'_>) -> Result<f32, Stop> {
+        let (_, batch) = self.read(p)?;
+        let vocab = self.model.vocab();
+        let logits = self.context.get_logits_ith(batch.n_tokens() - 1);
+        let top = logits.iter().copied().fold(f32::MIN, f32::max);
+        let weight = |word: &str| vocab.tokenize(word.as_bytes(), false, false).first().map_or(0.0, |t| (logits[t.0 as usize] - top).exp());
+        let (yes, no) = (weight("yes") + weight("Yes"), weight("no") + weight("No"));
+        Ok(if yes + no > 0.0 { yes / (yes + no) } else { 0.0 })
     }
 }

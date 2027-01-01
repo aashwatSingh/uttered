@@ -2,8 +2,9 @@
 //!
 //! A small language model proposes, this crate decides. The model reads the meeting part by
 //! part and must say on which lines each point stands. A point is kept only if the checks in
-//! [`check`] find it there; if the wording says more than the lines do, the person's own words
-//! take its place. Fewer points that are true beat more that may not be.
+//! [`check`] find it there, and if the model, asked about that one point again, is still sure.
+//! If the wording says more than the lines do, the person's own words take its place. Fewer
+//! points that are true beat more that may not be.
 //!
 //! No I/O and no model in here: [`write`] is given something that answers a [`Prompt`].
 
@@ -12,7 +13,7 @@ mod lang;
 mod prompt;
 mod turns;
 
-pub use prompt::Prompt;
+pub use prompt::{Kind, Prompt};
 
 use serde::{Deserialize, Serialize};
 
@@ -65,6 +66,8 @@ pub struct Item {
 pub trait Model {
     /// The whole answer, or `Cut` if it did not come to its end.
     fn ask(&mut self, prompt: &Prompt<'_>) -> Result<String, Stop>;
+    /// How sure it is, 0 to 1, that the answer to a yes or no question is yes.
+    fn sure(&mut self, prompt: &Prompt<'_>) -> Result<f32, Stop>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +87,9 @@ pub enum Failure {
 
 /// Fewer words than this are not a meeting that can be summed up.
 const ENOUGH_WORDS: usize = 40;
+
+/// How sure the model must be of its own point when it is asked again.
+const SURE: f32 = 0.5;
 
 /// Writes the notes. `progress` hears 0 to 1. A meeting with almost no speech
 /// gives empty notes, which is not a failure.
@@ -106,7 +112,22 @@ pub fn write(lines: &[Line], model: &mut dyn Model, progress: &mut dyn FnMut(f32
             Err(Stop::Broken(why)) => return Err(Failure::Broken(why)),
         };
         match answer {
-            Some(a) => found.take(a, &turns, part.clone(), lang),
+            Some(a) => {
+                let mut broken = None;
+                found.take(a, &turns, part.clone(), lang, &mut |kind, point, at| {
+                    match model.sure(&prompt::check(&turns, part.clone(), kind, point, at)) {
+                        Ok(sure) => sure >= SURE,
+                        Err(Stop::Cut) => false,
+                        Err(Stop::Broken(why)) => {
+                            broken = Some(why);
+                            false
+                        }
+                    }
+                });
+                if let Some(why) = broken {
+                    return Err(Failure::Broken(why));
+                }
+            }
             None if part.len() >= 8 => {
                 let middle = part.start + part.len() / 2;
                 todo.push(middle..part.end);
@@ -143,7 +164,7 @@ pub fn judge(lines: &[Line], answer: &str) -> (Written, Vec<String>) {
     let turns = turns::join(lines);
     let lang = lang::of(&turns);
     let mut found = check::Found::default();
-    found.take(serde_json::from_str(answer).unwrap_or_default(), &turns, 0..turns.len(), lang);
+    found.take(serde_json::from_str(answer).unwrap_or_default(), &turns, 0..turns.len(), lang, &mut |_, _, _| true);
     let dropped = std::mem::take(&mut found.dropped);
     (found.written(vec![], &turns), dropped)
 }

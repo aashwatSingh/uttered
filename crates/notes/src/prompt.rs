@@ -4,7 +4,6 @@ use crate::lang::Lang;
 use crate::turns::Turn;
 use crate::Side;
 use serde::Deserialize;
-use std::fmt::Write;
 use std::ops::Range;
 
 /// One question. `rules` and `question` are ours; `material` holds what people
@@ -71,22 +70,51 @@ str ::= "\"" [^"\\\n]{1,260} "\""
 
 const SUM_UP: &str = r#"You write the opening of meeting notes: two or three plain sentences that say what the meeting was about and how it ended. Use only the points you are given. Do not add anything, do not praise, do not guess. A point marked "talked about" was not settled. Do not mention the notes, the points or the transcript."#;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Decision,
+    Task,
+    Question,
+}
+
+fn line(i: usize, turn: &Turn) -> String {
+    let who = match turn.side {
+        Side::You => "You",
+        Side::Them => "Them",
+    };
+    format!("[{i}] {who}: {}\n", turn.text)
+}
+
+/// The same text for every question about a part, so that it is read only once.
+fn transcript(turns: &[Turn], part: Range<usize>) -> String {
+    let lines: String = part.map(|i| line(i, &turns[i])).collect();
+    format!("<transcript>\n{lines}</transcript>\n")
+}
+
 pub fn points<'a>(turns: &[Turn], part: Range<usize>, lang: Lang) -> Prompt<'a> {
-    let mut material = String::from("<transcript>\n");
-    for i in part {
-        let who = match turns[i].side {
-            Side::You => "You",
-            Side::Them => "Them",
-        };
-        let _ = writeln!(material, "[{i}] {who}: {}", turns[i].text);
-    }
-    material.push_str("</transcript>\n");
     Prompt {
         rules: RULES,
-        material,
-        question: format!("Write the notes of this part of the meeting. Write every text in {}.", lang.name()),
+        material: transcript(turns, part),
+        question: format!("Write the notes of this part of the meeting. Write every text in {}, as the transcript is.", lang.name()),
         grammar: Some(SHAPE),
         max_tokens: 1_200,
+    }
+}
+
+/// Asks about one point alone. `point` is as a person would read it.
+pub fn check<'a>(turns: &[Turn], part: Range<usize>, kind: Kind, point: &str, at: &[usize]) -> Prompt<'a> {
+    let (name, ask) = match kind {
+        Kind::Decision => ("decision", "Did the people really settle on this in this meeting, and did it still stand at the end? Answer no if it was only an idea, a suggestion, an opinion, a maybe, a joke, a question, a plain fact or a description, something from an earlier meeting, or something read out loud. Answer no if they changed it later or if the note adds anything."),
+        Kind::Task => ("task", "Did this person say they will do this after the meeting, or is it a task that was given out or that nobody took yet? Answer no if it is already done, if it is only a maybe, a wish or a joke, if it was read out loud, if it happens during the meeting, if it is not a task, if somebody else took it, or if the note adds anything."),
+        Kind::Question => ("open question", "Was this raised in the meeting and still without an answer at the end? Answer no if somebody answered it, if it is small talk, or if nobody raised it."),
+    };
+    let lines: String = at.iter().map(|i| line(*i, &turns[*i])).collect();
+    Prompt {
+        rules: RULES,
+        material: transcript(turns, part),
+        question: format!("Check one note against the transcript above.\nNote ({name}): {point}\nIt points at:\n{lines}{ask}\nAnswer only yes or no."),
+        grammar: None,
+        max_tokens: 1,
     }
 }
 

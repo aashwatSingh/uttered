@@ -10,7 +10,7 @@
 //! or two were real, and a model alone calls half of what is said a task.
 
 use crate::lang::{Cues, Lang};
-use crate::prompt::{Answer, Point};
+use crate::prompt::{Answer, Kind, Point};
 use crate::turns::Turn;
 use crate::{Item, Side, Written};
 use std::collections::HashSet;
@@ -173,13 +173,19 @@ fn near(a: &[usize], b: &[usize]) -> bool {
     a.iter().any(|i| b.contains(i))
 }
 
+fn claim(k: &Kept) -> String {
+    let due = k.due.as_deref().map(|d| format!(" ({d})")).unwrap_or_default();
+    format!("{}: {}{due}", k.owner.as_deref().unwrap_or("Nobody took it yet"), k.text)
+}
+
 fn starts_big(text: &str) -> String {
     let mut c = text.trim().chars();
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
 impl Found {
-    pub fn take(&mut self, answer: Answer, turns: &[Turn], part: Range<usize>, lang: Lang) {
+    /// `sure` asks the model about one point again. It is asked last: it takes the longest.
+    pub fn take(&mut self, answer: Answer, turns: &[Turn], part: Range<usize>, lang: Lang, sure: &mut dyn FnMut(Kind, &str, &[usize]) -> bool) {
         let cues = lang.cues();
         if !answer.about.trim().is_empty() {
             let all: String = turns[part.clone()].iter().map(|t| t.text.as_str()).collect::<Vec<_>>().join(" ");
@@ -191,6 +197,7 @@ impl Found {
         for p in answer.actions {
             match task(&p, turns, &part, lang) {
                 Ok(k) if self.actions.iter().any(|o| alike(&o.text, &k.text, cues)) => self.dropped.push(format!("twice: {}", k.text)),
+                Ok(k) if !sure(Kind::Task, &claim(&k), &k.at) => self.dropped.push(format!("not sure: {}", k.text)),
                 Ok(k) => self.actions.push(k),
                 Err(why) => self.dropped.push(format!("{why}: {}", p.text)),
             }
@@ -201,6 +208,7 @@ impl Found {
                 Ok(k) if self.actions.iter().any(|o| near(&o.at, &k.at) && alike(&o.text, &k.text, cues)) => {
                     self.dropped.push(format!("a task: {}", k.text));
                 }
+                Ok(k) if !sure(Kind::Decision, &k.text, &k.at) => self.dropped.push(format!("not sure: {}", k.text)),
                 Ok(k) => {
                     // The same thing settled again in other numbers: the later word counts.
                     self.decisions.retain(|o| !alike(&o.text, &k.text, cues));
@@ -218,6 +226,7 @@ impl Found {
                 Ok(k) if self.questions.iter().any(|o| near(&o.at, &k.at) || alike(&o.text, &k.text, cues)) => {
                     self.dropped.push(format!("twice: {}", k.text));
                 }
+                Ok(k) if !sure(Kind::Question, &k.text, &k.at) => self.dropped.push(format!("not sure: {}", k.text)),
                 Ok(k) => self.questions.push(k),
                 Err(why) => self.dropped.push(format!("{why}: {}", p.text)),
             }
@@ -363,6 +372,11 @@ fn question(p: &Point, turns: &[Turn], part: &Range<usize>, lang: Lang) -> Resul
     let told = has(&said, cues.open) || has(&said, cues.put_off) || has(&after, cues.open) || has(&after, cues.put_off);
     if !cues.open.is_empty() && !told || cues.open.is_empty() && !said.contains(['?', '？']) {
         return Err("nobody leaves it open");
+    }
+    // "We leave that open then" does not say what.
+    let hollow = gist(&[cues.open, cues.put_off].concat().join(" "), cues);
+    if gist(&text, cues).is_subset(&hollow) {
+        return Err("does not say what");
     }
     Ok(Kept { text, owner: None, due: None, at })
 }

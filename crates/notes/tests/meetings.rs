@@ -13,12 +13,19 @@ struct Tape {
 struct Player {
     answers: Vec<Result<String, Stop>>,
     asked: Vec<String>,
+    /// Points it takes back when asked again.
+    doubts: Vec<&'static str>,
 }
 
 impl Model for Player {
     fn ask(&mut self, p: &Prompt<'_>) -> Result<String, Stop> {
         self.asked.push(format!("{}{}", p.material, p.question));
         self.answers.remove(0)
+    }
+
+    fn sure(&mut self, p: &Prompt<'_>) -> Result<f32, Stop> {
+        let note = p.question.lines().nth(1).unwrap();
+        Ok(if self.doubts.iter().any(|d| note.contains(d)) { 0.3 } else { 0.9 })
     }
 }
 
@@ -27,7 +34,7 @@ fn tape(name: &str) -> Tape {
 }
 
 fn play(lines: &[Line], answers: Vec<Result<String, Stop>>) -> (Result<Written, Failure>, Vec<String>) {
-    let mut model = Player { answers, asked: vec![] };
+    let mut model = Player { answers, asked: vec![], doubts: vec![] };
     let result = write(lines, &mut model, &mut |_| {});
     (result, model.asked)
 }
@@ -194,5 +201,17 @@ fn each_check_does_its_own_work() {
         ("d", &["Let's keep the fence green."], "The roof is replaced by copper.", 0),
     ] {
         assert_eq!(keeps(kind, said, text), count, "{kind} {said:?}");
+    }
+}
+
+#[test]
+fn a_point_the_model_takes_back_is_left_out() {
+    let t = tape("launch");
+    let answers = vec![Ok(t.answer.to_string()), Ok(String::new())];
+    let mut model = Player { answers, asked: vec![], doubts: vec!["twelve euros", "Them: Ask the agency", "refunds"] };
+    let w = write(&t.lines, &mut model, &mut |_| {}).unwrap();
+    assert_eq!((w.decisions.len(), w.actions.len(), w.questions.len()), (3, 2, 1), "{w:?}");
+    for taken_back in ["twelve", "agency", "refunds"] {
+        assert!(!all(&w).contains(taken_back), "{taken_back}");
     }
 }
