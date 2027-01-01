@@ -98,6 +98,7 @@ export const MEETING_FLAGS = [
   "tooLittle", // it finds nothing to write
   "writeFails", // it stops half way
   "wordsFail", // the speech model stops before everything is written down
+  "settingsLost", // nobody knows any more how long sound is to be kept
   "nobodySpoke", // a meeting with no words
   "noSpace", // recording cannot start
   "noSound",
@@ -199,7 +200,7 @@ export class MockMeetings {
   private add(id: string, title: string, body: string, startedAt: number, more: Partial<Meeting>, lines = script(SCRIPT.length, 7)) {
     const durationMs = more.durationMs ?? Math.max(0, ...lines.map((l) => l.endMs)) + 4000;
     this.host.addNote(id, title, body, startedAt + durationMs);
-    this.kept.set(id, { ...blank(id, startedAt), ended: "stopped", autoTitle: title.startsWith("Meeting") ? title : "Meeting", ...more, durationMs, writtenBy: more.written ? "writer-small" : null, lines });
+    this.kept.set(id, { ...blank(id, startedAt), ended: "stopped", autoTitle: title.startsWith("Meeting") ? title : "Meeting", ...more, audioUntil: more.audioUntil ?? (more.hasAudio && !this.host.has("settingsLost") ? Date.now() + 5 * DAY : null), durationMs, writtenBy: more.written ? "writer-small" : null, lines });
   }
 
   /** A recording that has been running for a while. */
@@ -389,6 +390,7 @@ export class MockMeetings {
       }
       k.status = "ready";
       k.hasAudio = this.host.settings().keepAudioDays > 0;
+      k.audioUntil = k.hasAudio ? Date.now() + this.host.settings().keepAudioDays * DAY : null;
       if (this.writer() && k.lines.some((l) => l.side !== "mark")) this.write(k.noteId);
       else this.host.emit("meetingsChanged", null);
     }, 300 / this.rate);
@@ -403,6 +405,15 @@ export class MockMeetings {
     this.forget(noteId);
     const note = this.host.noteText(noteId);
     if (note && !note.pinned && !note.body.trim() && ["", auto].includes(note.title)) this.host.removeNote(noteId);
+  }
+
+  /** How long sound is kept was chosen. */
+  keepSound(days: number) {
+    for (const k of this.kept.values()) {
+      if (!k.hasAudio || k.unwrittenFromMs !== null) continue;
+      k.audioUntil = days ? k.startedAt + k.durationMs + days * DAY : null;
+      if (!days || k.audioUntil! < Date.now()) Object.assign(k, { hasAudio: false, audioUntil: null });
+    }
   }
 
   /** Its note was deleted. */

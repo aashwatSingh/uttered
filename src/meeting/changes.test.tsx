@@ -126,6 +126,32 @@ describe("before and after something is deleted", () => {
   });
 });
 
+describe("when a meeting could not be deleted", () => {
+  const why = "The sound is deleted, but the words could not be deleted now. Uttered does it at the next start.";
+
+  it("the page repeats what really happened, and does not add that nothing was deleted", async () => {
+    vi.spyOn(mock, "deleteNote").mockRejectedValue({ code: "disk", message: why });
+    await show("#/notes/m1");
+    press("Delete note");
+    await pass(6500);
+    expect(document.body.textContent).toContain(why);
+    expect(document.body.textContent).not.toContain("Nothing was deleted");
+    expect(screen.getByRole("link", { name: /Kestrel Bay open day/ })).not.toBeNull();
+  });
+
+  it("the meeting stays open, with the reason", async () => {
+    vi.spyOn(mock, "discardMeeting").mockRejectedValue({ code: "disk", message: why });
+    await show("#/notes/m1");
+    fireEvent.click(screen.getByRole("tab", { name: "Transcript" }));
+    press("Delete recording and transcript");
+    press("Delete it");
+    await pass(300);
+    expect(document.body.textContent).toContain(why);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(pane("words").textContent).toContain("Hi, can you hear me all right?");
+  });
+});
+
 describe("a line deleted under a summary", () => {
   it("is said to be repeated there, perhaps, if the person had changed it", async () => {
     m1().edited = true;

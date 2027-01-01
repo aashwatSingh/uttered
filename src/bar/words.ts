@@ -24,6 +24,7 @@ export const ACTIONS: Record<NoticeAction, { label: string; page: string | null 
   openPolish: { label: "AI settings", page: "settings/polish" },
   openModels: { label: "Models", page: "settings/models" },
   openPermissions: { label: "Show me", page: "settings/microphone" },
+  openMeetings: { label: "Settings", page: "settings/meetings" },
   retry: { label: "Try again", page: null },
 };
 

@@ -120,7 +120,8 @@ export function Editor({ way, note, listed, onSaved, onMade, onRecord }: EditorP
     const noteId = saver.note.id;
     if (noteId) {
       void saver.flush();
-      deleteWithUndo("notes", [noteId], `“${noteName(saver.note)}” is deleted${has ? ", with your notes, the summary and the transcript" : ""}.`, () => api.deleteNote(noteId));
+      // Of a meeting, a part can be gone when the rest could not be deleted. The reason says which.
+      deleteWithUndo("notes", [noteId], `“${noteName(saver.note)}” is deleted${has ? ", with your notes, the summary and the transcript" : ""}.`, () => api.deleteNote(noteId), has ? "" : undefined);
     }
     go("notes");
   };

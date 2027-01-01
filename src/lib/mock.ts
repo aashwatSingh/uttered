@@ -321,6 +321,7 @@ export class MockApi implements Api {
         after.hasKey = false;
       }
       if (after.provider === "custom" && addressProblem(after.baseUrl)) after.enabled = false;
+      if (patch.meetings?.keepAudioDays !== undefined) this.meetings.keepSound(patch.meetings.keepAudioDays);
       this.emit("settingsChanged", copy(this.settings));
       if (patch.modelId) this.models = this.models.map((m) => ({ ...m, active: m.id === patch.modelId }));
       return this.settings;

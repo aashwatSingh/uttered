@@ -19,7 +19,7 @@ export type NoticeCode =
   | "busy"
   | "internal";
 
-export type NoticeAction = "openSettings" | "openPolish" | "openModels" | "openPermissions" | "retry";
+export type NoticeAction = "openSettings" | "openPolish" | "openModels" | "openPermissions" | "openMeetings" | "retry";
 
 export type CopiedReason =
   | "noTextField"

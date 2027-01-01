@@ -46,18 +46,28 @@ interface PickProps<T extends string> {
   value: T;
   options: readonly { value: T; label: string }[];
   disabled?: boolean;
+  /** A click on the choice that is made already counts too: it says that it is meant. */
+  confirmable?: boolean;
   onChange: (value: T) => void;
 }
 
 /** A row of choices where all of them can be seen. */
-export function Pick<T extends string>({ label, value, options, disabled, onChange }: PickProps<T>) {
+export function Pick<T extends string>({ label, value, options, disabled, confirmable, onChange }: PickProps<T>) {
   const name = useId();
   return (
     <div className="pick" role="radiogroup" aria-label={label}>
       <Glide to="label:has(:checked)" on={value} />
       {options.map((o) => (
         <label key={o.value}>
-          <input type="radio" name={name} value={o.value} checked={o.value === value} disabled={disabled} onChange={() => onChange(o.value)} />
+          <input
+            type="radio"
+            name={name}
+            value={o.value}
+            checked={o.value === value}
+            disabled={disabled}
+            onChange={() => onChange(o.value)}
+            onClick={() => confirmable && o.value === value && onChange(o.value)}
+          />
           <span>{o.label}</span>
         </label>
       ))}

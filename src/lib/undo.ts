@@ -11,7 +11,7 @@ const WAIT = 6000;
 let hidden: ReadonlySet<string> = new Set();
 const watchers = new Set<() => void>();
 const sending = new Set<Promise<void>>();
-const waiting = new Map<number, { keys: string[]; send: () => Promise<unknown>; timer: ReturnType<typeof setTimeout>; toastId: number }>();
+const waiting = new Map<number, { keys: string[]; send: () => Promise<unknown>; failed: string; timer: ReturnType<typeof setTimeout>; toastId: number }>();
 let next = 1;
 
 function setHidden(change: (set: Set<string>) => void) {
@@ -32,17 +32,18 @@ function commit(id: number): Promise<void> {
   return sent;
 }
 
-async function send(job: { keys: string[]; send: () => Promise<unknown> }) {
+async function send(job: { keys: string[]; send: () => Promise<unknown>; failed: string }) {
   try {
     await job.send();
     // Leave it hidden: ids are never used twice, and the list may not have reloaded yet.
   } catch (error) {
     setHidden((set) => job.keys.forEach((k) => set.delete(k)));
-    toast({ text: `${errorMessage(error)} Nothing was deleted.`, tone: "problem" });
+    toast({ text: `${errorMessage(error)}${job.failed}`, tone: "problem" });
   }
 }
 
-export function deleteWithUndo(kind: string, ids: string[], text: string, send: () => Promise<unknown>): void {
+/** `failed` follows the reason if it cannot be deleted after all. */
+export function deleteWithUndo(kind: string, ids: string[], text: string, send: () => Promise<unknown>, failed = " Nothing was deleted."): void {
   const keys = ids.map((id) => `${kind}:${id}`);
   const id = next++;
   setHidden((set) => keys.forEach((k) => set.add(k)));
@@ -60,7 +61,7 @@ export function deleteWithUndo(kind: string, ids: string[], text: string, send: 
       },
     },
   });
-  waiting.set(id, { keys, send, toastId, timer: setTimeout(() => void commit(id), WAIT) });
+  waiting.set(id, { keys, send, failed, toastId, timer: setTimeout(() => void commit(id), WAIT) });
 }
 
 /** Resolves when everything that was deleted is gone, also what is on its way already. */
