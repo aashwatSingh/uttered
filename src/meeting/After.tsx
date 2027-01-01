@@ -77,7 +77,7 @@ function Nothing({ onDelete }: { onDelete?: () => void }) {
       <p>Nobody spoke while this was recorded, so there is nothing to read or to sum up.</p>
       {onDelete && (
         <Button small onClick={onDelete}>
-          Delete the meeting
+          Delete recording
         </Button>
       )}
     </div>
@@ -87,7 +87,7 @@ function Nothing({ onDelete }: { onDelete?: () => void }) {
 export function SummaryPane(props: PaneProps & { onOpen: (from: number[]) => void; onSaved: (meeting: Meeting) => void }) {
   const { noteId, meeting, said, writing, onOpen, onSaved } = props;
   const [asking, setAsking] = useState(false);
-  const there = useMemo(() => new Set((said.lines ?? []).filter((l) => l.side !== "mark").map((l) => l.n)), [said.lines]);
+  const there = useMemo(() => new Map((said.lines ?? []).filter((l) => l.side !== "mark").map((l) => [l.n, l.startMs])), [said.lines]);
   const empty = said.lines !== null && !anyWords(said) && !isWorking(meeting);
   const again = () => {
     setAsking(false);
@@ -112,7 +112,7 @@ export function SummaryPane(props: PaneProps & { onOpen: (from: number[]) => voi
       {meeting.written ? (
         <>
           <Summary meeting={meeting} there={there} onOpen={onOpen} onSaved={onSaved} />
-          <p className="hint pane-foot">Written by a model on this computer, which can be wrong. Choose a line to see where it was said.</p>
+          <p className="hint pane-foot">Written by a model on this computer, which can be wrong. Choose a line with a time to see where it was said.</p>
         </>
       ) : (
         empty && <Nothing />
@@ -133,7 +133,7 @@ export function TranscriptPane(props: PaneProps & { marked: ReadonlySet<number> 
     setBusy(true);
     try {
       await api.discardMeeting(noteId);
-      toast({ text: "Meeting deleted." });
+      toast({ text: typed ? "Recording and transcript deleted. Your own notes are still here." : "Recording deleted." });
       // With nothing of the person's own in it, the note goes too.
       if (!typed) go("notes");
     } catch (error) {
@@ -163,7 +163,7 @@ export function TranscriptPane(props: PaneProps & { marked: ReadonlySet<number> 
             </Button>
           )}
           <Button small look="quiet" onClick={() => setAsking(true)}>
-            Delete the meeting
+            Delete recording and transcript
           </Button>
         </div>
       )}
@@ -171,8 +171,8 @@ export function TranscriptPane(props: PaneProps & { marked: ReadonlySet<number> 
       {empty ? <Nothing onDelete={() => setAsking(true)} /> : <Transcript noteId={noteId} meeting={meeting} said={said} marked={marked} />}
       {asking && (
         <Confirm
-          title="Delete this meeting?"
-          text={`The summary, the transcript and the sound are deleted. ${typed ? "What you typed in My notes stays." : "The note goes too, because you typed nothing in it."} This cannot be undone.`}
+          title={words ? "Delete recording and transcript?" : "Delete this recording?"}
+          text={`${words ? "The summary goes too. " : ""}${typed ? "What you typed in My notes stays." : "The note goes as well, because you typed nothing in it."} This cannot be undone.`}
           confirm="Delete it"
           busy={busy}
           onConfirm={() => void discard()}

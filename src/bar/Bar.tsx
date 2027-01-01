@@ -5,7 +5,8 @@ import { VoiceLine } from "../lib/voice";
 import type { Platform, SessionState, Settings } from "../lib/types";
 import { CheckIcon, CloseIcon, MicIcon, StopIcon } from "../ui/Icons";
 import { Keys } from "../ui/controls";
-import { clip, clockText, isLive, LINE, REST, SESSION_WINDOW, sessionLook, STAGE, windowFor, type Live, type Size } from "./layout";
+import { clip, clockText, isLive, LINE, REST, SESSION_WINDOW, sessionLook, STAGE, together, windowFor, type Live, type Size } from "./layout";
+import { MeetingMark } from "./Meeting";
 import { Presenter, type Shown } from "./presenter";
 import { ACTIONS, copiedLine, spoken } from "./words";
 
@@ -115,48 +116,64 @@ export function Bar() {
     run(api.dismissNotice());
   }, [presenter, run]);
 
+  // While a meeting is recorded, its mark is what rests here.
+  const [mark, setMark] = useState<Size | null>(null);
   const scene = sceneOf(state);
-  const open = scene === "idle" && near;
-  const hidden = scene === "idle" && settings?.bar.visible === "whileDictating";
+  const hidden = scene === "idle" && (settings?.bar.visible === "whileDictating" || mark !== null);
+  const open = scene === "idle" && near && !hidden;
 
   const [size, setSize] = useState<Size>(REST);
+  const asked = useRef<Size>(windowFor(REST));
+  const marked = useRef(false);
   const fit = useCallback(
     (next: Size, window?: Size) => {
       setSize((old) => (old.w === next.w && old.h === next.h ? old : next));
-      sizer.fit(window ?? windowFor(next));
+      asked.current = window ?? windowFor(next);
+      if (!marked.current) sizer.fit(asked.current);
     },
     [sizer],
   );
+  const place = together(hidden ? null : size, mark);
+  const { w, h } = place.window;
+  useLayoutEffect(() => {
+    // With a mark the window takes clicks all the time, so it is never larger than what is drawn.
+    if (mark) sizer.fit({ w, h });
+    else if (marked.current) sizer.fit(asked.current);
+    marked.current = mark !== null;
+  }, [sizer, mark, w, h]);
 
   const speaking = state.kind === "arming" || state.kind === "listening";
-  const through = hidden || state.kind === "inserted" || (speaking && state.mode !== "handsFree");
+  const through = !mark && (hidden || state.kind === "inserted" || (speaking && state.mode !== "handsFree"));
   useEffect(() => sizer.touchable(!through), [sizer, through]);
 
   const scenes = useScenes(scene, state);
   return (
-    <main className="bar" data-top={top || undefined} data-scene={scene} data-open={open || undefined} data-hidden={hidden || undefined} style={{ width: STAGE.w, height: STAGE.h }}>
-      <div className="bar-ring" aria-hidden="true">
-        <i style={{ clipPath: clip(size, top, 1, 4) }} />
-      </div>
-      <div className="bar-pill" style={{ clipPath: clip(size, top) }}>
-        {scenes.map(({ key, state: s, here }) => (
-          <div key={key} className="scene" data-here={here || undefined} inert={!here}>
-            {s.kind === "idle" ? (
-              <Idle open={open && here} here={here} settings={settings} platform={platform} fit={fit} onStart={() => run(api.startSession("handsFree"))} />
-            ) : isLive(s) ? (
-              <LiveView state={s} here={here} fit={fit} onCancel={() => run(api.cancelSession())} onFinish={() => run(api.finishSession())} />
-            ) : (
-              <Fitted here={here} fit={fit} window={s.kind === "inserted" ? SESSION_WINDOW : undefined} watch={JSON.stringify(s)}>
-                <Message state={s} platform={platform} run={run} onClose={close} />
-              </Fitted>
-            )}
-          </div>
-        ))}
-      </div>
-      <span className="sr" role="status">
-        {spoken(state, platform)}
-      </span>
-    </main>
+    <>
+      <main className="bar" data-top={top || undefined} data-scene={scene} data-open={open || undefined} data-hidden={hidden || undefined} data-beside={mark ? true : undefined} style={{ width: STAGE.w, height: STAGE.h, transform: mark ? `translateX(${place.main}px)` : undefined }}>
+        <div className="bar-ring" aria-hidden="true">
+          <i style={{ clipPath: clip(size, top, 1, 4) }} />
+        </div>
+        <div className="bar-pill" style={{ clipPath: clip(size, top) }}>
+          {scenes.map(({ key, state: s, here }) => (
+            <div key={key} className="scene" data-here={here || undefined} inert={!here}>
+              {s.kind === "idle" ? (
+                <Idle open={open && here} here={here} settings={settings} platform={platform} fit={fit} onStart={() => run(api.startSession("handsFree"))} />
+              ) : isLive(s) ? (
+                <LiveView state={s} here={here} fit={fit} onCancel={() => run(api.cancelSession())} onFinish={() => run(api.finishSession())} />
+              ) : (
+                <Fitted here={here} fit={fit} window={s.kind === "inserted" ? SESSION_WINDOW : undefined} watch={JSON.stringify(s)}>
+                  <Message state={s} platform={platform} run={run} onClose={close} />
+                </Fitted>
+              )}
+            </div>
+          ))}
+        </div>
+        <span className="sr" role="status">
+          {spoken(state, platform)}
+        </span>
+      </main>
+      <MeetingMark top={top} beside={scene !== "idle"} x={place.mark} size={mark} settings={settings} onSize={setMark} run={run} />
+    </>
   );
 }
 

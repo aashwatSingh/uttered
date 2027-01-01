@@ -38,7 +38,7 @@ export const WARNINGS: Record<MeetingWarning, Say> = {
     bar: "The disk has room for less than 30 minutes.",
   },
   nobodyTalking: { question: "Still recording?", note: "Nobody has spoken for 10 minutes.", bar: "Nobody has spoken for 10 minutes." },
-  callOver: { question: "Call over?", note: "Your call seems to have ended.", bar: "It seems to have ended." },
+  callOver: { question: "Call over?", note: "Your call seems to have ended.", bar: "Your call seems to have ended." },
   nearLimit: { note: "This is almost the longest recording allowed.", bar: "Almost the longest recording allowed." },
   behind: { note: "The words are a few minutes behind. Nothing is lost, and they will catch up.", bar: null },
 };
@@ -46,11 +46,11 @@ export const WARNINGS: Record<MeetingWarning, Say> = {
 /** Why it ended, if that was not the person's own doing. */
 export const ENDS: Record<MeetingEnd, string | null> = {
   stopped: null,
-  limit: "It stopped at the longest recording allowed. You can change that in Settings.",
-  quiet: "It stopped because nobody spoke for 15 minutes.",
-  callOver: "It stopped because the call had ended.",
-  asleep: "It stopped when the computer went to sleep.",
-  diskFull: "It stopped because the disk was full. Everything up to then is here.",
+  limit: "The recording stopped at the longest recording allowed. You can change that in Settings.",
+  quiet: "The recording stopped because nobody spoke for 15 minutes.",
+  callOver: "The recording stopped because the call had ended.",
+  asleep: "The recording stopped when the computer went to sleep.",
+  diskFull: "The recording stopped because the disk was full. Everything up to then is here.",
   cutOff: "Uttered was closed during this recording. Everything up to then is here.",
 };
 

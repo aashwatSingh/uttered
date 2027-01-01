@@ -120,7 +120,7 @@ export function Editor({ way, note, listed, onSaved, onMade, onRecord }: EditorP
     const noteId = saver.note.id;
     if (noteId) {
       void saver.flush();
-      deleteWithUndo("notes", [noteId], `“${noteName(saver.note)}” deleted${has ? ", with its transcript" : ""}.`, () => api.deleteNote(noteId));
+      deleteWithUndo("notes", [noteId], `“${noteName(saver.note)}” is deleted${has ? ", with your notes, the summary and the transcript" : ""}.`, () => api.deleteNote(noteId));
     }
     go("notes");
   };
@@ -176,9 +176,9 @@ export function Editor({ way, note, listed, onSaved, onMade, onRecord }: EditorP
             <button type="button" className="icon-btn" aria-pressed={draft.pinned} aria-label="Keep at the top" title={draft.pinned ? "Stop keeping at the top" : "Keep at the top"} onClick={() => edit({ pinned: !draft.pinned })}>
               <PinIcon on={draft.pinned} />
             </button>
-            <Button small look="quiet" className={has ? "note-delete" : ""} aria-label="Delete" onClick={remove}>
+            <Button small look="quiet" className={has ? "note-delete" : ""} aria-label={has ? "Delete note" : undefined} title={has ? "Delete note" : undefined} onClick={remove}>
               {has && <TrashIcon />}
-              <span>Delete</span>
+              <span>{has ? "Delete note" : "Delete"}</span>
             </Button>
           </>
         )}

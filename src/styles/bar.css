@@ -92,9 +92,29 @@ p { margin: 0; }
 .card[data-bare] { width: auto; max-width: 372px; padding: 6px 6px 6px 10px; }
 .card[data-bare] .card-head { align-items: center; padding-top: 0; }
 
+/* A meeting is being recorded: a pill of its own, at rest or beside a dictation. The two move as one. */
+.bar[data-beside], .bar-rec { transition: transform var(--glide), opacity 0.25s linear; }
+.bar[data-hidden] { pointer-events: none; }
+.bar[data-beside] .fitted { max-width: 380px; }
+.bar-rec { pointer-events: none; animation: mark-in 0.3s linear; }
+.bar-rec .bar-pill { pointer-events: auto; }
+@keyframes mark-in { from { opacity: 0; } }
+.bar-rec .rec-in { max-width: 390px; }
+.rec-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 40px; padding: 0 6px 0 14px; white-space: nowrap; }
+.rec-open { display: flex; align-items: center; gap: 8px; height: 28px; border-radius: 14px; }
+.rec-open .mono { color: var(--pill-ink); }
+.rec-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--line-said); box-shadow: inset 0 0 0 1.5px var(--line-said); animation: rec-breathe 2.4s ease-in-out infinite; }
+[data-paused] .rec-dot { background: none; animation: none; }
+@keyframes rec-breathe { 50% { opacity: 0.45; } }
+.rec-word { font-style: italic; color: var(--pill-muted); padding: 2px 8px 0 0; }
+.rec-say { padding: 11px 16px 0 15px; line-height: 1.38; text-wrap: pretty; }
+.rec-say b { font-weight: 500; }
+.rec-say .mono { font-size: 12px; color: inherit; }
+.nowrap { white-space: nowrap; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; transition-delay: 0s !important; }
-  .wait { animation: none; }
+  .wait, .rec-dot { animation: none; }
 }
 @media (forced-colors: active) {
   :root { --line-said: CanvasText; --line-written: CanvasText; --line-rest: CanvasText; }
@@ -102,6 +122,7 @@ p { margin: 0; }
   .bar-pill { forced-color-adjust: none; background: Canvas; color: CanvasText; }
   .rest-line { background: CanvasText; }
   .mono, .idle-or, .starting, .wait, .done svg { color: CanvasText; }
+  .rec-open .mono, .rec-word { color: CanvasText; }
   .wait circle { stroke: CanvasText; stroke-opacity: 0.35; }
   .round, .act, .key { background: Canvas; color: CanvasText; border: 1px solid CanvasText; }
   .act { line-height: 26px; }

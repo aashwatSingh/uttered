@@ -100,3 +100,20 @@ export function clockText(startedAt: number, warn: boolean, now: number): string
   const text = `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
   return warn ? `${text} left` : text;
 }
+
+/** Between the pill for dictation and the one for a meeting. */
+const BETWEEN = 6;
+
+/**
+ * Side by side, in the middle of the window together. A pill that is not shown takes no room.
+ * Gives where each one goes, from the middle, and the window that fits around both and no more.
+ */
+export function together(main: Size | null, mark: Size | null): { main: number; mark: number; window: Size } {
+  const both = main && mark ? BETWEEN : 0;
+  const w = (main?.w ?? 0) + both + (mark?.w ?? 0);
+  return {
+    main: main ? (main.w - w) / 2 : 0,
+    mark: mark ? (w - mark.w) / 2 : 0,
+    window: windowFor({ w, h: Math.max(main?.h ?? 0, mark?.h ?? 0) }),
+  };
+}

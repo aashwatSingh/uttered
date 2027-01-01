@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, errorMessage } from "../lib/api";
+import { clockTime } from "../lib/format";
 import { toast } from "../lib/toast";
 import type { Meeting, Written, WrittenItem } from "../lib/types";
 import { Button, Progress } from "../ui/controls";
@@ -8,8 +9,8 @@ import { sectionsOf, withItem, type SectionKey } from "./written";
 
 interface SummaryProps {
   meeting: Meeting;
-  /** Numbers of lines that are still there, so a line never leads nowhere. */
-  there: ReadonlySet<number>;
+  /** When each line that is still there was said, so nothing leads nowhere. */
+  there: ReadonlyMap<number, number>;
   onOpen: (from: number[]) => void;
   onSaved: (meeting: Meeting) => void;
 }
@@ -76,7 +77,7 @@ export function Summary({ meeting, there, onOpen, onSaved }: SummaryProps) {
   );
 }
 
-function Said({ item, there, onOpen }: { item: WrittenItem; there: ReadonlySet<number>; onOpen: (from: number[]) => void }) {
+function Said({ item, there, onOpen }: { item: WrittenItem; there: ReadonlyMap<number, number>; onOpen: (from: number[]) => void }) {
   const from = item.from.filter((n) => there.has(n));
   const who = [item.owner, item.due].filter(Boolean).join(", ");
   const words = (
@@ -86,10 +87,15 @@ function Said({ item, there, onOpen }: { item: WrittenItem; there: ReadonlySet<n
     </>
   );
   if (!from.length) return <p className="sum-say">{words}</p>;
+  // The time is there to be seen without a mouse: this line leads to a place in the transcript.
+  const at = clockTime(Math.min(...from.map((n) => there.get(n)!)));
   return (
     <button type="button" className="sum-say" title="Show where this was said" onClick={() => onOpen(from)}>
       {words}
-      <span className="sr">Show where this was said</span>
+      <span className="sr">Said at {at}. Show it in the transcript</span>
+      <span className="sum-at mono" aria-hidden="true">
+        {at}
+      </span>
     </button>
   );
 }

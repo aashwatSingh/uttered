@@ -217,7 +217,7 @@ describe("while it records", () => {
 describe("afterwards", () => {
   it("opens the lines a decision came from, and marks only those", async () => {
     await show("#/notes/m1");
-    fireEvent.click(within(pane("summary")).getByRole("button", { name: /^The open day is on Saturday the sixteenth\.\s*Show/ }));
+    fireEvent.click(within(pane("summary")).getByRole("button", { name: /^The open day is on Saturday the sixteenth\.\s*Said at 1:57/ }));
     await pass(100);
     expect(openPart()).toEqual(["Transcript"]);
     expect([...document.querySelectorAll(".word-line.said .word-at")].map((b) => b.getAttribute("data-n"))).toEqual(["5", "6"]);
