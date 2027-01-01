@@ -8,7 +8,7 @@ The installer is not signed, so Windows may say "Windows protected your PC". Cli
 
 **Meeting notes.** Open **Notes** and click **Record a meeting**. Uttered records your microphone and what your computer plays, and writes down the words as **You** and **Them** while the call goes on. It all stays on your computer. **Tell the others before you record**: some places require that everyone agrees.
 
-- A summary is optional. After a one-time 5.2 GB download, Uttered writes a short summary, decisions, tasks and open questions when the call ends. It needs a computer with 8 GB of memory or more. A summary can be wrong, so each point links to the words it came from.
+- A summary is optional. After a one-time 5.2 GB download, Uttered writes a short summary, decisions, tasks and open questions when the call ends. It needs a computer with 8 GB of memory or more. Writing takes a while: several minutes even for a short call, and longer for a long one. Treat a summary as a draft. It can be wrong or miss things, so each point links to the words it came from.
 - The sound is deleted once the transcript is saved. You can choose to keep it for 7 or 30 days.
 - A meeting stops after 2 hours. You can change this to 1 or 3 hours.
 - Dictation keeps working during a meeting, and what you dictate is left out of the transcript.
