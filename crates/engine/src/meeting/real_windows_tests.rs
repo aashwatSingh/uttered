@@ -371,3 +371,69 @@ fn real_windows_speech_becomes_words() {
     let times = text.matches("young man").count();
     assert!(times as f32 >= rounds - 1.0, "{times} of {rounds}: {text}");
 }
+
+/// A meeting is recognised without a break, which is the worst case, while
+/// somebody dictates. Needs `UTTERED_TEST_MODEL`, see above, and no sound card.
+///
+/// The app is kinder than this: it starts no piece of the meeting during a
+/// dictation. So the numbers it prints matter more than the limit, which is wide
+/// because shared machines are uneven.
+#[test]
+#[ignore]
+fn real_windows_dictation_stays_fast_during_a_meeting() {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+    let Some(dir) = std::env::var_os("UTTERED_TEST_MODEL").map(PathBuf::from) else {
+        return eprintln!("no model, so nothing was measured");
+    };
+    let model = InstalledModel { id: dir.file_name().unwrap().to_string_lossy().into_owned(), dir };
+    let speech = crate::transcriber_tests::speech();
+    let transcriber = crate::Transcriber::new(crate::load(&model).unwrap()).unwrap();
+    let dictate = |what: &str| {
+        let mut times: Vec<u128> = (0..40)
+            .map(|_| {
+                std::thread::sleep(Duration::from_millis(60));
+                let asked = Instant::now();
+                transcriber.transcribe(&speech, &Hints::default()).unwrap();
+                asked.elapsed().as_millis()
+            })
+            .collect();
+        times.sort_unstable();
+        eprintln!("{what}: {} ms, 9 of 10 under {}, worst {}", times[20], times[36], times[39]);
+        times[20]
+    };
+    dictate("warming up");
+    let before = dictate("alone");
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("them.wav");
+    let mut writer = wavfile::TrackWriter::create(&path).unwrap();
+    for _ in 0..40 {
+        writer.write(&speech).unwrap();
+    }
+    writer.sync().unwrap();
+    let mut pieces = Vec::new();
+    cut_recording(&path, 0, 20.0, &mut |p| pieces.push(p)).unwrap();
+    let mut maker = LineMaker::load(&model).unwrap();
+    let (stop, done) = (AtomicBool::new(false), AtomicU32::new(0));
+    let during = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            lowest_priority();
+            let mut wav = WavFile::open(&path).unwrap();
+            for piece in pieces.iter().cycle() {
+                if stop.load(SeqCst) {
+                    return;
+                }
+                maker.start_over();
+                maker.lines(Side::Them, &mut wav, piece, &Hints::default()).unwrap();
+                done.fetch_add(1, SeqCst);
+            }
+        });
+        std::thread::sleep(Duration::from_secs(1));
+        let during = dictate("during a meeting");
+        stop.store(true, SeqCst);
+        during
+    });
+    let after = dictate("alone again");
+    eprintln!("{} pieces of the meeting meanwhile, {} processors", done.load(SeqCst), num_cpus::get());
+    assert!(during * 2 <= before.max(after) * 3, "{during} ms instead of {before}");
+}
