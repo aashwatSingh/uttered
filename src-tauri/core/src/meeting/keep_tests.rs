@@ -13,6 +13,21 @@ fn room() -> Room {
     Room { dir, store }
 }
 
+/// To set its time. Windows opens a folder only for those who say that they
+/// mean one.
+fn open_folder(path: &Path) -> std::fs::File {
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        options.write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+    }
+    #[cfg(not(windows))]
+    options.read(true);
+    options.open(path).unwrap()
+}
+
 impl Room {
     fn root(&self) -> PathBuf {
         self.dir.path().join("meetings")
@@ -27,7 +42,7 @@ impl Room {
             std::fs::write(file_of(&f, side), b"sound").unwrap();
             std::fs::File::options().write(true).open(file_of(&f, side)).unwrap().set_modified(old).unwrap();
         }
-        std::fs::File::open(&f).unwrap().set_modified(old).unwrap();
+        open_folder(&f).set_modified(old).unwrap();
         f
     }
 
@@ -43,6 +58,11 @@ fn a_sweep_deletes_only_what_nobody_can_want() {
     let done = r.store.create_meeting(None, 2).unwrap();
     r.store.change_meeting(&done, |m| (m.audio, m.status) = (false, MeetingStatus::Ready)).unwrap();
     let (mine, left, new, old) = (r.sound(&id, 90), r.sound(&done, 0), r.sound("unknown", 1), r.sound("older", 8));
+    assert!(is_old(&old) && !is_old(&new), "the system says when a folder was changed");
+    // A new file in an old folder: somebody works in there.
+    let used = r.sound("used", 8);
+    std::fs::write(used.join("new"), b"x").unwrap();
+    assert!(!is_old(&used));
     r.sweep();
     assert!(mine.is_dir() && has_sound(&mine), "a meeting names it");
     assert!(!left.exists(), "it was to be deleted before");

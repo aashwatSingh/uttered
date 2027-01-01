@@ -646,6 +646,30 @@ fn discarding_keeps_a_note_with_something_in_it() {
     s.finish(&id);
 }
 
+/// The person deleted it, and then the computer went off.
+#[test]
+fn a_deletion_that_was_cut_off_is_finished_at_the_next_start() {
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let data = dir.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let ids = {
+        let (store, _) = uttered_core::store::Store::open(&data.join("uttered.db")).unwrap();
+        [(); 2].map(|()| store.create_meeting(None, 1_798_000_000_000).unwrap())
+    };
+    for id in &ids {
+        let folder = data.join("meetings").join(id);
+        std::fs::create_dir_all(&folder).unwrap();
+        track(&folder.join("you.wav"), &[1.0], 5.0, 0.0);
+    }
+    for mark in ["delete", "discard"] {
+        std::fs::write(data.join("meetings").join(&ids[0]).join(mark), b"").unwrap();
+    }
+    let s = stage_in(dir, 8.0, &YOU, &THEM, LONG);
+    assert!(s.core.get_meeting(&ids[0]).unwrap().is_none() && !s.folder(&ids[0]).exists());
+    assert_eq!(s.written(&ids[1]).status, MeetingStatus::Ready, "the other one is as good as ever");
+    assert_eq!(s.notes().len(), 1);
+}
+
 /// N27a.
 #[test]
 fn the_model_in_use_can_be_neither_changed_nor_deleted() {
