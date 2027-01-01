@@ -105,4 +105,7 @@ jobs:
           rm -rf target/sherpa-onnx-prebuilt
       - uses: ./.github/actions/speech-library
       - shell: bash
-        run: cargo test -p uttered-engine --lib
+        # The second part measures how fast a dictation is, so nothing else runs beside it.
+        run: |
+          cargo test -p uttered-engine --lib -- --skip recorder_tests
+          cargo test -p uttered-engine --lib recorder_tests -- --test-threads 1

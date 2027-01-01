@@ -116,7 +116,12 @@ jobs:
 
       - name: Engine crate unit tests
         if: ${{ !cancelled() && hashFiles('crates/engine/Cargo.toml') != '' }}
-        run: node scripts/ci/run.mjs "cargo test uttered-engine" cargo test -p uttered-engine --lib
+        run: node scripts/ci/run.mjs "cargo test uttered-engine" cargo test -p uttered-engine --lib -- --skip recorder_tests
+
+      # These measure how fast a dictation starts and stops, so nothing else runs beside them.
+      - name: Engine tests that measure time
+        if: ${{ !cancelled() && hashFiles('crates/engine/Cargo.toml') != '' }}
+        run: node scripts/ci/run.mjs "cargo test recorder" cargo test -p uttered-engine --lib recorder_tests -- --test-threads 1
 
       - name: App core tests
         if: ${{ !cancelled() && hashFiles('src-tauri/core/Cargo.toml') != '' }}
