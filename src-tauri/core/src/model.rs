@@ -46,6 +46,18 @@ names!(MicPermission { Granted, Denied, Unknown });
 names!(AccessPermission { Granted, Denied, NotNeeded });
 names!(Platform { Macos, Windows, Linux });
 names!(DisplayServer { X11, Wayland });
+names!(Side { You, Them });
+names!(LineSide { You, Them, Mark });
+names!(MarkKind { Paused, Dictated, Asleep, Device });
+names!(MeetingWarning {
+    YouSilent, ThemSilent, YouLost, ThemLost, DiskLow, NobodyTalking, CallOver, NearLimit, Behind,
+});
+names!(MeetingStatus { Recording, Transcribing, Waiting, Writing, Ready, Failed });
+names!(
+    /// Why a recording ended.
+    Ended { Stopped, Limit, Quiet, CallOver, Asleep, DiskFull, CutOff }
+);
+names!(MeetingPart { All, Summary, Transcript });
 
 impl Platform {
     pub const fn current() -> Self {
@@ -196,6 +208,40 @@ pub struct HistorySettings {
     pub keep_audio: bool,
 }
 
+/// Recording meetings. An older settings file has none of this.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MeetingSettings {
+    /// The person has read that the others must be told.
+    pub told: bool,
+    /// How long the sound is kept once the transcript is complete.
+    #[serde(deserialize_with = "keep_audio_days")]
+    pub keep_audio_days: u32,
+    #[serde(deserialize_with = "max_hours")]
+    pub max_hours: u32,
+    /// The id of a writing model, or "auto".
+    pub writer: String,
+}
+
+impl Default for MeetingSettings {
+    fn default() -> Self {
+        Self { told: false, keep_audio_days: 0, max_hours: 2, writer: "auto".into() }
+    }
+}
+
+fn one_of<'de, D: serde::Deserializer<'de>>(d: D, choices: &[u32]) -> Result<u32, D::Error> {
+    let n = u32::deserialize(d)?;
+    if choices.contains(&n) { Ok(n) } else { Err(serde::de::Error::custom("not one of the choices")) }
+}
+
+fn keep_audio_days<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    one_of(d, &[0, 7, 30])
+}
+
+fn max_hours<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    one_of(d, &[1, 2, 3])
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -221,6 +267,8 @@ pub struct Settings {
     pub keep_mic_ready: bool,
     pub check_for_updates: bool,
     pub onboarded: bool,
+    #[serde(default)]
+    pub meetings: MeetingSettings,
 }
 
 impl Default for Settings {
@@ -268,6 +316,7 @@ impl Default for Settings {
             keep_mic_ready: false,
             check_for_updates: true,
             onboarded: false,
+            meetings: MeetingSettings::default(),
         }
     }
 }
@@ -367,6 +416,115 @@ pub struct Note {
     pub updated_at: i64,
     #[serde(default)]
     pub pinned: bool,
+}
+
+/// What the recording of a meeting is doing, for every window.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum MeetingState {
+    Idle,
+    Starting { note_id: String },
+    Recording {
+        note_id: String,
+        started_at: u64,
+        /// Without the pauses.
+        recorded_ms: u64,
+        paused: bool,
+        dictating: bool,
+        talking: Talking,
+        warning: Option<MeetingWarning>,
+        /// When it will stop by itself, if that is near.
+        ends_at: Option<u64>,
+    },
+    /// The last words. `done` goes from 0 to 1. `ended`: why, so that a
+    /// recording that stopped by itself is noticed at once.
+    Finishing { note_id: String, done: f64, ended: Option<Ended> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Talking {
+    pub you: bool,
+    pub them: bool,
+}
+
+/// Loudness of each side, 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct MeetingLevel {
+    pub you: f32,
+    pub them: f32,
+}
+
+/// Everything after the line `after` may be new, changed or gone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingLines {
+    pub note_id: String,
+    pub after: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Meeting {
+    pub note_id: String,
+    pub started_at: i64,
+    pub duration_ms: i64,
+    pub status: MeetingStatus,
+    pub progress: Option<f64>,
+    pub error: Option<String>,
+    pub has_audio: bool,
+    pub written: Option<Written>,
+    pub written_by: Option<String>,
+    /// The person changed the summary.
+    pub edited: bool,
+    /// Why the recording ended. `None` while it runs.
+    pub ended: Option<Ended>,
+    /// The echo check switched on: the microphone hears the loudspeakers.
+    pub speakers: bool,
+    pub missing: Vec<Missing>,
+}
+
+/// A stretch in which one side was not recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Missing {
+    pub side: Side,
+    pub from_ms: i64,
+    pub to_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Written {
+    pub summary: Vec<String>,
+    pub decisions: Vec<WrittenItem>,
+    pub actions: Vec<WrittenItem>,
+    pub questions: Vec<WrittenItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct WrittenItem {
+    pub text: String,
+    #[serde(default)]
+    pub owner: Option<String>,
+    #[serde(default)]
+    pub due: Option<String>,
+    /// The numbers of the lines it came from.
+    #[serde(default)]
+    pub from: Vec<i64>,
+}
+
+/// One sentence of a transcript, or a mark such as "paused".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Line {
+    /// From 1 upwards in the order they arrived. Show them by `start_ms`.
+    pub n: i64,
+    pub side: LineSide,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    /// For a mark: a [`MarkKind`].
+    pub text: String,
+    /// The microphone heard the loudspeakers. Such a line is hidden.
+    pub echo: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

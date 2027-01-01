@@ -272,7 +272,7 @@ fn tidy(s: &mut Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Keep, Shortcuts, Theme};
+    use crate::model::{Keep, MeetingSettings, Shortcuts, Theme};
     use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     use std::sync::Arc;
@@ -311,6 +311,24 @@ mod tests {
         assert_eq!(s.shortcuts.hold, "F8");
         assert_eq!(s.shortcuts.command, Shortcuts::default().command);
         assert_eq!(s.microphone_id.as_deref(), Some("usb"));
+    }
+
+    /// A file from before meetings, and values that no version ever offered.
+    #[test]
+    fn settings_for_meetings_have_defaults_and_known_choices() {
+        let (_d, path) = file(r#"{"theme":"dark","onboarded":true}"#);
+        let (mut s, l) = SettingsFile::open(&path);
+        assert_eq!((l, s.get().onboarded, s.get().meetings.clone()), (Loaded::Fine, true, MeetingSettings::default()));
+        assert_eq!(s.patch(&json!({ "meetings": { "keepAudioDays": 7 } })).unwrap().meetings.keep_audio_days, 7);
+        for bad in [json!({ "keepAudioDays": 8 }), json!({ "maxHours": 24 }), json!({ "maxHours": -1 }), json!({ "told": "yes" })] {
+            assert_eq!(s.patch(&json!({ "meetings": bad })).unwrap_err().code, "badSetting");
+        }
+        drop(s);
+        let (s, _) = SettingsFile::open(&path);
+        assert_eq!(s.get().meetings, MeetingSettings { keep_audio_days: 7, ..Default::default() });
+        let (_d, path) = file(r#"{"meetings":{"told":true,"maxHours":9,"keepAudioDays":30}}"#);
+        let (s, _) = SettingsFile::open(&path);
+        assert_eq!(s.get().meetings, MeetingSettings { told: true, keep_audio_days: 30, ..Default::default() });
     }
 
     #[test]

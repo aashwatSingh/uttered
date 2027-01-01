@@ -6,8 +6,13 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod meetings;
+pub use meetings::{Echo, NewLine, Removed, Stored};
+
 /// Each entry brings the file one version further. Never change one that shipped.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[FIRST, meetings::TABLES];
+
+const FIRST: &str = "
 CREATE TABLE history (
   id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, raw TEXT NOT NULL, text TEXT NOT NULL,
   app TEXT, category TEXT NOT NULL, mode TEXT NOT NULL, duration_ms INTEGER NOT NULL,
@@ -28,7 +33,7 @@ CREATE TABLE notes (
   id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, updated_at INTEGER NOT NULL,
   pinned INTEGER NOT NULL
 );
-"];
+";
 
 pub const MAX_FIELD: usize = 60;
 pub const MAX_EXPANSION: usize = 4_000;
@@ -140,6 +145,8 @@ impl Store {
         db.pragma_update(None, "journal_mode", "wal")?;
         db.pragma_update(None, "synchronous", "normal")?;
         db.pragma_update(None, "secure_delete", "on")?;
+        // A note takes its meeting with it.
+        db.pragma_update(None, "foreign_keys", "on")?;
         let healthy: String = db.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
         if healthy != "ok" {
             return Err(check_failed(&healthy));
@@ -605,7 +612,7 @@ impl Store {
         Ok(serde_json::json!({
             "app": "Uttered", "format": 1, "exportedAt": now(), "settings": settings,
             "dictionary": self.dictionary()?, "snippets": self.snippets()?, "notes": self.notes()?,
-            "history": history,
+            "history": history, "meetings": self.exported_meetings()?,
         }))
     }
 }

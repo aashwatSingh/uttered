@@ -33,7 +33,10 @@ Rules: exactly one session at a time. Every path returns to `idle`. A press whil
 | `level` | `{ rms: number, bands: number[] }`: 0..1, 16 bands, about 30 per second, only while listening |
 | `partial` | `{ text: string }`: optional live preview |
 | `modelProgress` | `{ id, receivedBytes, totalBytes, phase: "downloading" \| "verifying" \| "unpacking" \| "done" \| "failed" \| "cancelled", error?: string }` |
-| `historyChanged`, `dictionaryChanged`, `snippetsChanged`, `notesChanged` | `null` |
+| `historyChanged`, `dictionaryChanged`, `snippetsChanged`, `notesChanged`, `meetingsChanged` | `null` |
+| `meeting` | `MeetingState`: on every change, and once a second while recording |
+| `meetingLevel` | `{ you: number, them: number }`: 0..1, 10 per second, only while recording |
+| `meetingLines` | `{ noteId: string, after: number }`: every line after this number may be new, changed or gone |
 | `settingsChanged` | `Settings` |
 | `updateAvailable` | `UpdateInfo` |
 | `permissionsChanged` | `Permissions` |
@@ -63,6 +66,7 @@ interface Settings {
   keepMicReady: boolean;            // default false. Holds the mic open for pre-roll; never on Bluetooth
   checkForUpdates: boolean;         // default true. One request a day to the GitHub releases API
   onboarded: boolean;
+  meetings: { told: boolean; keepAudioDays: 0 | 7 | 30; maxHours: 1 | 2 | 3; writer: string };   // told: the person has read that the others must be told
 }
 type Tone = "formal" | "casual" | "veryCasual";
 type Category = "personal" | "work" | "email" | "code" | "other";
@@ -77,6 +81,20 @@ interface ModelInfo { id: string; name: string; description: string; languages: 
 interface Microphone { id: string; name: string; isDefault: boolean; bluetooth: boolean }
 interface Permissions { microphone: "granted" | "denied" | "unknown"; accessibility: "granted" | "denied" | "notNeeded"; platform: "macos" | "windows" | "linux"; displayServer: "x11" | "wayland" | null }
 interface UpdateInfo { current: string; latest: string | null; newer: boolean; url: string }   // url = release page
+// Meetings. The rules are in MEETINGS.md. A meeting belongs to the note with the same id.
+type Side = "you" | "them";
+type MeetingEnd = "stopped" | "limit" | "quiet" | "callOver" | "asleep" | "diskFull" | "cutOff";
+type MeetingWarning = "youSilent" | "themSilent" | "youLost" | "themLost" | "diskLow" | "nobodyTalking" | "callOver" | "nearLimit" | "behind";
+type MeetingState =
+  | { kind: "idle" }
+  | { kind: "starting"; noteId: string }
+  | { kind: "recording"; noteId: string; startedAt: number; recordedMs: number; paused: boolean; dictating: boolean; talking: { you: boolean; them: boolean }; warning: MeetingWarning | null; endsAt: number | null }   // recordedMs: without the pauses; endsAt: when it will stop by itself, if that is near
+  | { kind: "finishing"; noteId: string; done: number; ended: MeetingEnd | null };   // the last words, done from 0 to 1
+interface Meeting { noteId: string; startedAt: number; durationMs: number; status: "recording" | "transcribing" | "waiting" | "writing" | "ready" | "failed"; progress: number | null; error: string | null; hasAudio: boolean; written: Written | null; writtenBy: string | null; edited: boolean; ended: MeetingEnd | null; speakers: boolean; missing: { side: Side; fromMs: number; toMs: number }[] }
+interface Written { summary: string[]; decisions: WrittenItem[]; actions: WrittenItem[]; questions: WrittenItem[] }
+interface WrittenItem { text: string; owner: string | null; due: string | null; from: number[] }   // from: the numbers of the lines it came from
+interface Line { n: number; side: Side | "mark"; startMs: number; endMs: number; text: string; echo: boolean }   // n from 1, in the order of arrival: show by startMs. The text of a mark is "paused", "dictated", "asleep" or "device"
+
 interface AppError { code: string; message: string }   // every command rejects with this
 ```
 
@@ -108,7 +126,21 @@ interface AppError { code: string; message: string }   // every command rejects 
 | `get_stats` | | `Stats` |
 | `list_dictionary`, `save_dictionary_entry`, `delete_dictionary_entry` | | `DictionaryEntry[]` |
 | `list_snippets`, `save_snippet`, `delete_snippet` | | `Snippet[]` |
-| `list_notes`, `save_note`, `delete_note` | | `Note[]` |
+| `list_notes`, `save_note`, `delete_note` | | `Note[]`; deleting a note stops and deletes its meeting |
+| `get_meeting_state` | | `MeetingState` |
+| `start_meeting` | `{ noteId: string \| null }` | the id of the note, a new one for null. Returns once both sides record, or rejects with `meetingBusy`, `meetingNoModel`, `meetingNoSpace`, `meetingNoSound`, `micMissing`, `micBlocked`, `disk` or `cancelled` |
+| `pause_meeting`, `resume_meeting`, `stop_meeting` | | never wait |
+| `extend_meeting` | | one more hour, once |
+| `keep_recording` | | the answer to `nobodyTalking` and `callOver` |
+| `discard_meeting` | `{ noteId }` | stops if needed and deletes lines and sound; the note stays if anything was typed in it |
+| `list_meetings` | | `Meeting[]` without `written` |
+| `get_meeting` | `{ noteId }` | `Meeting \| null` |
+| `get_meeting_lines` | `{ noteId, after: number }` | `Line[]`; 0 means all |
+| `delete_meeting_lines` | `{ noteId, from: number, to: number \| null }` | `Meeting`. With null: line `from`, every line that starts at the same time or later, and the sound from there |
+| `write_meeting` | `{ noteId }` | tries again what failed |
+| `save_written` | `{ noteId, written: Written }` | `Meeting`, with `edited` true |
+| `delete_meeting_audio` | `{ noteId }` | `Meeting` |
+| `copy_meeting` | `{ noteId, what: "all" \| "summary" \| "transcript" }` | puts Markdown on the clipboard |
 | `import_words` | `{ text: string }` one per line or CSV | `{ added: number, skipped: number }` |
 | `export_data` | | path of a JSON file, or null if cancelled |
 | `preview_cleanup` | `{ raw: string, category: Category, tone?: Tone }` | `{ text: string, edits: Edit[] }` |
@@ -121,6 +153,8 @@ interface AppError { code: string; message: string }   // every command rejects 
 Save commands take the whole object, named after its kind: `{ entry }`, `{ snippet }`, `{ note }`. An empty `id` means create. Delete commands take `{ id }`.
 
 `navigate` is lost if the main window's page has not loaded yet, so a newly created window is opened at `index.html#/<page>` instead, for example `#/settings/models`.
+`navigate` to `notes/record` opens the words about telling the others. It never starts a recording by itself.
+While a meeting is recorded the bar window is shown whatever `bar.visible` says, takes clicks all the time and is no larger than what it draws. It never takes the keyboard.
 The bar must receive pointer hover while it is not focused, or the resting pill cannot open.
 
 ## Shortcut strings
