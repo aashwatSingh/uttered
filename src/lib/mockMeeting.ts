@@ -270,7 +270,7 @@ export class MockMeetings {
       const s = this.state;
       if (s.kind !== "recording" || s.paused) return;
       const t = Date.now() / 1000;
-      const loud = (on: boolean, at: number) => (on ? Math.min(1, 0.22 + 0.5 * Math.abs(Math.sin(t * 5.1 + at)) * (0.6 + 0.4 * Math.sin(t * 13.7 + at))) : 0.008);
+      const loud = (on: boolean, at: number) => (on ? Math.min(1, 0.5 + 0.5 * Math.abs(Math.sin(t * 5.1 + at)) * (0.7 + 0.3 * Math.sin(t * 13.7 + at))) : 0.05);
       const quiet = (side: Side) => s.warning === `${side}Silent` || s.warning === `${side}Lost`;
       this.host.emit("meetingLevel", { you: s.dictating || quiet("you") ? 0 : loud(s.talking.you, 0), them: quiet("them") ? 0 : loud(s.talking.them, 2) });
     }, 100);

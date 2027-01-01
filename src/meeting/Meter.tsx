@@ -43,8 +43,9 @@ export function Meter({ side, talking, off, note }: { side: Side; talking: boole
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
       ctx.clearRect(0, 0, WIDTH, HEIGHT);
       levels.forEach((level, i) => {
-        const h = Math.max(2, Math.round(Math.pow(Math.min(1, level), 0.7) * HEIGHT));
-        ctx.fillStyle = level > 0.03 ? said : rest;
+        // Levels are in decibels underneath, so talking is always near the top. This shows its ups and downs.
+        const h = Math.max(2, Math.round(Math.pow(Math.min(1, level), 2.4) * HEIGHT));
+        ctx.fillStyle = h > 2 ? said : rest;
         ctx.fillRect(i * 4, (HEIGHT - h) / 2, 2, h);
       });
     };
