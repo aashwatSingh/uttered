@@ -1,0 +1,28 @@
+# The program that runs the language model for meeting notes.
+#
+# It is not part of the app's own binary, and must not become part of it: the speech library
+# and this one each bring their own copy of parts of the C++ standard library. Linked into one
+# program, the linker keeps one copy for both and speech recognition crashes (seen on Linux).
+# It is also not a member of the workspace, so nobody has to build it to work on the app:
+#
+#     node scripts/build-writer.mjs
+[package]
+name = "uttered-writer"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Runs the language model that writes meeting notes, in a process of its own."
+
+[workspace]
+
+[dependencies]
+uttered-notes = { path = "../notes" }
+llama-cpp-2 = { version = "=0.1.161", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,0 +1,153 @@
+//! The language model itself, through llama.cpp.
+
+use llama_cpp_2::context::params::LlamaContextParams;
+use llama_cpp_2::context::session::{LlamaStateSeqFlags, SeqState};
+use llama_cpp_2::context::LlamaContext;
+use llama_cpp_2::llama_backend::LlamaBackend;
+use llama_cpp_2::llama_batch::LlamaBatch;
+use llama_cpp_2::model::params::LlamaModelParams;
+use llama_cpp_2::model::LlamaModel;
+use llama_cpp_2::sampling::LlamaSampler;
+use llama_cpp_2::token::LlamaToken;
+use std::num::NonZeroU32;
+use std::path::Path;
+use uttered_notes::{Model, Prompt, Stop};
+
+/// Room for the rules, one part of the meeting and its notes.
+const CONTEXT: u32 = 6_144;
+const BATCH: usize = 512;
+
+/// How a family of models marks who speaks.
+struct Frame {
+    rules: &'static str,
+    person: &'static str,
+    model: &'static str,
+}
+
+const GEMMA: Frame = Frame { rules: "<|turn>system\n", person: "<turn|>\n<|turn>user\n", model: "<turn|>\n<|turn>model\n" };
+const QWEN: Frame = Frame {
+    rules: "<|im_start|>system\n",
+    person: "<|im_end|>\n<|im_start|>user\n",
+    model: "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+};
+
+pub struct Engine {
+    context: LlamaContext<'static>,
+    model: &'static LlamaModel,
+    frame: &'static Frame,
+    /// What the model has read, and how it stood right after the rules. Such a model cannot
+    /// go back by itself, and reading the rules again for every part takes long.
+    read: Vec<LlamaToken>,
+    after_rules: Option<(usize, SeqState)>,
+}
+
+/// Physical cores, less one for the person. Threads wait for each other by spinning, so one
+/// more than there is room for makes it much slower, not faster.
+pub fn threads() -> i32 {
+    let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let physical = if logical > 4 { logical / 2 } else { logical };
+    physical.saturating_sub(1).clamp(1, 6) as i32
+}
+
+/// The library is built for processors since about 2013. An older one would stop at the first
+/// instruction it does not know, without a word.
+pub fn processor_will_do() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") && is_x86_feature_detected!("f16c") && is_x86_feature_detected!("bmi2");
+    #[cfg(not(target_arch = "x86_64"))]
+    true
+}
+
+impl Engine {
+    pub fn load(path: &Path, threads: i32) -> Result<Self, &'static str> {
+        let mut backend = LlamaBackend::init().map_err(|_| "model")?;
+        backend.void_logs();
+        // Both live until the process ends.
+        let backend: &'static LlamaBackend = Box::leak(Box::new(backend));
+        let model = LlamaModel::load_from_file(backend, path, &LlamaModelParams::default()).map_err(|_| "model")?;
+        let model: &'static LlamaModel = Box::leak(Box::new(model));
+        let frame = match model.meta_val_str("general.architecture").unwrap_or_default().as_str() {
+            a if a.starts_with("gemma4") => &GEMMA,
+            a if a.starts_with("qwen3") => &QWEN,
+            _ => return Err("model"),
+        };
+        let params = LlamaContextParams::default()
+            .with_n_ctx(NonZeroU32::new(CONTEXT))
+            .with_n_batch(BATCH as u32)
+            .with_n_ubatch(BATCH as u32)
+            .with_n_threads(threads)
+            .with_n_threads_batch(threads);
+        let context = model.new_context(backend, params).map_err(|_| "memory")?;
+        Ok(Self { context, model, frame, read: vec![], after_rules: None })
+    }
+
+    /// Reads on from where the prompt differs from the last one. Ends with the last token's
+    /// outcome ready.
+    fn feed(&mut self, tokens: &[LlamaToken], rules: usize) -> Result<LlamaBatch<'static>, String> {
+        let mut at = 0;
+        if let Some((n, state)) = &self.after_rules {
+            let n = *n;
+            if n == rules && self.read.len() >= n && self.read[..n] == tokens[..n] && self.context.state_seq_set(state, 0).is_ok() && self.context.clear_kv_cache_seq(Some(0), Some(n as u32), None).unwrap_or(false) {
+                at = n;
+            }
+        }
+        if at == 0 {
+            self.context.clear_kv_cache();
+            self.after_rules = None;
+        }
+        let mut batch = LlamaBatch::new(BATCH, 1);
+        while at < tokens.len() {
+            let stop = if at < rules { rules } else { tokens.len() };
+            batch.clear();
+            for i in at..stop.min(at + BATCH) {
+                batch.add(tokens[i], i as i32, &[0], i + 1 == tokens.len()).map_err(|e| e.to_string())?;
+            }
+            self.context.decode(&mut batch).map_err(|e| e.to_string())?;
+            at = stop.min(at + BATCH);
+            if at == rules {
+                self.after_rules = self.context.state_seq_get(0, LlamaStateSeqFlags::PARTIAL_ONLY).ok().map(|s| (rules, s));
+            }
+        }
+        self.read = tokens.to_vec();
+        Ok(batch)
+    }
+}
+
+impl Model for Engine {
+    fn ask(&mut self, p: &Prompt<'_>) -> Result<String, Stop> {
+        let vocab = self.model.vocab();
+        let f = self.frame;
+        let mut tokens = vec![];
+        let mut rules = 0;
+        // Only the frame may hold control tokens. What people said is read as plain text, so
+        // nothing said in a meeting can pass for the end of the meeting.
+        for (i, (text, control)) in [(f.rules, true), (p.rules, false), (f.person, true), (&p.material, false), (&p.question, false), (f.model, true)].into_iter().enumerate() {
+            tokens.extend(vocab.tokenize(text.as_bytes(), i == 0, control));
+            if i == 2 {
+                rules = tokens.len();
+            }
+        }
+        if tokens.len() + p.max_tokens > CONTEXT as usize {
+            return Err(Stop::Cut);
+        }
+        let mut batch = self.feed(&tokens, rules).map_err(Stop::Broken)?;
+        let mut chain = vec![];
+        if let Some(g) = p.grammar {
+            chain.push(LlamaSampler::grammar(self.model, g, "root").map_err(|e| Stop::Broken(e.to_string()))?);
+        }
+        chain.push(LlamaSampler::greedy());
+        let mut sampler = LlamaSampler::chain_simple(chain);
+        let mut out: Vec<u8> = vec![];
+        for n in 0..p.max_tokens {
+            let token = sampler.sample(&self.context, batch.n_tokens() - 1);
+            if vocab.is_eog(token) {
+                return Ok(String::from_utf8_lossy(&out).trim().to_string());
+            }
+            out.extend(vocab.token_to_piece(token, false, None));
+            batch.clear();
+            batch.add(token, (tokens.len() + n) as i32, &[0], true).map_err(|e| Stop::Broken(e.to_string()))?;
+            self.context.decode(&mut batch).map_err(|e| Stop::Broken(e.to_string()))?;
+        }
+        Err(Stop::Cut)
+    }
+}
