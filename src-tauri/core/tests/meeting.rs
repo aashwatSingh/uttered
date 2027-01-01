@@ -351,7 +351,7 @@ fn both_sides_become_lines_with_their_times() {
     // N26: nobody needs the sound any more.
     assert!(!m.has_audio);
     until("without its sound", || !s.folder(&id).exists());
-    until("idle", || s.core.meeting_state() == MeetingState::Idle);
+    until("idle, and told so", || s.seen.meetings.lock().last() == Some(&MeetingState::Idle));
     let kinds: Vec<String> = s.seen.meetings.lock().iter().map(|m| serde_json::to_value(m).unwrap()["kind"].as_str().unwrap().into()).collect();
     let mut order = kinds.clone();
     order.dedup();
@@ -674,14 +674,21 @@ fn a_deletion_that_was_cut_off_is_finished_at_the_next_start() {
 #[test]
 fn the_model_in_use_can_be_neither_changed_nor_deleted() {
     let s = stage();
-    let id = s.start();
-    let other = serde_json::json!({ "modelId": "parakeet-small" });
-    assert_eq!(s.core.update_settings(&other).unwrap_err().code, "meetingBusy");
-    assert_eq!(s.core.models.delete("test").unwrap_err().code, "meetingBusy");
-    s.core.update_settings(&serde_json::json!({ "theme": "dark" })).unwrap();
-    s.record(3_000);
-    s.finish(&id);
-    until("let go", || s.core.update_settings(&other).is_ok());
+    let choose = |id: &str| s.core.update_settings(&serde_json::json!({ "modelId": id }));
+    // Which one a first start chooses depends on the processor.
+    for (mine, other) in [("parakeet-v2", "parakeet-small"), ("parakeet-small", "parakeet-v2")] {
+        until("free to choose", || choose(mine).is_ok());
+        let id = s.start();
+        assert_eq!(choose(other).unwrap_err().code, "meetingBusy");
+        assert_eq!(s.core.settings().model_id, mine);
+        assert_eq!(s.core.models.delete("test").unwrap_err().code, "meetingBusy");
+        choose(mine).expect("nothing changes");
+        s.core.update_settings(&serde_json::json!({ "theme": "dark" })).unwrap();
+        s.record(3_000);
+        s.finish(&id);
+        until("let go", || choose(other).is_ok());
+        until("idle", || s.core.meeting_state() == MeetingState::Idle);
+    }
 }
 
 /// N27a: a clean end of the program, and the next start.
