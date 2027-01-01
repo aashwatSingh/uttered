@@ -5145,6 +5145,7 @@ dependencies = [
  "tempfile",
  "ureq 3.6.1",
  "uttered-engine",
+ "uttered-notes",
  "uttered-text",
  "uuid",
  "windows",
@@ -5174,6 +5175,14 @@ dependencies = [
  "tempfile",
  "tokio",
  "windows",
+]
+
+[[package]]
+name = "uttered-notes"
+version = "0.1.4"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

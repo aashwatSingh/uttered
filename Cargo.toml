@@ -1,6 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["crates/text", "crates/engine", "src-tauri"]
+members = ["crates/text", "crates/engine", "crates/notes", "src-tauri"]
+
+# The program that runs the language model is built on its own: it brings a large C++ library
+# that must never meet the one for speech, see crates/writer/Cargo.toml.
+exclude = ["crates/writer"]
 
 [workspace.package]
 version = "0.1.4"

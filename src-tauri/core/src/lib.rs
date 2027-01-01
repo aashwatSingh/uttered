@@ -24,6 +24,7 @@ pub mod settings;
 pub mod store;
 pub mod tone;
 pub mod update;
+pub mod writing;
 #[cfg(target_os = "windows")]
 mod windows;
 

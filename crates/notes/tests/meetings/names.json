@@ -1,0 +1,19 @@
+{"lines": [
+{"n": 0, "side": "you", "startMs": 0, "endMs": 1000, "text": "Morning. So this is about moving the servers, right?"},
+{"n": 1, "side": "them", "startMs": 10000, "endMs": 11000, "text": "Yes. Priyananda Kumar wrote the plan last week, I hope you have seen it."},
+{"n": 2, "side": "you", "startMs": 20000, "endMs": 21000, "text": "I have. So she wants everything on Cuban Eddie's by the end of April."},
+{"n": 3, "side": "them", "startMs": 30000, "endMs": 31000, "text": "Exactly, Cuban Eddie's. And the database stays where it is for now."},
+{"n": 4, "side": "you", "startMs": 40000, "endMs": 41000, "text": "That makes sense to me. Let's do it like that, servers move by the end of April, database stays."},
+{"n": 5, "side": "them", "startMs": 50000, "endMs": 51000, "text": "Okay, good, then we go with the plan from Priyananda."},
+{"n": 6, "side": "you", "startMs": 60000, "endMs": 61000, "text": "And who talks to the people at Zephyr in? They host half of it."},
+{"n": 7, "side": "them", "startMs": 70000, "endMs": 71000, "text": "I'll call Zephyr in tomorrow and ask them what the notice period is."},
+{"n": 8, "side": "you", "startMs": 80000, "endMs": 81000, "text": "Great. And I'll set up the test cluster on Monday."},
+{"n": 9, "side": "them", "startMs": 90000, "endMs": 91000, "text": "How big should that be? Three machines?"},
+{"n": 10, "side": "you", "startMs": 100000, "endMs": 101000, "text": "I don't know, ask Priyananda. She did the sums."},
+{"n": 11, "side": "them", "startMs": 110000, "endMs": 111000, "text": "Will do. I'll ask her today."},
+{"n": 12, "side": "you", "startMs": 120000, "endMs": 121000, "text": "Do we need to tell the customers about it?"},
+{"n": 13, "side": "them", "startMs": 130000, "endMs": 131000, "text": "I don't think we've talked about that at all. Good point."},
+{"n": 14, "side": "you", "startMs": 140000, "endMs": 141000, "text": "Okay, let's leave it for next time."}
+],
+"answer": {"about": "The meeting discussed moving servers, the timeline for the move, and coordination with Zephyr.", "decisions": [{"lines": [4, 5], "text": "Servers move by the end of April, and the database stays where it is for now."}, {"lines": [5], "text": "We go with the plan from Priyananda."}, {"lines": [14], "text": "Let's leave telling customers about it for next time."}], "actions": [{"lines": [7], "who": "Them", "task": "Call Zephyr in tomorrow and ask them what the notice period is.", "when": "tomorrow"}, {"lines": [8], "who": "You", "task": "Set up the test cluster on Monday.", "when": "Monday"}, {"lines": [11], "who": "Them", "task": "Ask Priyananda today how big the test cluster should be.", "when": "today"}], "questions": [{"lines": [9, 10], "text": "How big should the test cluster be?"}]},
+"summary": "The meeting discussed moving servers, the timeline for the move, and coordination with Zephyr. It was decided that servers move by the end of April, and the database stays where it is for now. The meeting ended with decisions made and tasks assigned."}
