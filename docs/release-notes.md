@@ -4,6 +4,16 @@ Hold a key, talk, let go: clean text appears where your cursor is, in any app. F
 
 The installer is not signed, so Windows may say "Windows protected your PC". Click **More info**, then **Run anyway**. To check the file first, compare it with `Uttered-Setup.exe.sha256`. [How to install](https://github.com/aashwatSingh/uttered/blob/main/docs/INSTALL.md)
 
+## New in 0.2.0
+
+**Meeting notes.** Open **Notes** and click **Record a meeting**. Uttered records your microphone and what your computer plays, and writes down the words as **You** and **Them** while the call goes on. It all stays on your computer. **Tell the others before you record**: some places require that everyone agrees.
+
+- A summary is optional. After a one-time 5.2 GB download, Uttered writes a short summary, decisions, tasks and open questions when the call ends. It needs a computer with 8 GB of memory or more. A summary can be wrong, so each point links to the words it came from.
+- The sound is deleted once the transcript is saved. You can choose to keep it for 7 or 30 days.
+- A meeting stops after 2 hours. You can change this to 1 or 3 hours.
+- Dictation keeps working during a meeting, and what you dictate is left out of the transcript.
+- Wear headphones if you can. The notes are better when your microphone does not hear the other people.
+
 ## New in 0.1.4
 
 - Quiet during calls: while another app is using the microphone, Uttered makes no sounds, so the others don't hear them. You can turn this off under Settings, Bar and sounds. Remember that they can still hear your voice unless you are muted.
@@ -28,6 +38,7 @@ Already have Uttered? Open the new installer and choose **Install over it**. You
 - Tidies what you said: "um" and false starts go, "at two, actually three" becomes "at three", and lists and numbers are written properly. History shows what you said beside what was written.
 - Hold to talk, or go hands-free.
 - Your own dictionary, snippets, notes, and a writing style for each kind of app.
+- Records meetings and writes down what was said, with an optional summary.
 - Light and dark.
 - Optional AI polish and spoken editing commands, with a provider you choose. Off until you set it up.
 
@@ -36,6 +47,7 @@ Already have Uttered? Open the new installer and choose **Install over it**. You
 Every version is tested on real Windows with recorded speech, real key presses and real windows. These have not been tried:
 
 - Real microphones, Bluetooth headsets included
+- Meetings in real Teams, Zoom or Google Meet calls, with headsets or loudspeakers, and on battery
 - Remote Desktop, and several screens at different zoom levels
 - Pausing music in real players while you dictate
 - Real people's accents and rooms, beyond recorded samples
