@@ -35,3 +35,7 @@ All were converted to ONNX and quantised by the sherpa-onnx project.
 The installed app has all the licence texts, including those of every Rust crate and npm
 package in it, in `THIRD-PARTY-LICENSES.txt` next to the program. `scripts/make-notices.mjs`
 makes that file.
+
+## Used in tests only
+
+Words from four minutes of meeting ES2004b of the [AMI Meeting Corpus](https://groups.inf.ed.ac.uk/ami/corpus/) by the University of Edinburgh and the AMI consortium, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), as recognised by our speech model and with an echo added by calculation. In `crates/engine/tests/data/echo.tsv`. Not part of the app.
