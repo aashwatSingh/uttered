@@ -913,7 +913,7 @@ while True:
           await prepare("plain");
           const released = await hold("a");
           onceOnly(PHRASE_A, await settled("plain"));
-          const typed = Date.now() - released;
+          const typed = Date.now() - released - 2000; // settled() waits that long to be sure
           const done = await waitFor("the summary", meeting, (m) => ["ready", "failed"].includes(m.status), 12 * 60_000);
           check(done.status === "ready", `writing ${done.status}: ${done.error}`);
           const wrote = Math.round((Date.now() - writing) / 1000);
@@ -925,7 +925,7 @@ while True:
           await waitFor("the page", () => invoke("app_info").catch(() => null), Boolean);
           await main.evaluate(() => (location.hash = "#/notes"));
           await sleep(1500);
-          await main.getByText("Meeting", { exact: false }).first().click().catch(() => {});
+          // The newest note is open already.
           await main.getByRole("tab", { name: "Summary" }).or(main.getByRole("button", { name: "Summary" })).first().click().catch(() => {});
           await sleep(1000);
           await main.screenshot({ path: join(out, "meeting-summary.png") });
@@ -938,7 +938,7 @@ while True:
           const after = await waitFor("the writing to stop", meeting, (m) => m.status === "ready", 60_000);
           check(JSON.stringify(after.written) === JSON.stringify(notes), "the earlier summary is gone or changed");
           await waitFor("the writer to end", processes, (list) => !list.includes("uttered-writer"), 30_000);
-          return `download ${downloaded} s, written in ${wrote} s (${points.length} points), dictation meanwhile typed ${typed} ms after release`;
+          return `download ${downloaded} s, written in ${wrote} s (${points.length} points), dictation meanwhile typed within ${typed} ms of release`;
         },
         { limit: 35 * 60 },
       );
