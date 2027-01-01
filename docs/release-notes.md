@@ -10,7 +10,7 @@ The installer is not signed, so Windows may say "Windows protected your PC". Cli
 
 - **Summaries are optional, and drafts.** After a one-time 5.2 GB download, Uttered writes a short summary, decisions, tasks and open questions when the call ends. They can be wrong or miss things, so decisions, tasks and questions link to the words they came from.
 - **Writing a summary takes a while**: several minutes even for a short call, and longer for a long one. It needs a computer with 8 GB of memory or more, and about 4 GB of it free while it writes, so close big programs first if you have 8 GB.
-- The sound is deleted once the transcript is saved. You can choose to keep it for 7 or 30 days. If the transcript could not be finished, the sound is kept for 7 days so that you can try again.
+- The sound is deleted once the transcript is saved. You can choose to keep it for 7 or 30 days. If the transcript could not be finished, the sound is kept for at least 7 days so that you can try again.
 - A recording stops after 2 hours, or 1 or 3 if you choose so. It also stops when nobody has spoken for 15 minutes, when the call seems to be over and you don't say otherwise, when the computer sleeps for more than 5 minutes, or when the disk is nearly full. The note says which.
 - Dictation keeps working during a meeting, and what you dictate is left out of the transcript.
 - Wear headphones if you can. The notes are better when your microphone does not hear the other people.
