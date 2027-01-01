@@ -389,8 +389,7 @@ impl Core {
         let after = self.meetings.words.while_deleting(note_id, || {
             let removed = store.delete_meeting_lines(note_id, from, to)?;
             self.meetings.scribe.outdated(note_id);
-            self.silence_meeting(note_id, &removed);
-            Ok((removed.from_ms, removed.after))
+            Ok((self.silence_meeting(note_id, &removed), removed.after))
         })?;
         // The summary went with them, so it is written again.
         if had && self.meeting_writer().is_some() {
@@ -581,14 +580,15 @@ impl Core {
     }
 
     /// Takes the sound of deleted lines away. Called while nothing is saved.
-    fn silence_meeting(&self, note_id: &str, removed: &Removed) {
+    /// Returns between which moments nothing at all is left, if that was asked for.
+    fn silence_meeting(&self, note_id: &str, removed: &Removed) -> Option<(u64, u64)> {
         let folder = self.meeting_folder(note_id);
         let file = |side| file_of(&folder, side);
         for (side, from, to) in &removed.stretches {
             let which = if *side == Side::You { Track::You } else { Track::Them };
             keep::silence(&file(which), (*from).max(0) as u64, (*to).max(0) as u64);
         }
-        let Some(from) = removed.from_ms.map(|ms| ms.max(0) as u64) else { return };
+        let from = removed.from_ms?.max(0) as u64;
         let end = Instant::now() + PATIENCE;
         loop {
             let place = self.meetings.ask(PATIENCE, |reply| Message::Where { note: note_id.into(), reply });
@@ -600,21 +600,26 @@ impl Core {
                     let arrived = |side| WavFile::open(file(side)).map_or(true, |f| f.duration_ms() >= now);
                     let both = [Track::You, Track::Them];
                     both.iter().for_each(|s| keep::silence(&file(*s), from, now));
-                    let end = Instant::now() + Duration::from_secs(3);
-                    while !both.iter().all(|s| arrived(*s)) && Instant::now() < end {
+                    let end = Instant::now() + PATIENCE;
+                    while !both.iter().all(|s| arrived(*s)) {
+                        if Instant::now() > end {
+                            log::error!("meeting: the sound took too long to reach the disk");
+                            break;
+                        }
                         std::thread::sleep(Duration::from_millis(50));
                     }
-                    return both.iter().for_each(|s| keep::silence(&file(*s), from, now));
+                    both.iter().for_each(|s| keep::silence(&file(*s), from, now));
+                    return Some((from, now));
                 }
                 Place::Busy | Place::Over => {
                     [Track::You, Track::Them].iter().for_each(|s| keep::cut_off(&file(*s), from));
-                    let from = from as i64;
+                    let ms = from as i64;
                     self.change_meeting(note_id, |m| {
-                        m.duration_ms = m.duration_ms.min(from);
-                        m.missing.retain(|gap| gap.from_ms < from);
-                        m.missing.iter_mut().for_each(|gap| gap.to_ms = gap.to_ms.min(from));
+                        m.duration_ms = m.duration_ms.min(ms);
+                        m.missing.retain(|gap| gap.from_ms < ms);
+                        m.missing.iter_mut().for_each(|gap| gap.to_ms = gap.to_ms.min(ms));
                     });
-                    return;
+                    return Some((from, u64::MAX));
                 }
             }
         }

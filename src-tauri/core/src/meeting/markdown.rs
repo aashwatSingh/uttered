@@ -9,6 +9,9 @@ pub(super) struct Page<'a> {
     pub lines: &'a [Line],
 }
 
+/// The heading of a summary that a model wrote, also when it is copied alone.
+const DRAFT: &str = "Summary (draft)";
+
 fn clock(ms: i64) -> String {
     let s = ms.max(0) / 1_000;
     if s >= 3_600 {
@@ -85,12 +88,15 @@ pub(super) fn markdown(p: &Page<'_>, what: MeetingPart) -> Option<String> {
         out.push_str(&format!("*{}*\n\n", missing(m, p.meeting.duration_ms)));
     }
     let all = what == MeetingPart::All;
+    // A model leaves things out and can be wrong, and that has to go wherever
+    // its text goes.
+    let draft = p.meeting.written_by.is_some();
     let mut part = |title: &str, body: String| {
         let body = body.trim();
         if body.is_empty() {
             return false;
         }
-        out.push_str(&if all { format!("## {title}\n\n{body}\n\n") } else { format!("{body}\n\n") });
+        out.push_str(&if all || title == DRAFT { format!("## {title}\n\n{body}\n\n") } else { format!("{body}\n\n") });
         true
     };
     let mut any = false;
@@ -98,10 +104,10 @@ pub(super) fn markdown(p: &Page<'_>, what: MeetingPart) -> Option<String> {
         let mut body = String::new();
         p.meeting.written.iter().for_each(|w| summary(&mut body, w));
         // Whoever gets this has not seen the page, which says the same.
-        if !body.is_empty() && p.meeting.written_by.is_some() {
+        if !body.is_empty() && draft {
             body.push_str("*Written by a model on this computer, which can be wrong. The transcript is what counts.*\n");
         }
-        any |= part("Summary", body);
+        any |= part(if draft { DRAFT } else { "Summary" }, body);
     }
     if all {
         any |= part("My notes", p.note.body.clone());
@@ -172,9 +178,13 @@ mod tests {
         let text = |m: &Meeting, what| markdown(&Page { note: &note, meeting: m, lines: &lines }, what);
         let says = |t: Option<String>| t.is_some_and(|t| t.contains("Written by a model"));
         assert!(!says(text(&m, MeetingPart::All)), "the person did");
+        assert!(text(&m, MeetingPart::All).unwrap().contains("## Summary\n"));
         m.written_by = Some("Gemma".into());
         assert!(says(text(&m, MeetingPart::All)) && says(text(&m, MeetingPart::Summary)));
-        assert!(!says(text(&m, MeetingPart::Transcript)));
+        for what in [MeetingPart::All, MeetingPart::Summary] {
+            assert_eq!(text(&m, what).unwrap().matches("## Summary (draft)\n\n- They met.").count(), 1, "{what:?}");
+        }
+        assert!(!says(text(&m, MeetingPart::Transcript)) && !text(&m, MeetingPart::Transcript).unwrap().contains("draft"));
         m.written = Some(Written::default());
         assert_eq!(text(&m, MeetingPart::Summary), None, "nothing to copy is nothing");
     }

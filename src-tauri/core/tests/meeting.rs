@@ -32,6 +32,8 @@ struct Model {
     fails: AtomicBool,
     /// It fails on the piece that comes as this one, whenever that is tried.
     bad: AtomicU32,
+    /// After so many different pieces nothing works any more. 0: never.
+    fail_after: AtomicU32,
     /// The sound of each piece so far.
     pieces: Mutex<Vec<u64>>,
     /// It cannot be loaded.
@@ -68,7 +70,8 @@ impl Recognizer for Writes {
                 all.len() - 1
             }) + 1
         };
-        if number == m.bad.load(SeqCst) as usize {
+        let last = m.fail_after.load(SeqCst) as usize;
+        if number == m.bad.load(SeqCst) as usize || (last > 0 && m.pieces.lock().len() > last) {
             return Err(EngineError::new(ErrorKind::Internal, "A bad piece."));
         }
         // A twentieth of the loudest.
@@ -211,6 +214,11 @@ fn stage_at(speed: f64) -> Stage {
 }
 
 fn stage_in(dir: Arc<tempfile::TempDir>, speed: f64, you: &[f64], them: &[f64], seconds: f64) -> Stage {
+    stage_with(dir, speed, (you, them, seconds), |_| {})
+}
+
+/// `prepare` changes the model before anything can use it.
+fn stage_with(dir: Arc<tempfile::TempDir>, speed: f64, (you, them, seconds): (&[f64], &[f64], f64), prepare: impl FnOnce(&Model)) -> Stage {
     uttered_core::keychain::use_memory_only();
     let sound = dir.path().join("sound");
     std::fs::create_dir_all(&sound).unwrap();
@@ -218,6 +226,7 @@ fn stage_in(dir: Arc<tempfile::TempDir>, speed: f64, you: &[f64], them: &[f64], 
     track(&a, you, seconds, 0.0);
     track(&b, them, seconds, 0.1);
     let (room, seen, model) = (Arc::<Room>::default(), Arc::<Seen>::default(), Arc::<Model>::default());
+    prepare(&model);
     let speech = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/engine/tests/data/speech.wav");
     let options = Options {
         desktop: room.clone(),
@@ -311,19 +320,17 @@ impl Stage {
         self.late.lock().get(note).copied().unwrap_or_else(first)
     }
 
-    /// How exact the times are is tested in the engine. Here they are 5 s apart.
-    fn is_at(&self, l: &Line, second: f64) -> bool {
-        let off = (l.start_ms as f64 - self.late(&self.note.lock()) as f64) / 1000.0 - second;
-        off.abs() < 2.0 && l.end_ms - l.start_ms < 4_500
-    }
-
-    /// This side speaks at each of these seconds and at no other.
+    /// This side speaks at each of these seconds and at no other. Counted from
+    /// the first one, because the devices open when the computer finds time. How
+    /// exact the times are is tested in the engine; here they are 5 s apart.
     fn check(&self, note: &str, side: LineSide, at: &[f64]) {
-        *self.note.lock() = note.into();
         let lines = self.said(note, side);
-        assert!(lines.iter().all(|l| at.iter().any(|a| self.is_at(l, *a))), "{side:?} at another time than {at:?}: {lines:?}");
+        let first = lines.iter().map(|l| l.start_ms).min().unwrap_or_else(|| panic!("nothing of {side:?}"));
+        let second = |l: &Line| (l.start_ms - first) as f64 / 1000.0 + at[0];
+        let is_at = |l: &Line, a: f64| (second(l) - a).abs() < 2.0 && l.end_ms - l.start_ms < 4_500;
+        assert!(lines.iter().all(|l| at.iter().any(|a| is_at(l, *a))), "{side:?} at another time than {at:?}: {lines:?}");
         for want in at {
-            assert!(lines.iter().any(|l| self.is_at(l, *want)), "nothing of {side:?} at {want} s: {lines:?}");
+            assert!(lines.iter().any(|l| is_at(l, *want)), "nothing of {side:?} at {want} s: {lines:?}");
         }
     }
 }
@@ -494,8 +501,8 @@ fn deleting_to_the_end_works_while_it_records_and_the_rest_goes_on() {
     let s = stage_at(3.0);
     s.keep_sound();
     let id = s.start();
-    until("their line", || s.said(&id, LineSide::Them).iter().any(|l| l.start_ms as u64 > 5_000 + s.late(&id)));
-    let first = s.said(&id, LineSide::Them).into_iter().find(|l| l.start_ms as u64 > 5_000 + s.late(&id)).unwrap();
+    until("their line", || !s.said(&id, LineSide::Them).is_empty());
+    let first = s.said(&id, LineSide::Them).remove(0);
     // In the middle of your second sentence, so that it is still on its way.
     s.record(12_500);
     s.core.delete_meeting_lines(&id, first.n, None).unwrap();
@@ -509,8 +516,11 @@ fn deleting_to_the_end_works_while_it_records_and_the_rest_goes_on() {
         assert_eq!(loudest(&s.sound(&id, side), first.start_ms as u64, 12_400 + s.late(&id)), 0.0, "{side}");
     }
     assert!(now >= 12_000 + s.late(&id));
-    assert!(s.said(&id, LineSide::You).iter().any(|l| s.is_at(l, 21.0)), "what came later is there");
-    assert!(s.said(&id, LineSide::Them).iter().any(|l| s.is_at(l, 16.0)));
+    // What came later is there. The end of your second sentence came after it too.
+    let you = s.said(&id, LineSide::You);
+    let near = |l: &Line, ms: i64| (l.start_ms - ms).abs() < 2_500;
+    assert!(you.iter().any(|l| near(l, you[0].start_ms + 20_000)), "{you:?}");
+    assert!(s.said(&id, LineSide::Them).iter().any(|l| near(l, first.start_ms + 10_000)), "{:?}", s.lines(&id));
 }
 
 #[test]
@@ -563,21 +573,53 @@ fn a_model_that_cannot_be_loaded_does_not_stop_the_recording() {
     s.check(&id, LineSide::You, &YOU[..1]);
 }
 
-/// One slow or broken part must never lose the others.
+/// A recording that an earlier run left behind. Everything about it is exact,
+/// while live tracks open when the computer finds time.
+fn left_behind(you: &[f64], them: &[f64], seconds: f64, model: impl FnOnce(&Model)) -> (Stage, String) {
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let data = dir.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let id = {
+        let (store, _) = uttered_core::store::Store::open(&data.join("uttered.db")).unwrap();
+        store.create_meeting(None, 1_798_000_000_000).unwrap()
+    };
+    let folder = data.join("meetings").join(&id);
+    std::fs::create_dir_all(&folder).unwrap();
+    track(&folder.join("you.wav"), you, seconds, 0.0);
+    track(&folder.join("them.wav"), them, seconds, 0.1);
+    let s = stage_with(dir, 8.0, (&YOU, &THEM, LONG), model);
+    (s, id)
+}
+
+/// One slow or broken part must never lose the others, wherever it is.
 #[test]
 fn one_bad_piece_loses_only_itself() {
-    let s = stage();
-    // You at 1, they at 6, and then you at 11.
-    s.model.bad.store(3, SeqCst);
-    let id = s.start();
-    s.record(LONG as u64 * 1000);
-    let m = s.finish(&id);
-    assert_eq!((m.status, m.missing.len()), (MeetingStatus::Ready, 1), "{m:?}");
-    let gap = m.missing[0];
-    assert_eq!(gap.side, Side::You);
-    assert!((9_000..12_500).contains(&(gap.from_ms - s.late(&id) as i64)) && gap.to_ms > gap.from_ms + 2_000, "{gap:?}");
-    s.check(&id, LineSide::You, &[1.0, 21.0]);
-    s.check(&id, LineSide::Them, &THEM);
+    // The sound is cut every 32 ms. No two of these begin at the same place in
+    // such a window, or they would be the same sound and both be bad.
+    let (you, them) = ([1.0, 11.3, 21.6], [6.1, 16.6]);
+    for (bad, side, at) in [(3, Side::You, 11_300), (4, Side::Them, 16_600), (5, Side::You, 21_600)] {
+        let (s, id) = left_behind(&you, &them, LONG, |m| m.bad.store(bad, SeqCst));
+        let m = s.written(&id);
+        assert_eq!((m.status, m.missing.len()), (MeetingStatus::Ready, 1), "{bad}: {m:?}");
+        let gap = m.missing[0];
+        assert!(gap.side == side && (gap.from_ms - at).abs() < 1_500 && gap.to_ms > at + 2_000, "{bad}: {gap:?}");
+        assert_eq!(s.lines(&id).len(), 4, "{bad}: {:?}", s.lines(&id));
+    }
+}
+
+/// The same when it is the only one that an earlier attempt left over.
+#[test]
+fn a_bad_piece_at_the_end_does_not_fail_every_attempt() {
+    let (s, id) = left_behind(&[1.0, 11.3], &[6.1], 20.0, |m| {
+        m.bad.store(3, SeqCst);
+        m.fail_after.store(2, SeqCst);
+    });
+    assert_eq!(s.written(&id).status, MeetingStatus::Failed, "now it is the model");
+    assert_eq!(s.lines(&id).len(), 2);
+    s.model.fail_after.store(0, SeqCst);
+    s.core.write_meeting(&id).unwrap();
+    let m = s.written(&id);
+    assert_eq!((m.status, m.missing.len(), m.has_audio), (MeetingStatus::Ready, 1, false), "{m:?}");
 }
 
 /// N1.

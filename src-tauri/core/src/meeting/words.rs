@@ -278,22 +278,24 @@ impl Words {
         self.change(|i| i.jobs.retain(|j| j.note != note));
     }
 
-    /// Runs `delete` while nothing can be saved. It says from which moment on
+    /// Runs `delete` while nothing can be saved. It says between which moments
     /// everything is gone, if it is: work that began before that is void then.
+    /// What was said later is not: a recording goes on, and new pieces come in
+    /// while this is busy.
     pub fn while_deleting<T>(
         &self,
         note: &str,
-        delete: impl FnOnce() -> Result<(Option<i64>, T), AppError>,
+        delete: impl FnOnce() -> Result<(Option<(u64, u64)>, T), AppError>,
     ) -> Result<T, AppError> {
         let _saving = self.saving.lock();
-        let (from, result) = delete()?;
-        if let Some(from) = from.map(|ms| ms.max(0) as u64) {
+        let (gone, result) = delete()?;
+        if let Some((from, until)) = gone {
             self.change_job(note, |j| {
                 j.epoch += 1;
                 if j.plan == Plan::Cutting {
                     j.plan = Plan::Needed;
                 }
-                j.waiting.retain(|(_, p)| p.from_ms < from);
+                j.waiting.retain(|(_, p)| p.from_ms < from || p.to_ms > until);
             });
         }
         Ok(result)
@@ -445,6 +447,8 @@ struct Memory {
     /// A piece that could not be recognised, while nobody knows whether the
     /// piece or the model is to blame.
     aside: Option<PieceTask>,
+    /// The last piece that gave words.
+    good: Option<PieceTask>,
 }
 
 struct Worker {
@@ -490,9 +494,12 @@ impl Worker {
             Task::Piece(t) => self.piece(core, &t),
             Task::Judge { note } => self.judge(core, &note),
             Task::Complete { note } => {
-                // Nothing came after it that could have shown whose fault it was.
-                if self.memory.get_mut(&note).is_some_and(|m| m.aside.take().is_some()) {
-                    return self.words.broken(&note, model_stopped());
+                // Nothing came after it that could show whose fault it was.
+                if let Some(bad) = self.memory.get(&note).and_then(|m| m.aside.clone()) {
+                    if !self.works(core, &bad) {
+                        return self.words.broken(&note, model_stopped());
+                    }
+                    self.blame_the_piece(core, &note);
                 }
                 core.meeting_complete(&note);
                 self.over(&note);
@@ -562,6 +569,26 @@ impl Worker {
         }
     }
 
+    /// Whether the model still gives words for another piece of this meeting.
+    /// Without this, one bad piece at the very end would fail the meeting again
+    /// with every attempt.
+    fn works(&mut self, core: &Core, bad: &PieceTask) -> bool {
+        if !self.loaded && self.load(core).is_err() {
+            return false;
+        }
+        // Not what it will say next, so nothing of this is remembered.
+        self.last = None;
+        let hints = core.hints(&core.settings());
+        let known = self.memory.get(&bad.note).and_then(|m| m.good.clone()).map(|t| vec![(t.side, t.piece)]);
+        // After a new start nobody knows one that worked. Look from the beginning.
+        let others = known.or_else(|| self.hands.cut(&bad.folder, [0, 0]).ok()).unwrap_or_default();
+        let others = others.into_iter().filter(|(side, p)| (*side, p) != (bad.side, &bad.piece)).take(5);
+        others.into_iter().any(|(side, p)| {
+            self.words.wait_for_dictation();
+            self.hands.lines(&bad.folder, side, &p, hints.clone()).is_ok_and(|lines| !lines.is_empty())
+        })
+    }
+
     /// The model works, so the piece that was put aside is what is broken. Its
     /// stretch is missing, and the meeting says so.
     fn blame_the_piece(&mut self, core: &Core, note: &str) {
@@ -614,6 +641,9 @@ impl Worker {
             return Err(Trouble::Void);
         };
         let m = self.memory.entry(t.note.clone()).or_default();
+        if !heard.is_empty() {
+            m.good = Some(t.clone());
+        }
         for (n, (line, _)) in (before + 1..).zip(heard) {
             if you {
                 m.open.push_back((n, line));

@@ -101,7 +101,7 @@ fn a_deletion_voids_what_began_before_it() {
     }
     w.done(&take(&w));
     let t = take(&w);
-    w.while_deleting("m", || Ok((Some(1_500), ()))).unwrap();
+    w.while_deleting("m", || Ok((Some((1_500, u64::MAX)), ()))).unwrap();
     assert!(!w.is_current(&t), "its words may be from after that moment");
     w.again(&t);
     let t = take(&w);
@@ -114,10 +114,28 @@ fn a_deletion_voids_what_began_before_it() {
     w.push("m", Track::You, piece(5_000, 6_000));
     let t = take(&w);
     w.while_deleting("m", || Ok((None, ()))).unwrap();
-    let _ = w.while_deleting("m", || Err::<(Option<i64>, ()), _>(AppError::new("x", "")));
+    let _ = w.while_deleting("m", || Err::<(Option<(u64, u64)>, ()), _>(AppError::new("x", "")));
     assert!(w.is_current(&t));
     w.forget("m");
     assert!(!w.is_current(&t), "nothing is saved for a meeting that is gone");
+}
+
+/// The recording goes on while something is deleted from it, and deleting
+/// waits for the sound that is still on its way to the disk.
+#[test]
+fn what_is_said_after_a_deletion_stays() {
+    let w = words();
+    w.begin("m", Path::new("/m"));
+    w.push("m", Track::You, piece(2_000, 4_000));
+    w.while_deleting("m", || {
+        w.push("m", Track::You, piece(6_000, 8_500));
+        w.push("m", Track::Them, piece(9_000, 9_500));
+        Ok((Some((1_000, 7_000)), ()))
+    })
+    .unwrap();
+    // Look first: taking a piece that is not there would wait for ever.
+    let left: Vec<u64> = w.inner.lock().job("m").unwrap().waiting.iter().map(|(_, p)| p.from_ms).collect();
+    assert_eq!(left, [6_000, 9_000], "the sound before 7000 is silent, so nothing of it comes back");
 }
 
 #[test]
@@ -125,7 +143,7 @@ fn pieces_cut_from_a_file_that_was_shortened_meanwhile_are_cut_again() {
     let w = words();
     w.resume("m", Path::new("/m"), None);
     let Task::Cut { epoch, .. } = w.next(&nothing_open()) else { panic!() };
-    w.while_deleting("m", || Ok((Some(1), ()))).unwrap();
+    w.while_deleting("m", || Ok((Some((1, u64::MAX)), ()))).unwrap();
     w.planned("m", epoch, Ok(vec![(Track::You, piece(5, 9))]));
     let Task::Cut { epoch, .. } = w.next(&nothing_open()) else { panic!("the old pieces were used") };
     w.planned("m", epoch, Ok(vec![]));
