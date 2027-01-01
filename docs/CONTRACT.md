@@ -166,6 +166,7 @@ Defaults: macOS hold `Fn`, hands-free `Fn+Space`, command `Fn+Ctrl`, paste last 
 
 `uttered --self-test` opens no window. It loads the native speech library, opens a database in a temporary folder, runs one clean-up, prints one line per check and exits 0, or 1 if any check failed. Installer builds run it.
 `UTTERED_FAKE_AUDIO=/path.wav` replaces the microphone. Debug builds and `--self-test` only.
+`UTTERED_FAKE_MEETING=/folder` replaces both sides of a meeting by `you.wav` and `them.wav` in that folder. `UTTERED_FAKE_MEETING_SPEED=4` plays them four times faster. Debug and test builds only.
 
 ## Rust crates
 

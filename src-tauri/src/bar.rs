@@ -17,6 +17,11 @@ const GAP: f64 = 12.0;
 const MIN: (f64, f64) = (80.0, 24.0);
 const MAX: (f64, f64) = (560.0, 360.0);
 
+/// What the page needs to make the bar small again.
+const MOMENT: Duration = Duration::from_millis(260);
+/// The page says for 10 seconds why a recording ended by itself.
+const SAYS_WHY: Duration = Duration::from_millis(10_500);
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
     pub x: i32,
@@ -31,6 +36,10 @@ pub enum News {
     /// A session is running or has something to show. `true` when one starts.
     Busy(bool),
     Idle,
+    /// A meeting is being recorded, so the bar stays whatever the settings say.
+    Meeting,
+    /// It is not any more. The bar may still say why for this long.
+    MeetingOver(Duration),
     /// Settings changed, or something else that may matter.
     Look,
 }
@@ -45,6 +54,21 @@ impl Bar {
             SessionState::Arming { .. } => News::Busy(true),
             _ => News::Busy(false),
         });
+    }
+
+    /// N2: while anything is recorded, its mark and Stop are on the screen.
+    /// `before` is the state until now. Most changes are only a clock that goes on.
+    pub fn on_meeting(&self, before: &MeetingState, now: &MeetingState) {
+        let busy = |s: &MeetingState| !matches!(s, MeetingState::Idle);
+        match (busy(before), busy(now)) {
+            (false, true) => self.tell(News::Meeting),
+            (true, false) => self.tell(News::MeetingOver(match before {
+                MeetingState::Finishing { ended: Some(Ended::Stopped), .. } => MOMENT,
+                MeetingState::Finishing { ended: Some(_), .. } => SAYS_WHY,
+                _ => MOMENT,
+            })),
+            _ => {}
+        }
     }
 
     pub fn refresh(&self) {
@@ -65,13 +89,13 @@ impl Bar {
     /// window, and most of that waits for the main thread. So nothing here may
     /// be shared through a lock: whoever held it would wait for the other.
     fn start(screen: impl Screen, rx: Receiver<News>) {
-        let mut owner = Owner { screen, size: (120.0, 40.0), placed: None, busy: false, rest_at: None };
+        let mut owner = Owner { screen, size: (120.0, 40.0), placed: None, busy: false, rest_at: None, meeting: false, over_at: None };
         std::thread::Builder::new()
             .name("bar".into())
             .spawn(move || loop {
                 // Once a second, to follow the person to another screen.
                 let mut wait = Duration::from_secs(1);
-                if let Some(t) = owner.rest_at {
+                for t in [owner.rest_at, owner.over_at].into_iter().flatten() {
                     wait = wait.min(t.saturating_duration_since(Instant::now()));
                 }
                 match rx.recv_timeout(wait) {
@@ -117,6 +141,9 @@ struct Owner<S> {
     /// When a finished session lets go of the bar: the page needs a moment to
     /// make it small again.
     rest_at: Option<Instant>,
+    /// A meeting is being recorded, or the bar still says why it ended.
+    meeting: bool,
+    over_at: Option<Instant>,
 }
 
 impl<S: Screen> Owner<S> {
@@ -131,7 +158,14 @@ impl<S: Screen> Owner<S> {
                     self.placed = None;
                 }
             }
-            News::Idle => self.rest_at = Some(Instant::now() + Duration::from_millis(260)),
+            News::Idle => self.rest_at = Some(Instant::now() + MOMENT),
+            News::Meeting => {
+                self.meeting = true;
+                self.over_at = None;
+                // On top of whatever came since.
+                self.placed = None;
+            }
+            News::MeetingOver(after) => self.over_at = Some(Instant::now() + after),
             News::Look => {}
         }
     }
@@ -141,7 +175,11 @@ impl<S: Screen> Owner<S> {
             self.rest_at = None;
             self.busy = false;
         }
-        if !self.busy && !self.screen.rests() {
+        if self.over_at.is_some_and(|t| t <= Instant::now()) {
+            self.over_at = None;
+            self.meeting = false;
+        }
+        if !self.busy && !self.meeting && !self.screen.rests() {
             if self.placed.take().is_some() {
                 self.screen.hide();
             }
@@ -477,6 +515,52 @@ mod tests {
         while let Some(did) = next(&seen) {
             assert_ne!(did, "hide");
         }
+    }
+
+    fn recording() -> MeetingState {
+        MeetingState::Recording {
+            note_id: "n".into(),
+            started_at: 0,
+            recorded_ms: 0,
+            paused: false,
+            dictating: false,
+            talking: Talking::default(),
+            warning: None,
+            ends_at: None,
+        }
+    }
+
+    /// N2, with the bar set to show only while dictating.
+    #[test]
+    fn stays_for_a_meeting_whatever_the_setting_says() {
+        let (bar, seen, _) = fake(false, 0);
+        bar.on_meeting(&MeetingState::Idle, &recording());
+        assert_eq!(next(&seen).as_deref(), Some("show 120x40"));
+        // A dictation comes and goes meanwhile.
+        bar.on_session(&SessionState::Arming { mode: Mode::Hold });
+        assert!(next(&seen).unwrap().starts_with("show"));
+        bar.on_session(&SessionState::Idle);
+        bar.on_meeting(&recording(), &recording());
+        assert_eq!(next(&seen), None, "it stays");
+        let last = MeetingState::Finishing { note_id: "n".into(), done: 0.5, ended: Some(Ended::Stopped) };
+        bar.on_meeting(&recording(), &last);
+        assert_eq!(next(&seen), None, "also for the last words");
+        bar.on_meeting(&last, &MeetingState::Idle);
+        assert_eq!(next(&seen).as_deref(), Some("hide"));
+    }
+
+    #[test]
+    fn leaves_time_to_say_why_a_meeting_ended() {
+        let (bar, seen, _) = fake(false, 0);
+        let last = MeetingState::Finishing { note_id: "n".into(), done: 1.0, ended: Some(Ended::Quiet) };
+        bar.on_meeting(&MeetingState::Idle, &recording());
+        assert!(next(&seen).unwrap().starts_with("show"));
+        bar.on_meeting(&last, &MeetingState::Idle);
+        assert_eq!(seen.recv_timeout(Duration::from_secs(3)).ok(), None, "still there");
+        // The next one begins before that time is over, and is not taken away by it.
+        bar.on_meeting(&MeetingState::Idle, &recording());
+        assert!(next(&seen).unwrap().starts_with("show"));
+        assert_eq!(seen.recv_timeout(Duration::from_secs(9)).ok(), None);
     }
 
     #[test]

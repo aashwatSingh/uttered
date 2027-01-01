@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "bar",
-  "description": "The floating bar: session control only.",
+  "description": "The floating bar: control of a dictation and of the recording of a meeting. It cannot read either.",
   "windows": [
     "bar"
   ],
@@ -18,6 +18,10 @@
     "allow-dismiss-notice",
     "allow-retry-history",
     "allow-copy-text",
+    "allow-get-meeting-state",
+    "allow-stop-meeting",
+    "allow-extend-meeting",
+    "allow-keep-recording",
     "allow-set-bar-size",
     "allow-set-bar-interactive"
   ]

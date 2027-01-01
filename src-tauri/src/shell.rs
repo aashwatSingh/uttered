@@ -16,6 +16,10 @@ pub struct Shell {
     /// The tray line that starts and stops a dictation. Only the main thread
     /// may lock this: changing a menu waits for that thread.
     pub toggle: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
+    /// The line that starts and stops the recording of a meeting. The same rule.
+    pub meeting_item: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
+    /// What was told last, because most news of a meeting is only its clock.
+    pub meeting: Mutex<MeetingState>,
 }
 
 impl Shell {
@@ -100,6 +104,26 @@ impl Ui for Windows {
     }
     fn partial(&self, text: &str) {
         emit(&self.app, "partial", Partial { text: text.into() });
+    }
+    fn meeting(&self, state: &MeetingState) {
+        emit(&self.app, "meeting", state);
+        if let Some(shell) = self.shell.get() {
+            let before = std::mem::replace(&mut *shell.meeting.lock(), state.clone());
+            shell.bar.on_meeting(&before, state);
+            tray::on_meeting(shell, &before, state);
+        }
+    }
+    fn meeting_level(&self, level: &MeetingLevel) {
+        emit(&self.app, "meetingLevel", level);
+    }
+    fn meeting_lines(&self, lines: &MeetingLines) {
+        emit(&self.app, "meetingLines", lines);
+    }
+    fn meetings_changed(&self) {
+        emit(&self.app, "meetingsChanged", ());
+    }
+    fn notes_changed(&self) {
+        emit(&self.app, "notesChanged", ());
     }
     fn history_changed(&self) {
         emit(&self.app, "historyChanged", ());

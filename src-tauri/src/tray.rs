@@ -70,6 +70,60 @@ pub fn on_session(shell: &Arc<Shell>, state: &SessionState) {
     });
 }
 
+/// The recording can be seen and stopped from here too (N2).
+pub fn on_meeting(shell: &Arc<Shell>, before: &MeetingState, now: &MeetingState) {
+    // Most of this is the clock, which the tray does not show.
+    if is_recording(before) == is_recording(now) {
+        return;
+    }
+    let theirs = shell.clone();
+    let _ = shell.app.run_on_main_thread(move || show_meeting(&theirs));
+}
+
+/// On the main thread, and from what is true by then: news can overtake each other.
+fn show_meeting(shell: &Shell) {
+    let on = is_recording(&shell.meeting.lock());
+    if let Some(item) = shell.meeting_item.lock().as_ref() {
+        let _ = item.set_text(meeting_text(on));
+    }
+    let Some(tray) = shell.app.tray_by_id(ID) else { return };
+    let _ = tray.set_tooltip(Some(if on { "Uttered is recording a meeting" } else { "Uttered" }));
+    if let Some(icon) = shell.app.default_window_icon() {
+        let icon = if on { with_mark(icon.rgba(), icon.width(), icon.height()) } else { icon.clone().to_owned() };
+        let _ = tray.set_icon(Some(icon));
+    }
+}
+
+fn is_recording(s: &MeetingState) -> bool {
+    matches!(s, MeetingState::Starting { .. } | MeetingState::Recording { .. })
+}
+
+fn meeting_text(on: bool) -> &'static str {
+    if on { "Stop recording the meeting" } else { "Record a meeting" }
+}
+
+/// The icon with the gold dot of the bar in its corner, in a ring that sets it off.
+fn with_mark(rgba: &[u8], width: u32, height: u32) -> tauri::image::Image<'static> {
+    const GOLD: [f32; 3] = [237.0, 196.0, 92.0];
+    const RING: [f32; 3] = [20.0, 20.0, 20.0];
+    let mut out = rgba.to_vec();
+    let side = width.min(height) as f32;
+    let (dot, ring) = (side * 0.24, side * 0.31);
+    let (cx, cy) = (width as f32 - ring, height as f32 - ring);
+    for (i, px) in out.chunks_exact_mut(4).enumerate() {
+        let (x, y) = ((i as u32 % width) as f32 + 0.5, (i as u32 / width) as f32 + 0.5);
+        let far = (x - cx).hypot(y - cy);
+        let cover = (ring - far + 0.5).clamp(0.0, 1.0);
+        let gold = (dot - far + 0.5).clamp(0.0, 1.0);
+        for c in 0..3 {
+            let mark = RING[c] + (GOLD[c] - RING[c]) * gold;
+            px[c] = (f32::from(px[c]) * (1.0 - cover) + mark * cover).round() as u8;
+        }
+        px[3] = px[3].max((cover * 255.0).round() as u8);
+    }
+    tauri::image::Image::new_owned(out, width, height)
+}
+
 fn toggle_text(state: &SessionState) -> &'static str {
     match state {
         SessionState::Arming { .. } | SessionState::Listening { .. } => "Stop dictating",
@@ -106,11 +160,15 @@ fn build_menu(shell: &Arc<Shell>, microphones: Vec<uttered_engine::Microphone>) 
 
     let toggle = item("toggle", toggle_text(&shell.core.session().state()))?;
     *shell.toggle.lock() = Some(toggle.clone());
+    let meeting = item("meeting", meeting_text(is_recording(&shell.meeting.lock())))?;
+    *shell.meeting_item.lock() = Some(meeting.clone());
     Menu::with_items(
         app,
         &[
             &toggle,
             &item("paste", "Paste last")?,
+            &line()?,
+            &meeting,
             &line()?,
             &Submenu::with_items(app, "Microphone", true, &mics)?,
             &Submenu::with_items(app, "Language", true, &languages)?,
@@ -140,6 +198,7 @@ fn on_click(app: &AppHandle, id: &str) {
                 session.send(Event::Press(Slot::PasteLast));
             });
         }
+        "meeting" => toggle_meeting(shell),
         "open" => show_main(app, None),
         "settings" => show_main(app, Some("settings")),
         "updates" => {
@@ -151,8 +210,13 @@ fn on_click(app: &AppHandle, id: &str) {
             });
         }
         "quit" => {
-            shell.core.shut_down();
-            app.exit(0);
+            // A meeting that is being recorded takes up to 6 seconds to close
+            // its files. Windows calls a program that answers nobody that long broken.
+            let app = app.clone();
+            std::thread::spawn(move || {
+                shell.core.shut_down();
+                app.exit(0);
+            });
         }
         other => {
             let patch = if let Some(mic) = other.strip_prefix("mic:") {
@@ -170,6 +234,31 @@ fn on_click(app: &AppHandle, id: &str) {
     }
 }
 
+fn toggle_meeting(shell: Arc<Shell>) {
+    if is_recording(&shell.meeting.lock()) {
+        return shell.core.stop_meeting();
+    }
+    // The page says what a recording means for the others, and starts nothing by itself.
+    const EXPLAIN: &str = "notes/record";
+    if !shell.core.settings().meetings.told {
+        return show_main(&shell.app, Some(EXPLAIN));
+    }
+    // Opening the devices takes a moment, and this is the main thread.
+    std::thread::spawn(move || {
+        let page = match shell.core.start_meeting(None) {
+            Ok(note) => format!("notes/{note}"),
+            Err(e) if e.code == "cancelled" => return,
+            Err(e) => {
+                log::warn!("meeting: {}", e.code);
+                // The page can say what is wrong when it is tried again there.
+                EXPLAIN.into()
+            }
+        };
+        let app = shell.app.clone();
+        let _ = shell.app.run_on_main_thread(move || show_main(&app, Some(&page)));
+    });
+}
+
 /// Languages the speech models know, by their own names.
 fn language_name(code: &str) -> String {
     const NAMES: &[(&str, &str)] = &[
@@ -182,4 +271,37 @@ fn language_name(code: &str) -> String {
     ];
     let base = code.split('-').next().unwrap_or(code);
     NAMES.iter().find(|(c, _)| *c == base).map_or_else(|| code.to_string(), |(_, n)| n.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mark_is_gold_in_one_corner_and_the_rest_stays() {
+        for side in [16u32, 32, 128] {
+            let plain: Vec<u8> = (0..side * side).flat_map(|i| [(i % 251) as u8, 90, 200, if i % 3 == 0 { 0 } else { 255 }]).collect();
+            let marked = with_mark(&plain, side, side);
+            assert_eq!((marked.width(), marked.height()), (side, side));
+            let at = |rgba: &[u8], x: u32, y: u32| -> [u8; 4] {
+                let i = ((y * side + x) * 4) as usize;
+                rgba[i..i + 4].try_into().unwrap()
+            };
+            let middle = side - (side as f32 * 0.31) as u32 - 1;
+            assert_eq!(at(marked.rgba(), middle, middle), [237, 196, 92, 255], "{side}");
+            for (x, y) in [(0, 0), (side - 1, 0), (0, side - 1), (side / 3, side / 3)] {
+                assert_eq!(at(marked.rgba(), x, y), at(&plain, x, y), "{side}: {x},{y}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_tray_offers_stop_from_the_first_moment_to_the_last() {
+        let note_id = || "n".to_string();
+        assert!(is_recording(&MeetingState::Starting { note_id: note_id() }));
+        for s in [MeetingState::Idle, MeetingState::Finishing { note_id: note_id(), done: 0.0, ended: None }] {
+            assert!(!is_recording(&s));
+        }
+        assert_ne!(meeting_text(true), meeting_text(false));
+    }
 }

@@ -17,7 +17,8 @@ use tauri::{AppHandle, DeviceEventFilter, Listener, Manager, RunEvent, WebviewUr
 use tauri_plugin_autostart::ManagerExt;
 use uttered_core::app::{Core, Options, Paths};
 use uttered_core::logfile::LogFile;
-use uttered_core::model::{Settings, Theme};
+use uttered_core::meeting::Pretend;
+use uttered_core::model::{MeetingState, Settings, Theme};
 use uttered_core::{permissions, update};
 use uttered_engine::{AudioSource, WavSource};
 
@@ -77,6 +78,22 @@ pub fn run() -> ExitCode {
             commands::list_notes,
             commands::save_note,
             commands::delete_note,
+            commands::get_meeting_state,
+            commands::start_meeting,
+            commands::pause_meeting,
+            commands::resume_meeting,
+            commands::stop_meeting,
+            commands::extend_meeting,
+            commands::keep_recording,
+            commands::discard_meeting,
+            commands::list_meetings,
+            commands::get_meeting,
+            commands::get_meeting_lines,
+            commands::delete_meeting_lines,
+            commands::write_meeting,
+            commands::save_written,
+            commands::delete_meeting_audio,
+            commands::copy_meeting,
             commands::import_words,
             commands::export_data,
             commands::preview_cleanup,
@@ -134,6 +151,15 @@ fn fake_audio() -> Option<Box<dyn AudioSource>> {
     }
 }
 
+/// In test builds, `you.wav` and `them.wav` in the folder named by
+/// `UTTERED_FAKE_MEETING` are recorded instead of the microphone and what the
+/// computer plays, `UTTERED_FAKE_MEETING_SPEED` times faster than life.
+fn fake_meeting() -> Option<Pretend> {
+    let folder = PathBuf::from(std::env::var_os("UTTERED_FAKE_MEETING").filter(|_| TEST_BUILD)?);
+    let speed = std::env::var("UTTERED_FAKE_MEETING_SPEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0);
+    Some(Pretend { you: folder.join("you.wav"), them: folder.join("them.wav"), speed })
+}
+
 fn setup(app: &AppHandle, slot: Arc<OnceLock<Arc<Shell>>>) -> Result<(), Box<dyn std::error::Error>> {
     let paths = Paths::in_folder(&data_folder(app)?);
     paths.create()?;
@@ -147,8 +173,16 @@ fn setup(app: &AppHandle, slot: Arc<OnceLock<Arc<Shell>>>) -> Result<(), Box<dyn
         keyboard: true,
     };
     let core = Core::start(paths, ui, options)?;
+    core.pretend_meetings(fake_meeting());
     let (bar, news) = bar::Bar::new();
-    let shell = Arc::new(Shell { app: app.clone(), core, bar, toggle: Default::default() });
+    let shell = Arc::new(Shell {
+        app: app.clone(),
+        core,
+        bar,
+        toggle: Default::default(),
+        meeting_item: Default::default(),
+        meeting: parking_lot::Mutex::new(MeetingState::Idle),
+    });
     // The pages call commands as soon as they load, which need the shell.
     app.manage(shell.clone());
     let _ = slot.set(shell.clone());

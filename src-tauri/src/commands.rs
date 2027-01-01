@@ -266,7 +266,91 @@ pub fn save_note(app: App<'_>, note: Note) -> Result<Vec<Note>> {
 
 #[tauri::command(async)]
 pub fn delete_note(app: App<'_>, id: String) -> Result<Vec<Note>> {
-    app.changed("notesChanged", app.core.store_or_error()?.delete_note(&id))
+    // Through the core: a meeting that is being recorded into it has to stop first.
+    app.changed("notesChanged", app.core.delete_note(&id))
+}
+
+// --- meetings -----------------------------------------------------------
+
+#[tauri::command(async)]
+pub fn get_meeting_state(app: App<'_>) -> MeetingState {
+    app.core.meeting_state()
+}
+
+#[tauri::command(async)]
+pub fn start_meeting(app: App<'_>, note_id: Option<String>) -> Result<String> {
+    app.core.start_meeting(note_id.as_deref())
+}
+
+#[tauri::command(async)]
+pub fn pause_meeting(app: App<'_>) {
+    app.core.pause_meeting();
+}
+
+#[tauri::command(async)]
+pub fn resume_meeting(app: App<'_>) {
+    app.core.resume_meeting();
+}
+
+#[tauri::command(async)]
+pub fn stop_meeting(app: App<'_>) {
+    app.core.stop_meeting();
+}
+
+#[tauri::command(async)]
+pub fn extend_meeting(app: App<'_>) -> Result<()> {
+    app.core.extend_meeting()
+}
+
+#[tauri::command(async)]
+pub fn keep_recording(app: App<'_>) {
+    app.core.keep_recording();
+}
+
+#[tauri::command(async)]
+pub fn discard_meeting(app: App<'_>, note_id: String) -> Result<()> {
+    app.core.discard_meeting(&note_id)
+}
+
+#[tauri::command(async)]
+pub fn list_meetings(app: App<'_>) -> Result<Vec<Meeting>> {
+    app.core.list_meetings()
+}
+
+#[tauri::command(async)]
+pub fn get_meeting(app: App<'_>, note_id: String) -> Result<Option<Meeting>> {
+    app.core.get_meeting(&note_id)
+}
+
+#[tauri::command(async)]
+pub fn get_meeting_lines(app: App<'_>, note_id: String, after: i64) -> Result<Vec<Line>> {
+    app.core.get_meeting_lines(&note_id, after)
+}
+
+#[tauri::command(async)]
+pub fn delete_meeting_lines(app: App<'_>, note_id: String, from: i64, to: Option<i64>) -> Result<Meeting> {
+    app.core.delete_meeting_lines(&note_id, from, to)
+}
+
+#[tauri::command(async)]
+pub fn write_meeting(app: App<'_>, note_id: String) -> Result<()> {
+    app.core.write_meeting(&note_id)
+}
+
+#[tauri::command(async)]
+pub fn save_written(app: App<'_>, note_id: String, written: Written) -> Result<Meeting> {
+    app.core.save_written(&note_id, written)
+}
+
+#[tauri::command(async)]
+pub fn delete_meeting_audio(app: App<'_>, note_id: String) -> Result<Meeting> {
+    app.core.delete_meeting_audio(&note_id)
+}
+
+#[tauri::command(async)]
+pub fn copy_meeting(app: App<'_>, note_id: String, what: MeetingPart) -> Result<()> {
+    let text = app.core.meeting_markdown(&note_id, what)?;
+    copy_text(app, text)
 }
 
 // --- the rest -----------------------------------------------------------
