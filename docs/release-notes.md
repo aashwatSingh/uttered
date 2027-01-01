@@ -49,7 +49,7 @@ Every version is tested on real Windows with recorded speech, real key presses a
 
 - Real microphones, Bluetooth headsets included
 - Meetings in real Teams, Zoom or Google Meet calls, with headsets or loudspeakers, and on battery
-- Meetings longer than 40 minutes in one go
+- Long meetings on a real laptop. Two hours in one go were tried with recorded calls, on a server
 - Remote Desktop, and several screens at different zoom levels
 - Pausing music in real players while you dictate
 - Real people's accents and rooms, beyond recorded samples

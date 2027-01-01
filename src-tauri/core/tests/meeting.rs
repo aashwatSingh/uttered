@@ -1296,6 +1296,7 @@ fn a_real_model_writes_down_both_sides() {
 /// Two hours and more in one go, until the limit ends it. Run by hand:
 /// `UTTERED_TEST_MODEL=<folder of parakeet-v2> UTTERED_LONG_MEETING=<folder with you.wav and them.wav>
 /// cargo test --release -p uttered-core --test meeting -- --ignored --nocapture long_meeting`
+/// `UTTERED_LONG_STOP=<minutes>` presses Stop earlier, for a quick look.
 #[test]
 #[ignore]
 fn a_long_meeting_ends_at_its_limit_with_every_word() {
@@ -1318,6 +1319,8 @@ fn a_long_meeting_ends_at_its_limit_with_every_word() {
         let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
         status.lines().find_map(|l| l.strip_prefix("VmRSS:")?.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()).map_or(0, |kb| kb / 1024)
     };
+    let stop = std::env::var("UTTERED_LONG_STOP").ok().and_then(|s| s.parse::<u64>().ok());
+    let wanted = stop.map_or(7_200_000, |minutes| minutes * 60_000);
     let id = core.start_meeting(None).unwrap();
     let began = Instant::now();
     let mut next = 0;
@@ -1330,6 +1333,9 @@ fn a_long_meeting_ends_at_its_limit_with_every_word() {
             println!("{:>3} min: {} lines, {} s behind, {} MB, {warning:?}", recorded_ms / 60_000, lines.len(), recorded_ms.saturating_sub(last) / 1000, memory());
             next += 600_000;
         }
+        if stop.is_some() && recorded_ms >= wanted {
+            core.stop_meeting();
+        }
         std::thread::sleep(Duration::from_millis(200));
     }
     println!("ended after {} s", began.elapsed().as_secs());
@@ -1338,20 +1344,24 @@ fn a_long_meeting_ends_at_its_limit_with_every_word() {
         assert!(ended.elapsed() < Duration::from_secs(1800), "{:?}", core.get_meeting(&id));
         std::thread::sleep(Duration::from_millis(200));
     }
+    // The files go right after the last word is saved. That many take a moment.
+    let folder = dir.path().join("data/meetings").join(&id);
+    let ready = Instant::now();
+    until("the sound is gone", || !folder.exists());
+    println!("the sound is gone {} ms after that", ready.elapsed().as_millis());
     let m = core.get_meeting(&id).unwrap().unwrap();
     let lines = core.get_meeting_lines(&id, 0).unwrap();
-    let folder = dir.path().join("data/meetings").join(&id);
     println!("ready {} s after that: {} ms, {:?}, {} lines, missing {:?}, {} MB", ended.elapsed().as_secs(), m.duration_ms, m.ended, lines.len(), m.missing, memory());
-    assert_eq!(m.ended, Some(Ended::Limit));
-    assert!(m.missing.is_empty() && !m.has_audio && !folder.exists());
-    assert!((7_195_000..7_210_000).contains(&m.duration_ms), "{}", m.duration_ms);
+    assert_eq!(m.ended, Some(if stop.is_some() { Ended::Stopped } else { Ended::Limit }));
+    assert!(m.missing.is_empty() && !m.has_audio, "{m:?}");
+    assert!((m.duration_ms as u64).abs_diff(wanted) < 10_000, "{}", m.duration_ms);
     for side in [LineSide::You, LineSide::Them] {
         // They take turns, a minute for both: no hole may be longer than that.
         let mut times: Vec<(i64, i64)> = lines.iter().filter(|l| l.side == side).map(|l| (l.start_ms, l.end_ms)).collect();
         times.sort();
         let hole = times.windows(2).map(|w| w[1].0 - w[0].1).max().unwrap();
         println!("{side:?}: {} lines, longest hole {} s, last at {} s", times.len(), hole / 1000, times.last().unwrap().1 / 1000);
-        assert!(hole < 60_000 && times.last().unwrap().1 > 7_120_000);
+        assert!(hole < 60_000 && times.last().unwrap().1 as u64 + 80_000 > wanted);
     }
 }
 

@@ -85,6 +85,7 @@ name the rules below by their number.
 | What | Measured |
 |---|---|
 | Words wrong on a real 39 minute meeting (AMI ES2004b, Parakeet v2) | 6.7% for "you", 13.7% for "them" |
+| Two hours in one go (recorded calls, Parakeet v2, Linux server, four times life speed) | 1,222 lines, nothing missing, 10 to 25 s behind, memory level after 40 minutes, ended by its limit |
 | Dictation while a meeting records (Windows, small model, median) | 99 ms, and 97 ms without a meeting |
 | Summary of the same 39 minute meeting (Gemma 4 E4B) | 4 points: 2 right, 1 fair, 1 doubtful. It missed real decisions |
 | Time to write that summary (server, 3 threads) | 15 minutes; about 3 for a call of 1 or 2 minutes |
@@ -102,7 +103,7 @@ with it.
 
 Not tried yet: real Teams, Zoom or Google Meet calls, Bluetooth headsets, real loudspeakers
 (the echo rule was worked out on mixed recordings), a real sleep, running on battery, and
-recordings longer than 40 minutes in one go.
+a long meeting on a laptop.
 
 ## Later
 
