@@ -54,6 +54,10 @@ jobs:
         with:
           shared-key: meeting-sound
           cache-on-failure: true
+      # The cache keeps cargo's note that the speech library's build script ran, but not
+      # what the script unpacked into target/. Without this a changed build cannot find it.
+      - name: Speech library unpacked again
+        run: cargo clean -p sherpa-onnx-sys && cargo clean -p sherpa-onnx-sys --release
       - uses: ./.github/actions/speech-library
       - name: A small speech model
         shell: bash
@@ -87,6 +91,10 @@ jobs:
         with:
           shared-key: meeting-sound-${{ matrix.os }}
           cache-on-failure: true
+      # The cache keeps cargo's note that the speech library's build script ran, but not
+      # what the script unpacked into target/. Without this a changed build cannot find it.
+      - name: Speech library unpacked again
+        run: cargo clean -p sherpa-onnx-sys && cargo clean -p sherpa-onnx-sys --release
       - uses: ./.github/actions/speech-library
       - shell: bash
         run: cargo test -p uttered-engine --lib

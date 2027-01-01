@@ -58,6 +58,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
+      # The cache keeps cargo's note that the speech library's build script ran, but not
+      # what the script unpacked into target/. Without this a changed build cannot find it.
+      - name: Speech library unpacked again
+        run: cargo clean -p sherpa-onnx-sys && cargo clean -p sherpa-onnx-sys --release
 
       # The front end is built first: Tauri reads its output when src-tauri is compiled.
       - name: Install front end packages
