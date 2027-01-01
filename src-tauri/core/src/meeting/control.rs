@@ -21,7 +21,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use uttered_engine::{
-    free_space, Blanker, MeetingClock, Side as Which, Track, TrackConfig, TrackEvent, TrackEvents, TrackSource,
+    free_space, Blanker, MeetingClock, Side as Which, Track, TrackConfig, TrackEvent, TrackEvents, TrackSource, WallClock,
 };
 
 /// How often the meters move while a meeting is recorded.
@@ -148,7 +148,8 @@ pub(super) struct Control {
     /// Something is or is about to be recorded, for those who make sounds.
     recording: Arc<AtomicBool>,
     machine: Machine,
-    origin: Instant,
+    /// Goes on while the computer sleeps, also in a pause.
+    origin: WallClock,
     tracks: Option<Tracks>,
     folder: PathBuf,
     /// Who waits for the start.
@@ -168,7 +169,7 @@ impl Control {
             to,
             recording,
             machine: Machine::default(),
-            origin: Instant::now(),
+            origin: WallClock::start(),
             tracks: None,
             folder: PathBuf::new(),
             starting: None,
@@ -196,7 +197,7 @@ impl Control {
 
     fn now(&self) -> Now {
         Now {
-            ms: self.origin.elapsed().as_millis() as u64,
+            ms: self.origin.passed().as_millis() as u64,
             unix: unix_ms(),
             at: self.tracks.as_ref().map_or(0, |t| t.clock.now_ms()),
         }

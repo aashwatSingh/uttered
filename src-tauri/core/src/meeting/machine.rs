@@ -20,7 +20,8 @@ pub const QUIET_ASK: u64 = 10 * MINUTE;
 pub const QUIET_STOP: u64 = 15 * MINUTE;
 /// The other program has let go of the microphone for this long (N8).
 pub const CALL_GONE: u64 = 20 * SECOND;
-/// Time to answer "Call over?".
+/// Time to answer "Call over?", and how long the other side has to be silent: a
+/// listener's call program may let go of the microphone in the middle of a talk.
 pub const CALL_STOP: u64 = 2 * MINUTE;
 /// A longer sleep ends the meeting (N9).
 pub const LONG_SLEEP: u64 = 5 * MINUTE;
@@ -134,7 +135,7 @@ enum Other {
     Recording,
     /// It let go of the microphone at this moment.
     Gone(u64),
-    /// "Call over?" It stops at this moment.
+    /// "Call over?" It does not stop before this moment.
     Asked(u64),
 }
 
@@ -200,6 +201,15 @@ impl Run {
         self.lost[index(side)].is_some_and(|at| self.now.at >= at + LOST_FOR)
     }
 
+    /// In how many milliseconds it ends because the call is over, if the other
+    /// side stays as silent as it is. `None` while it talks.
+    fn call_ends_in(&self) -> Option<u64> {
+        let Other::Asked(until) = self.other else { return None };
+        let silent = self.them.last_speech.map_or(u64::MAX, |spoke| self.now.at.saturating_sub(spoke));
+        let left = until.saturating_sub(self.now.ms).max(CALL_STOP.saturating_sub(silent));
+        (!self.them.talking).then_some(left)
+    }
+
     /// Why it has to stop now.
     fn over(&self) -> Option<Ended> {
         if self.free.is_some_and(|f| f <= DISK_FULL) {
@@ -211,31 +221,41 @@ impl Run {
         if self.paused {
             return None;
         }
-        if matches!(self.other, Other::Asked(until) if self.now.ms >= until) {
+        if self.call_ends_in() == Some(0) {
             return Some(Ended::CallOver);
         }
         (self.now.at >= self.quiet_since() + QUIET_STOP).then_some(Ended::Quiet)
     }
 
-    /// What to tell, the most urgent first, and in how many milliseconds it
-    /// stops by itself. Questions come before facts, because they run out.
-    fn warning(&self) -> Option<(MeetingWarning, Option<u64>)> {
+    /// In how many milliseconds it stops by itself, for whatever reason comes
+    /// first, if that is near.
+    fn ends_in(&self) -> Option<u64> {
+        if self.paused {
+            return None;
+        }
+        let quiet = self.now.at.saturating_sub(self.quiet_since());
+        let quiet = (quiet >= QUIET_ASK).then(|| QUIET_STOP.saturating_sub(quiet));
+        let limit = Some(self.limit.saturating_sub(self.now.at)).filter(|left| *left <= NEAR_LIMIT);
+        [self.call_ends_in(), quiet, limit].into_iter().flatten().min()
+    }
+
+    /// What to tell, the most urgent first. Questions come before facts, because
+    /// they run out.
+    fn warning(&self) -> Option<MeetingWarning> {
         use MeetingWarning::*;
         if !self.paused {
-            if let Other::Asked(until) = self.other {
-                return Some((CallOver, Some(until.saturating_sub(self.now.ms))));
+            if matches!(self.other, Other::Asked(_)) {
+                return Some(CallOver);
             }
-            let quiet = self.now.at.saturating_sub(self.quiet_since());
-            if quiet >= QUIET_ASK {
-                return Some((NobodyTalking, Some(QUIET_STOP.saturating_sub(quiet))));
+            if self.now.at >= self.quiet_since() + QUIET_ASK {
+                return Some(NobodyTalking);
             }
         }
-        let left = self.limit.saturating_sub(self.now.at);
-        if left <= NEAR_LIMIT {
-            return Some((NearLimit, (!self.paused).then_some(left)));
+        if self.now.at + NEAR_LIMIT >= self.limit {
+            return Some(NearLimit);
         }
         if self.free.is_some_and(|f| f < DISK_LOW) {
-            return Some((DiskLow, None));
+            return Some(DiskLow);
         }
         if self.paused {
             return None;
@@ -244,24 +264,17 @@ impl Run {
             let ear = if side == Side::You { &self.you } else { &self.them };
             !ear.heard && self.now.at >= NO_SIGNAL && self.lost[index(side)].is_none()
         };
-        let warning = if self.is_lost(Side::You) {
-            YouLost
-        } else if self.is_lost(Side::Them) {
-            ThemLost
-        } else if silent(Side::You) {
-            YouSilent
-        } else if silent(Side::Them) {
-            ThemSilent
-        } else if self.behind {
-            Behind
-        } else {
-            return None;
-        };
-        Some((warning, None))
+        let all = [
+            (self.is_lost(Side::You), YouLost),
+            (self.is_lost(Side::Them), ThemLost),
+            (silent(Side::You), YouSilent),
+            (silent(Side::Them), ThemSilent),
+            (self.behind, Behind),
+        ];
+        all.into_iter().find(|(is_so, _)| *is_so).map(|(_, warning)| warning)
     }
 
     fn state(&self) -> MeetingState {
-        let (warning, left) = self.warning().unzip();
         MeetingState::Recording {
             note_id: self.note.clone(),
             started_at: self.started,
@@ -270,8 +283,8 @@ impl Run {
             paused: self.paused,
             dictating: self.dictating.is_some(),
             talking: Talking { you: self.you.talking && !self.paused, them: self.them.talking && !self.paused },
-            warning,
-            ends_at: left.flatten().map(|left| (self.now.unix + left) / SECOND * SECOND),
+            warning: self.warning(),
+            ends_at: self.ends_in().map(|left| (self.now.unix + left) / SECOND * SECOND),
         }
     }
 

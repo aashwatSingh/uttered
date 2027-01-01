@@ -270,6 +270,48 @@ fn the_end_of_a_call_asks_and_then_stops() {
     assert_eq!(r.ended().unwrap().1, Ended::CallOver);
 }
 
+/// A listener joins without a microphone, or the call program lets go of it
+/// when it is muted. The talk goes on.
+#[test]
+fn a_call_is_not_over_while_the_other_side_talks() {
+    let mut r = Room::recording(2);
+    (r.you, r.them) = (QUIET, SPEAKS);
+    r.send(Event::OthersRecord(true));
+    r.pass(MINUTE);
+    r.send(Event::OthersRecord(false));
+    r.pass(CALL_GONE);
+    assert_eq!((r.warning(), r.left()), (Some(W::CallOver), None), "it asks, and says no time that is not true");
+    r.pass(20 * MINUTE);
+    assert!(r.ended().is_none() && r.warning() == Some(W::CallOver));
+    r.them.talking = false;
+    r.pass(1_000);
+    assert_eq!(r.left(), Some(119));
+    r.pass(MINUTE);
+    assert_eq!(r.left(), Some(59));
+    r.them.talking = true;
+    r.pass(5_000);
+    assert_eq!(r.left(), None);
+    r.them.talking = false;
+    r.pass(CALL_STOP - 1_000);
+    assert!(r.ended().is_none());
+    r.pass(1_000);
+    assert_eq!(r.ended().unwrap().1, Ended::CallOver);
+}
+
+/// The time that is shown is the time it stops, whatever for.
+#[test]
+fn the_time_shown_is_that_of_the_first_reason() {
+    let mut r = Room::recording(1);
+    (r.you, r.them) = (QUIET, SPEAKS);
+    r.pass(HOUR - MINUTE - CALL_GONE);
+    r.send(Event::OthersRecord(true));
+    r.send(Event::OthersRecord(false));
+    r.pass(CALL_GONE);
+    assert_eq!((r.warning(), r.left()), (Some(W::CallOver), Some(60)), "the longest recording ends first");
+    r.pass(MINUTE);
+    assert_eq!(r.ended().unwrap().1, Ended::Limit);
+}
+
 /// A call that runs before the recording starts counts too: nobody presses the
 /// button before the call.
 #[test]
