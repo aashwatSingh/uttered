@@ -259,11 +259,13 @@ export type MeetingWarning =
   | "youLost"
   | "themLost"
   | "diskLow"
-  | "diskFull"
   | "nobodyTalking"
   | "callOver"
   | "nearLimit"
   | "behind";
+
+/** Why a recording ended. */
+export type MeetingEnd = "stopped" | "limit" | "quiet" | "callOver" | "asleep" | "diskFull" | "cutOff";
 
 export type MeetingState =
   | { kind: "idle" }
@@ -282,7 +284,7 @@ export type MeetingState =
       endsAt: number | null;
     }
   /** The last words. `done` goes from 0 to 1. */
-  | { kind: "finishing"; noteId: string; done: number };
+  | { kind: "finishing"; noteId: string; done: number; ended: MeetingEnd };
 
 export type Recording = Extract<MeetingState, { kind: "recording" }>;
 
@@ -300,8 +302,8 @@ export interface Meeting {
   writtenBy: string | null;
   /** The person changed the summary. */
   edited: boolean;
-  /** The recording was cut off before anyone pressed Stop. */
-  interrupted: boolean;
+  /** Null while it is being recorded. */
+  ended: MeetingEnd | null;
   /** The microphone hears the loudspeakers, so what they said is heard twice. */
   speakers: boolean;
   missing: { side: Side; fromMs: number; toMs: number }[];

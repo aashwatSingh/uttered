@@ -69,3 +69,30 @@ export const MoonIcon = () => (
     <path d="M13.4 9.6A5.8 5.8 0 1 1 6.4 2.6a4.7 4.7 0 0 0 7 7z" fill="currentColor" stroke="none" />
   </Icon>
 );
+export const PauseIcon = () => (
+  <Icon>
+    <path d="M5.75 4.25v7.5M10.25 4.25v7.5" strokeWidth="2" />
+  </Icon>
+);
+/** Two people talking: a meeting. */
+export const MeetingIcon = () => (
+  <Icon>
+    <path d="M6.9 9.6H4.6L2.2 11.4V4.2A1.4 1.4 0 0 1 3.6 2.8h5.2a1.4 1.4 0 0 1 1.4 1.4v1" />
+    <path d="M7.4 8.1a1.2 1.2 0 0 1 1.2-1.2h4a1.2 1.2 0 0 1 1.2 1.2v5.4l-2-1.6H8.6a1.2 1.2 0 0 1-1.2-1.2z" />
+  </Icon>
+);
+export const EditIcon = () => (
+  <Icon>
+    <path d="M3 13l.7-3L10.8 2.9a1.2 1.2 0 0 1 1.7 0l.6.6a1.2 1.2 0 0 1 0 1.7L6 12.3z" />
+  </Icon>
+);
+export const DownIcon = () => (
+  <Icon>
+    <path d="M8 3v10M4 9l4 4 4-4" />
+  </Icon>
+);
+export const TrashIcon = () => (
+  <Icon>
+    <path d="M3 4.5h10M6.25 4.5V3h3.5v1.5M4.25 4.5l.6 8.5h6.3l.6-8.5M6.75 7v3.75M9.25 7v3.75" />
+  </Icon>
+);

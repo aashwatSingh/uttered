@@ -30,7 +30,7 @@ export function timeLeft(p: Pick<DownloadProgress, "receivedBytes" | "totalBytes
   return "over an hour left";
 }
 
-export function downloadText(p: DownloadProgress | undefined, model: ModelInfo): string {
+export function downloadText(p: DownloadProgress | undefined, model: Pick<ModelInfo, "downloadBytes">): string {
   if (p?.phase === "verifying") return "Checking that it arrived in one piece";
   if (p?.phase === "unpacking") return "Unpacking";
   const received = p?.receivedBytes ?? 0;

@@ -1,22 +1,32 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, errorMessage } from "../lib/api";
-import { useApp, useDelayed, useResource } from "../lib/store";
-import { ago, plural, wordCount } from "../lib/format";
-import { NoteSaver, noteName, sortNotes, type SaveState } from "../lib/noteSaver";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "../lib/api";
+import { useResource } from "../lib/store";
+import { ago } from "../lib/format";
+import { noteName, sortNotes } from "../lib/noteSaver";
 import { go, useRoute } from "../lib/route";
-import { toast } from "../lib/toast";
-import { deleteWithUndo, useHidden } from "../lib/undo";
+import { useHidden } from "../lib/undo";
 import type { Note } from "../lib/types";
+import { liveNote, useMeetings, useMeetingState } from "../meeting/data";
+import { RecordedClock } from "../meeting/Live";
+import { useRecord } from "../meeting/Start";
+import { stageOf } from "../meeting/words";
 import { Button, Ghosts, Problem } from "../ui/controls";
 import { Glide, useWay } from "../ui/Glide";
-import { BackIcon, MicIcon, PinIcon, PlusIcon, StopIcon } from "../ui/Icons";
+import { MeetingIcon, PinIcon, PlusIcon } from "../ui/Icons";
+import { Editor } from "./Editor";
 
 const fresh = (): Note => ({ id: "", title: "", body: "", updatedAt: Date.now(), pinned: false });
 
 export function Notes() {
   const notes = useResource("notes", api.listNotes, "notesChanged");
   const isHidden = useHidden("notes");
-  const { part } = useRoute();
+  const meetings = useMeetings();
+  const recording = useMeetingState(liveNote);
+  const paused = useMeetingState((s) => s.kind === "recording" && s.paused);
+  const route = useRoute();
+  // The tray asks for "record" when the person has not read yet what a recording means.
+  const asked = route.part === "record";
+  const part = asked ? null : route.part;
   const list = sortNotes((notes.data ?? []).filter((n) => !isHidden(n.id)));
   // On a wide window the newest note is open from the start. On a narrow one the list comes first.
   const openId = part ?? (list[0]?.id || null);
@@ -32,6 +42,31 @@ export function Notes() {
   }, []);
   const current = part === "new" ? made : openId;
   const editor = part === "new" ? `new ${round}` : (open?.id ?? null);
+  const meetingOf = (id: string) => meetings.data?.find((m) => m.noteId === id);
+
+  const { set: setNotes } = notes;
+  const showing = useRef(current);
+  showing.current = current;
+  const { record, explain, dialog, busy } = useRecord(
+    useCallback(
+      async (id: string) => {
+        // Its note may be a minute old or new this second. Know it before going there.
+        await api.listNotes().then(setNotes, () => undefined);
+        if (showing.current !== id || !window.location.hash.includes("notes/")) go(`notes/${id}`);
+      },
+      [setNotes],
+    ),
+  );
+  const answered = useRef(false);
+  useEffect(() => {
+    if (!asked) return void (answered.current = false);
+    if (answered.current) return;
+    answered.current = true;
+    explain();
+    // Going back to this address later must not ask again.
+    window.history.replaceState(null, "", "#/notes");
+  }, [asked, explain]);
+
   const way = useWay(editor, part === "new" ? -1 : list.findIndex((n) => n.id === openId));
 
   useEffect(() => {
@@ -54,13 +89,24 @@ export function Notes() {
     );
   }
   return (
-    <div className="notes" data-open={part ? true : undefined}>
+    <div className="notes" data-open={part ? true : undefined} data-live={(part && recording && current === recording) || undefined}>
       <aside aria-label="All notes">
         <div className="notes-head">
           <h1>Notes</h1>
-          <Button small onClick={start}>
-            <PlusIcon /> New
-          </Button>
+          <div className="notes-start">
+            {recording ? (
+              <Button small onClick={() => go(`notes/${recording}`)} title="Go to the recording">
+                <RecordedClock paused={paused} named />
+              </Button>
+            ) : (
+              <Button small busy={busy} onClick={() => record()}>
+                <MeetingIcon /> Record a meeting
+              </Button>
+            )}
+            <Button small onClick={start}>
+              <PlusIcon /> New
+            </Button>
+          </div>
         </div>
         {!notes.data ? (
           <Ghosts rows={3} what="your notes" />
@@ -76,26 +122,37 @@ export function Notes() {
                 </a>
               </li>
             )}
-            {list.map((n) => (
-              <li key={n.id}>
-                <a href={`#/notes/${encodeURIComponent(n.id)}`} aria-current={n.id === current ? "true" : undefined}>
-                  <b dir="auto">
-                    {n.pinned && (
-                      <>
-                        <PinIcon on />
-                        <span className="sr">Pinned. </span>
-                      </>
-                    )}
-                    {noteName(n)}
-                  </b>
-                  <span className="mono muted">{ago(n.updatedAt)}</span>
-                </a>
-              </li>
-            ))}
+            {list.map((n) => {
+              const meeting = meetingOf(n.id);
+              return (
+                <li key={n.id}>
+                  <a href={`#/notes/${encodeURIComponent(n.id)}`} aria-current={n.id === current ? "true" : undefined}>
+                    <b dir="auto">
+                      {n.pinned && (
+                        <>
+                          <PinIcon on />
+                          <span className="sr">Pinned. </span>
+                        </>
+                      )}
+                      {meeting && (
+                        <>
+                          <MeetingIcon />
+                          <span className="sr">Meeting. </span>
+                        </>
+                      )}
+                      {noteName(n)}
+                    </b>
+                    <span className="mono muted">{n.id === recording ? <RecordedClock paused={paused} /> : `${ago(n.updatedAt)}${meeting ? `, ${stageOf(meeting)}` : ""}`}</span>
+                  </a>
+                </li>
+              );
+            })}
           </ul>
         )}
       </aside>
-      {notes.data && open && <Editor key={editor} way={way} note={open} onSaved={notes.set} onMade={setMade} />}
+      {notes.data && open && (meetings.data || meetings.error) && (
+        <Editor key={editor} way={way} note={open} listed={current ? meetingOf(current) : undefined} onSaved={notes.set} onMade={setMade} onRecord={record} />
+      )}
       {notes.data && !open && (
         <div className="note-none">
           <p>{part ? "That note is not here any more." : "Nothing written yet."}</p>
@@ -104,136 +161,7 @@ export function Notes() {
           </Button>
         </div>
       )}
+      {dialog}
     </div>
-  );
-}
-
-const SAVING: Record<SaveState, string> = { saved: "Saved", waiting: "Saving", saving: "Saving", failed: "Not saved. Trying again" };
-
-function Editor({ way, note, onSaved, onMade }: { way: number; note: Note; onSaved: (notes: Note[]) => void; onMade: (id: string) => void }) {
-  const [draft, setDraft] = useState(note);
-  const [state, setState] = useState<SaveState>("saved");
-  const [touched, setTouched] = useState(false);
-  const { session } = useApp();
-  const body = useRef<HTMLTextAreaElement>(null);
-  const saved = useRef(onSaved);
-  saved.current = onSaved;
-  const live = useRef(true);
-
-  const [saver] = useState(
-    () =>
-      new NoteSaver(note, api.saveNote, (s, notes) => {
-        if (notes) saved.current(notes);
-        if (!live.current) return;
-        setState(s.state);
-        if (s.note.id && window.location.hash.endsWith("/notes/new")) {
-          // Give the new note its own address without reopening it.
-          window.history.replaceState(null, "", `#/notes/${encodeURIComponent(s.note.id)}`);
-          onMade(s.note.id);
-        }
-      }),
-  );
-
-  // Another window or a dictation may have changed it. Take that, unless you are in the middle of typing.
-  useEffect(() => {
-    if (saver.state === "saved" && note.id && note.id === saver.note.id && note.updatedAt > saver.note.updatedAt) {
-      saver.note = note;
-      setDraft(note);
-    }
-  }, [note, saver]);
-
-  useEffect(() => {
-    live.current = true;
-    const flush = () => void saver.flush();
-    const hide = () => document.hidden && flush();
-    window.addEventListener("pagehide", flush);
-    window.addEventListener("blur", flush);
-    document.addEventListener("visibilitychange", hide);
-    return () => {
-      live.current = false;
-      window.removeEventListener("pagehide", flush);
-      window.removeEventListener("blur", flush);
-      document.removeEventListener("visibilitychange", hide);
-      flush();
-    };
-  }, [saver]);
-
-  const edit = (change: Partial<Pick<Note, "title" | "body" | "pinned">>) => {
-    setTouched(true);
-    setDraft((d) => ({ ...d, ...change }));
-    saver.edit(change);
-  };
-
-  // The page grows with the text, so there is one scroll bar and not two.
-  useLayoutEffect(() => {
-    const el = body.current;
-    if (!el) return;
-    const y = window.scrollY;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-    if (window.scrollY !== y) window.scrollTo(0, y);
-  }, [draft.body]);
-
-  const listening = session.kind === "listening" || session.kind === "arming";
-  const dictate = useCallback(() => {
-    const el = body.current;
-    if (!el) return;
-    if (document.activeElement !== el) {
-      el.focus({ preventScroll: true });
-      if (!listening) el.setSelectionRange(el.value.length, el.value.length);
-    }
-    (listening ? api.finishSession() : api.startSession("handsFree")).catch((error) => toast({ text: errorMessage(error), tone: "problem" }));
-  }, [listening]);
-
-  const remove = () => {
-    const id = saver.note.id;
-    if (id) {
-      void saver.flush();
-      deleteWithUndo("notes", [id], `“${noteName(saver.note)}” deleted.`, () => api.deleteNote(id));
-    }
-    go("notes");
-  };
-
-  const slowSave = useDelayed(state === "saving" || state === "waiting", 700);
-  const words = wordCount(draft.body);
-
-  return (
-    <article className="editor" data-way={way || undefined} aria-label={noteName(draft)}>
-      <div className="editor-bar">
-        <button type="button" className="icon-btn editor-back" aria-label="All notes" onClick={() => go("notes")}>
-          <BackIcon />
-        </button>
-        {/* Pressing the button must not take the cursor out of the note. */}
-        <Button small look={listening ? "primary" : "plain"} onMouseDown={(ev) => ev.preventDefault()} onClick={dictate}>
-          {listening ? <StopIcon /> : <MicIcon />} {listening ? "Finish" : "Dictate"}
-        </Button>
-        <span className="mono muted editor-state" role="status">
-          {touched || state === "failed" ? (state === "saved" ? SAVING.saved : slowSave || state === "failed" ? SAVING[state] : "") : ""}
-        </span>
-        <span className="mono muted editor-count">{plural(words, "word")}</span>
-        <button type="button" className="icon-btn" aria-pressed={draft.pinned} aria-label="Keep at the top" title={draft.pinned ? "Stop keeping at the top" : "Keep at the top"} onClick={() => edit({ pinned: !draft.pinned })}>
-          <PinIcon on={draft.pinned} />
-        </button>
-        <Button small look="quiet" onClick={remove}>
-          Delete
-        </Button>
-      </div>
-      <input
-        className="editor-title"
-        aria-label="Title"
-        placeholder="Title"
-        maxLength={200}
-        dir="auto"
-        value={draft.title}
-        onChange={(ev) => edit({ title: ev.target.value })}
-        onKeyDown={(ev) => {
-          if (ev.key === "Enter" && !ev.nativeEvent.isComposing) {
-            ev.preventDefault();
-            body.current?.focus();
-          }
-        }}
-      />
-      <textarea ref={body} className="editor-body" aria-label="Note" placeholder="Write, or press Dictate and talk" dir="auto" autoFocus={!note.id} value={draft.body} onChange={(ev) => edit({ body: ev.target.value })} />
-    </article>
   );
 }

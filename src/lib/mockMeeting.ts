@@ -1,5 +1,5 @@
 // A pretend meeting for the browser preview. Everyone and everything named here is made up.
-import type { AppError, EventName, Events, Line, MarkKind, Meeting, MeetingPart, MeetingSettings, MeetingState, MeetingWarning, Recording, SessionState, Side, Writer, Written } from "./types";
+import type { AppError, EventName, Events, Line, MarkKind, Meeting, MeetingEnd, MeetingPart, MeetingSettings, MeetingState, MeetingWarning, Recording, SessionState, Side, Writer, Written } from "./types";
 
 const MINUTE = 60_000;
 const DAY = 86_400_000;
@@ -103,7 +103,6 @@ export const MEETING_FLAGS = [
   "warn.youLost",
   "warn.themLost",
   "warn.diskLow",
-  "warn.diskFull",
   "warn.nobodyTalking",
   "warn.callOver",
   "warn.nearLimit",
@@ -181,7 +180,7 @@ export class MockMeetings {
     if (this.host.has("meetingStates")) {
       const day = now - 2 * DAY;
       const speakers = withEchoes(script(SCRIPT.length, 7));
-      this.add("m2", "Call with the printers", "", day, { written: WRITTEN, interrupted: true, missing: [{ side: "them", fromMs: 190_000, toMs: 412_000 }], speakers: true }, speakers);
+      this.add("m2", "Call with the printers", "", day, { written: WRITTEN, ended: "cutOff", missing: [{ side: "them", fromMs: 190_000, toMs: 412_000 }], speakers: true }, speakers);
       this.add("m3", "Crew call", "", day - DAY, { status: "failed", error: "The writing model ran out of memory. Close some programs and try again.", hasAudio: true });
       this.add("m4", "Meeting, 9:30", "", day - 2 * DAY, { durationMs: 4 * MINUTE }, []);
       this.add("m5", "Lease questions", "", day - 3 * DAY, { written: null, hasAudio: true });
@@ -193,7 +192,7 @@ export class MockMeetings {
   private add(id: string, title: string, body: string, startedAt: number, more: Partial<Meeting>, lines = script(SCRIPT.length, 7)) {
     const durationMs = more.durationMs ?? Math.max(0, ...lines.map((l) => l.endMs)) + 4000;
     this.host.addNote(id, title, body, startedAt + durationMs);
-    this.kept.set(id, { ...blank(id, startedAt), ...more, durationMs, writtenBy: more.written ? "writer-small" : null, lines });
+    this.kept.set(id, { ...blank(id, startedAt), ended: "stopped", ...more, durationMs, writtenBy: more.written ? "writer-small" : null, lines });
   }
 
   /** A recording that has been running for a while. */
@@ -356,20 +355,20 @@ export class MockMeetings {
     this.patch({ warning: null, endsAt: null });
   }
 
-  stop() {
+  stop(ended: MeetingEnd = "stopped") {
     const s = this.state;
     if (s.kind !== "recording" && s.kind !== "starting") return;
     const k = this.kept.get(s.noteId)!;
     this.halt();
-    Object.assign(k, { durationMs: s.kind === "recording" ? Math.round(s.recordedMs) : 0, status: "transcribing", hasAudio: true });
-    this.set({ kind: "finishing", noteId: k.noteId, done: 0 });
+    Object.assign(k, { durationMs: s.kind === "recording" ? Math.round(s.recordedMs) : 0, status: "transcribing", hasAudio: true, ended });
+    this.set({ kind: "finishing", noteId: k.noteId, done: 0, ended });
     this.host.emit("meetingsChanged", null);
     let done = 0;
     const timer = setInterval(() => {
       done += 0.2;
       const mine = this.state.kind === "finishing" && this.state.noteId === k.noteId;
       if (done < 0.99) {
-        if (mine) this.set({ kind: "finishing", noteId: k.noteId, done });
+        if (mine) this.set({ kind: "finishing", noteId: k.noteId, done, ended });
         return;
       }
       clearInterval(timer);
@@ -573,7 +572,7 @@ const blank = (noteId: string, startedAt: number): Meeting => ({
   written: null,
   writtenBy: null,
   edited: false,
-  interrupted: false,
+  ended: null,
   speakers: false,
   missing: [],
 });
