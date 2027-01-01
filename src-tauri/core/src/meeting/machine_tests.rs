@@ -363,7 +363,7 @@ fn a_lost_device_is_marked_and_only_worth_a_warning_when_nothing_follows() {
     r.send(Event::Gap { side: Side::You, from: 11_000, to: 14_000 });
     assert_eq!(r.warning(), None);
     assert_eq!(r.marks(), [(MarkKind::Device, 11_000, 14_000)]);
-    let you = Missing { side: Side::You, from_ms: 11_000, to_ms: 14_000 };
+    let you = Missing { side: Side::You, from_ms: 11_000, to_ms: 14_000, unwritten: false };
     assert!(r.has(&Effect::Missing { note: "n".into(), missing: vec![you] }));
 
     r.pass(6_000);
@@ -371,7 +371,7 @@ fn a_lost_device_is_marked_and_only_worth_a_warning_when_nothing_follows() {
     r.pass(40_000);
     assert_eq!(r.warning(), Some(W::ThemLost));
     r.send(Event::Stop);
-    let them = Missing { side: Side::Them, from_ms: 20_000, to_ms: 60_000 };
+    let them = Missing { side: Side::Them, from_ms: 20_000, to_ms: 60_000, unwritten: false };
     assert_eq!(r.ended().unwrap().2, [you, them]);
 }
 
@@ -398,7 +398,7 @@ fn a_side_without_any_signal_is_reported() {
     r.pass(90_000);
     assert_eq!(r.warning(), Some(W::YouSilent));
     r.send(Event::Stop);
-    assert_eq!(r.ended().unwrap().2, [Missing { side: Side::You, from_ms: 0, to_ms: 90_000 }]);
+    assert_eq!(r.ended().unwrap().2, [Missing { side: Side::You, from_ms: 0, to_ms: 90_000, unwritten: false }]);
 
     let mut r = Room::recording(2);
     r.them = DEAD;

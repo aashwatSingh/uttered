@@ -549,6 +549,12 @@ fn a_model_that_fails_costs_no_sound_and_can_be_tried_again() {
     let m = s.finish(&id);
     assert_eq!(m.status, MeetingStatus::Failed);
     assert!(m.error.is_some() && m.has_audio && s.folder(&id).join("them.wav").is_file());
+    const DAY: i64 = 86_400_000;
+    let ended = m.started_at + m.duration_ms;
+    assert_eq!((m.unwritten_from_ms, m.audio_until), (Some(0), Some(ended + 7 * DAY)));
+    assert_eq!(m.auto_title, s.notes()[0].title, "so the note would go with the meeting");
+    s.core.update_settings(&serde_json::json!({ "meetings": { "keepAudioDays": 30 } })).unwrap();
+    assert_eq!(s.core.get_meeting(&id).unwrap().unwrap().audio_until, Some(ended + 30 * DAY), "not sooner than what is not needed");
     assert!(m.missing.is_empty(), "nothing is given up yet: {:?}", m.missing);
     // A day later it is still there, and trying again works.
     s.core.update_settings(&serde_json::json!({ "meetings": { "keepAudioDays": 7 } })).unwrap();
@@ -602,7 +608,7 @@ fn one_bad_piece_loses_only_itself() {
         let m = s.written(&id);
         assert_eq!((m.status, m.missing.len()), (MeetingStatus::Ready, 1), "{bad}: {m:?}");
         let gap = m.missing[0];
-        assert!(gap.side == side && (gap.from_ms - at).abs() < 1_500 && gap.to_ms > at + 2_000, "{bad}: {gap:?}");
+        assert!(gap.unwritten && gap.side == side && (gap.from_ms - at).abs() < 1_500 && gap.to_ms > at + 2_000, "{bad}: {gap:?}");
         assert_eq!(s.lines(&id).len(), 4, "{bad}: {:?}", s.lines(&id));
     }
 }
@@ -846,6 +852,8 @@ fn old_sound_is_deleted_and_what_it_held_is_listed_as_missing() {
     set(7);
     let m = s.core.get_meeting(&bad).unwrap().unwrap();
     assert_eq!((m.status, m.has_audio, m.missing.len()), (MeetingStatus::Ready, false, 2), "{m:?}");
+    assert!(m.missing.iter().all(|gap| gap.unwritten), "it was recorded: {m:?}");
+    assert_eq!((m.unwritten_from_ms, m.audio_until), (None, None));
     assert!(!s.folder(&bad).exists());
 }
 
@@ -1008,6 +1016,7 @@ fn a_failed_attempt_keeps_the_last_good_notes() {
     until("failed", || s.status(&id) == MeetingStatus::Failed);
     let m = s.core.get_meeting(&id).unwrap().unwrap();
     assert_eq!((m.written.clone(), m.error.as_deref()), (good.clone(), Some("Too little memory.")));
+    assert_eq!(m.unwritten_from_ms, None, "only the summary failed");
     // Trying again means writing, for the words are all there.
     desk.fails.store(false, SeqCst);
     desk.steps.store(500, SeqCst);

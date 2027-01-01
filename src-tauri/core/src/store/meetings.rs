@@ -53,8 +53,18 @@ impl Stored {
         }
     }
 
+    /// The recording is not written down completely, and nobody is at it.
+    pub fn is_unfinished(&self) -> bool {
+        self.status == MeetingStatus::Failed && self.done_you.min(self.done_them) < self.duration_ms
+    }
+
+    /// What the windows see, except for what only the settings and the
+    /// database know.
     pub fn shown(self, progress: Option<f64>) -> Meeting {
         Meeting {
+            unwritten_from_ms: self.is_unfinished().then(|| self.done_you.min(self.done_them)),
+            audio_until: None,
+            auto_title: String::new(),
             note_id: self.note_id,
             started_at: self.started_at,
             duration_ms: self.duration_ms,
@@ -143,6 +153,11 @@ impl Store {
 
     pub fn meeting(&self, note_id: &str) -> Result<Option<Stored>> {
         get(&self.db.lock(), note_id).map_err(fail)
+    }
+
+    /// The title that a meeting of this moment gives to a new note.
+    pub fn meeting_title(&self, started_at: i64) -> Result<String> {
+        title(&self.db.lock(), started_at)
     }
 
     /// The newest first.
@@ -284,6 +299,10 @@ impl Store {
                 let lines = self.meeting_lines(&m.note_id, 0)?;
                 let mut v = serde_json::to_value(m.shown(None)).unwrap_or_default();
                 v["lines"] = serde_json::to_value(lines).unwrap_or_default();
+                // These say what this Uttered is going to do, which is no data.
+                for key in ["progress", "audioUntil", "autoTitle"] {
+                    v.as_object_mut().map(|v| v.remove(key));
+                }
                 Ok(v)
             })
             .collect()

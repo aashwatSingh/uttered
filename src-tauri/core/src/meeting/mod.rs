@@ -209,9 +209,17 @@ impl Meetings {
     }
 }
 
-/// The recording is not written down completely, and nobody is at it.
-fn is_unfinished(m: &Stored) -> bool {
-    m.status == MeetingStatus::Failed && m.done_you.min(m.done_them) < m.duration_ms
+/// When the sound of this meeting goes, in Unix time, if it is there and nobody
+/// needs it. `days`: how long the person wants to keep it (N26).
+fn audio_until(m: &Stored, days: u32) -> Option<i64> {
+    if !m.audio || matches!(m.status, MeetingStatus::Recording | MeetingStatus::Transcribing) {
+        return None;
+    }
+    // All there is of some words stays for a week, or longer if the person
+    // wants to keep even what is not needed.
+    let days = if m.is_unfinished() { KEEP_FAILED.max(days.into()) } else { days.into() };
+    // At once, whatever the clock says.
+    Some(if days == 0 { m.started_at } else { m.started_at + m.duration_ms + days * DAY_MS })
 }
 
 fn gone() -> AppError {
@@ -413,7 +421,7 @@ impl Core {
         if self.meetings.words.has(note_id) {
             return Err(AppError::new("meetingBusy", "This meeting is still being written down. The notes come after that."));
         }
-        if is_unfinished(&m) && m.audio && keep::has_sound(&folder) {
+        if m.is_unfinished() && m.audio && keep::has_sound(&folder) {
             let model = self.models.for_meetings(&self.settings()).ok_or_else(|| {
                 AppError::new("meetingNoModel", "Writing down a meeting needs one of the Parakeet speech models. Download one first.")
             })?;
@@ -537,7 +545,9 @@ impl Core {
             MeetingStatus::Writing => self.meetings.scribe.progress(&m.note_id),
             _ => self.meetings.words.progress(&m.note_id),
         };
-        m.shown(progress)
+        let audio_until = audio_until(&m, self.settings().meetings.keep_audio_days);
+        let auto_title = self.store().and_then(|s| s.meeting_title(m.started_at).ok()).unwrap_or_default();
+        Meeting { audio_until, auto_title, ..m.shown(progress) }
     }
 
     /// Changes a meeting in the database and tells the windows.
@@ -651,13 +661,13 @@ impl Core {
     fn drop_sound(&self, note_id: &str) -> Option<Stored> {
         let m = self.change_meeting(note_id, |m| {
             m.audio = false;
-            if !is_unfinished(m) {
+            if !m.is_unfinished() {
                 return;
             }
             for side in [Side::You, Side::Them] {
                 let from = m.done(side);
                 if from < m.duration_ms {
-                    m.missing.push(Missing { side, from_ms: from, to_ms: m.duration_ms });
+                    m.missing.push(Missing { side, from_ms: from, to_ms: m.duration_ms, unwritten: true });
                 }
             }
             (m.status, m.error) = (MeetingStatus::Ready, None);
@@ -670,14 +680,9 @@ impl Core {
     pub(crate) fn tidy_meetings(&self) {
         let Some(store) = self.store() else { return };
         let now = crate::session::runner::unix_ms() as i64;
-        let wanted = i64::from(self.settings().meetings.keep_audio_days);
-        for m in store.meetings().unwrap_or_default().into_iter().filter(|m| m.audio && !self.meetings.words.has(&m.note_id)) {
-            let days = match m.status {
-                MeetingStatus::Recording | MeetingStatus::Transcribing => continue,
-                _ if is_unfinished(&m) => KEEP_FAILED,
-                _ => wanted,
-            };
-            if days == 0 || now >= m.started_at + m.duration_ms + days * DAY_MS {
+        let days = self.settings().meetings.keep_audio_days;
+        for m in store.meetings().unwrap_or_default() {
+            if audio_until(&m, days).is_some_and(|until| now >= until) && !self.meetings.words.has(&m.note_id) {
                 self.drop_sound(&m.note_id);
             }
         }

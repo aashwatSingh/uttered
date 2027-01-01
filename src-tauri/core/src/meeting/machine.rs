@@ -283,9 +283,9 @@ impl Run {
         for (side, ear) in [(Side::You, &self.you), (Side::Them, &self.them)] {
             if !ear.heard && at >= NO_SIGNAL {
                 all.retain(|m| m.side != side);
-                all.push(Missing { side, from_ms: 0, to_ms: end });
+                all.push(Missing { side, from_ms: 0, to_ms: end, unwritten: false });
             } else if let Some(from) = self.lost[index(side)].filter(|from| from + WORTH_A_GAP <= at) {
-                all.push(Missing { side, from_ms: from as i64, to_ms: end });
+                all.push(Missing { side, from_ms: from as i64, to_ms: end, unwritten: false });
             }
         }
         all.sort_by_key(|m| (m.from_ms, index(m.side)));
@@ -521,7 +521,7 @@ fn running(run: &mut Run, now: Now, event: Event, fx: &mut Vec<Effect>) -> Optio
         Event::Gap { side, from, to } => {
             run.lost[index(side)] = None;
             if to >= from + WORTH_A_GAP {
-                run.missing.push(Missing { side, from_ms: from as i64, to_ms: to as i64 });
+                run.missing.push(Missing { side, from_ms: from as i64, to_ms: to as i64, unwritten: false });
                 fx.push(run.mark(MarkKind::Device, from, to));
                 fx.push(Effect::Missing { note: run.note.clone(), missing: run.missing.clone() });
             }

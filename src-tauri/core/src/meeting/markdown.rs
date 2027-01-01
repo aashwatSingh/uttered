@@ -27,10 +27,11 @@ fn missing(m: &Missing, length: i64) -> String {
         Side::You => "Your side",
         Side::Them => "The other side",
     };
+    let what = if m.unwritten { "was recorded but not written down" } else { "was not recorded" };
     if m.from_ms <= 1_000 && m.to_ms >= length - 1_000 {
-        return format!("{who} was not recorded.");
+        return format!("{who} {what}.");
     }
-    format!("{who} was not recorded from {} to {}.", clock(m.from_ms), clock(m.to_ms))
+    format!("{who} {what} from {} to {}.", clock(m.from_ms), clock(m.to_ms))
 }
 
 fn items(out: &mut String, title: &str, items: &[WrittenItem]) {
@@ -87,6 +88,9 @@ pub(super) fn markdown(p: &Page<'_>, what: MeetingPart) -> Option<String> {
     for m in &p.meeting.missing {
         out.push_str(&format!("*{}*\n\n", missing(m, p.meeting.duration_ms)));
     }
+    if let Some(ms) = p.meeting.unwritten_from_ms {
+        out.push_str(&format!("*The recording is only written down up to {}.*\n\n", clock(ms)));
+    }
     let all = what == MeetingPart::All;
     // A model leaves things out and can be wrong, and that has to go wherever
     // its text goes.
@@ -136,7 +140,8 @@ mod tests {
             note_id: "n".into(), started_at: 0, duration_ms: 4_000_000, status: MeetingStatus::Ready, progress: None, error: None,
             has_audio: false, written_by: None, edited: false, ended: Some(Ended::Stopped), speakers: true,
             written: Some(Written { summary: vec!["They met.".into()], actions: vec![action], ..Default::default() }),
-            missing: vec![Missing { side: Side::Them, from_ms: 61_000, to_ms: 3_725_000 }],
+            missing: vec![Missing { side: Side::Them, from_ms: 61_000, to_ms: 3_725_000, unwritten: false }],
+            unwritten_from_ms: None, audio_until: None, auto_title: "Meeting".into(),
         };
         let lines = vec![
             line(1, LineSide::You, 65_000, "Hello.", false),
@@ -170,6 +175,20 @@ mod tests {
         assert!(transcript.contains("**You**") && !transcript.contains("They met"));
         m.written = None;
         assert_eq!(text(&m, MeetingPart::Summary), None);
+    }
+
+    /// Not recorded and not written down are two things.
+    #[test]
+    fn what_is_missing_is_called_by_its_name() {
+        let (note, mut m, lines) = meeting();
+        let text = |m: &Meeting| markdown(&Page { note: &note, meeting: m, lines: &lines }, MeetingPart::Transcript).unwrap();
+        m.missing[0].unwritten = true;
+        m.unwritten_from_ms = Some(61_000);
+        let t = text(&m);
+        assert!(t.contains("*The other side was recorded but not written down from 1:01 to 1:02:05.*"), "{t}");
+        assert!(t.contains("*The recording is only written down up to 1:01.*") && !t.contains("was not recorded"), "{t}");
+        m.missing[0] = Missing { from_ms: 0, to_ms: m.duration_ms, ..m.missing[0] };
+        assert!(text(&m).contains("*The other side was recorded but not written down.*"));
     }
 
     #[test]

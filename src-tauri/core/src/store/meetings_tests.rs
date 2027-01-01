@@ -108,7 +108,7 @@ fn a_meeting_round_trips() {
         m.done_you = 7;
         m.ended = Some(Ended::CallOver);
         m.speakers = true;
-        m.missing = vec![Missing { side: Side::Them, from_ms: 1, to_ms: 2 }];
+        m.missing = vec![Missing { side: Side::Them, from_ms: 1, to_ms: 2, unwritten: false }];
     };
     let now = s.change_meeting(&id, change).unwrap().unwrap();
     assert_eq!(s.meeting(&id).unwrap().unwrap(), now);

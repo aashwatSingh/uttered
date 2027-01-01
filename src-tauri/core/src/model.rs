@@ -481,15 +481,26 @@ pub struct Meeting {
     /// The echo check switched on: the microphone hears the loudspeakers.
     pub speakers: bool,
     pub missing: Vec<Missing>,
+    /// Writing down the recording failed, and this is how far it came. `None`
+    /// in every other state, also when only the summary failed.
+    pub unwritten_from_ms: Option<i64>,
+    /// When the sound is deleted by itself, as Unix time. The clean-up runs at
+    /// every start and once a day, so it can be up to a day later.
+    pub audio_until: Option<i64>,
+    /// The title it was given. A note that has only this goes with its meeting.
+    pub auto_title: String,
 }
 
-/// A stretch in which one side was not recorded.
+/// A stretch of which there are no words of one side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Missing {
     pub side: Side,
     pub from_ms: i64,
     pub to_ms: i64,
+    /// It was recorded but never written down. Otherwise it was not recorded.
+    #[serde(default)]
+    pub unwritten: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

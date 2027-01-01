@@ -593,7 +593,7 @@ impl Worker {
     /// stretch is missing, and the meeting says so.
     fn blame_the_piece(&mut self, core: &Core, note: &str) {
         let Some(bad) = self.memory.get_mut(note).and_then(|m| m.aside.take()) else { return };
-        let gap = Missing { side: side(bad.side), from_ms: bad.piece.from_ms as i64, to_ms: bad.piece.to_ms as i64 };
+        let gap = Missing { side: side(bad.side), from_ms: bad.piece.from_ms as i64, to_ms: bad.piece.to_ms as i64, unwritten: true };
         core.change_meeting(note, |m| m.missing.push(gap));
     }
 
