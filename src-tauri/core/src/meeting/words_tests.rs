@@ -19,9 +19,19 @@ fn open(note: &str, until: u64) -> HashMap<String, u64> {
     HashMap::from([(note.to_string(), until)])
 }
 
-/// The next task, which has to be there already.
+/// The next task. It has to be there already: waiting for one that never comes
+/// would hold up all tests instead of failing one.
+fn now(w: &Words, open: &HashMap<String, u64>) -> Task {
+    {
+        let i = w.inner.lock();
+        let some = i.quit || i.jobs.iter().any(|j| j.can_go_on(open)) || (i.jobs.is_empty() && !i.rests);
+        assert!(some, "there is nothing to do");
+    }
+    w.next(open)
+}
+
 fn next(w: &Words, open: &HashMap<String, u64>) -> String {
-    match w.next(open) {
+    match now(w, open) {
         Task::Piece(t) => format!("{} {:?} {}", t.note, t.side, t.piece.from_ms),
         Task::Cut { note, .. } => format!("cut {note}"),
         Task::Judge { note } => format!("judge {note}"),
@@ -33,7 +43,7 @@ fn next(w: &Words, open: &HashMap<String, u64>) -> String {
 }
 
 fn take(w: &Words) -> PieceTask {
-    match w.next(&nothing_open()) {
+    match now(w, &nothing_open()) {
         Task::Piece(t) => t,
         other => panic!("{other:?}"),
     }
@@ -93,6 +103,14 @@ fn you_is_judged_when_them_is_far_enough() {
 }
 
 #[test]
+#[should_panic(expected = "there is nothing to do")]
+fn a_test_that_waits_for_nothing_fails() {
+    let w = words();
+    w.begin("m", Path::new("/m"));
+    take(&w);
+}
+
+#[test]
 fn a_deletion_voids_what_began_before_it() {
     let w = words();
     w.begin("m", Path::new("/m"));
@@ -142,10 +160,10 @@ fn what_is_said_after_a_deletion_stays() {
 fn pieces_cut_from_a_file_that_was_shortened_meanwhile_are_cut_again() {
     let w = words();
     w.resume("m", Path::new("/m"), None);
-    let Task::Cut { epoch, .. } = w.next(&nothing_open()) else { panic!() };
+    let Task::Cut { epoch, .. } = now(&w, &nothing_open()) else { panic!() };
     w.while_deleting("m", || Ok((Some((1, u64::MAX)), ()))).unwrap();
     w.planned("m", epoch, Ok(vec![(Track::You, piece(5, 9))]));
-    let Task::Cut { epoch, .. } = w.next(&nothing_open()) else { panic!("the old pieces were used") };
+    let Task::Cut { epoch, .. } = now(&w, &nothing_open()) else { panic!("the old pieces were used") };
     w.planned("m", epoch, Ok(vec![]));
     assert_eq!(next(&w, &nothing_open()), "complete m");
 }
