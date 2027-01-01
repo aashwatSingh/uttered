@@ -11,7 +11,7 @@
   </a>
 </p>
 
-<p align="center">About 14 MB &middot; Windows 10 and 11, 64-bit &middot; free, no account, no administrator needed</p>
+<p align="center">About 16 MB &middot; Windows 10 and 11, 64-bit &middot; free, no account, no administrator needed</p>
 
 <p align="center"><a href="https://aashwatsingh.github.io/uttered/">Try it in your browser first</a></p>
 
@@ -54,6 +54,15 @@ tried on real desktops.
 
 You can change them in Settings.
 
+## Meetings
+
+Open **Notes** and click **Record a meeting**. Uttered records your microphone and what your
+computer plays, and writes down both sides as you go. Tell the others first: some places
+require that everyone agrees. If you like, it also drafts a summary with decisions and tasks,
+after a one-time download of 5.2 GB and on a computer with 8 GB of memory or more. The sound
+and the words stay on your computer, and the sound is deleted once the words are saved, unless
+you choose to keep it.
+
 ![The bar that shows while you talk](docs/images/bar.jpg)
 
 ## Privacy
@@ -62,11 +71,12 @@ Your audio is turned into text on your machine and is never sent anywhere. There
 accounts and no telemetry. History, dictionary, snippets and notes stay on your computer,
 and you can turn history off or delete it.
 
-Uttered uses the network to download speech models from GitHub, to ask GitHub once a day
+Uttered uses the network to download speech models from GitHub and the summary model from
+Hugging Face, if you ask for it, to ask GitHub once a day
 whether there is a new version (you can turn this off), and, only if you set them up, for
 AI polish and command mode. Those send the transcript, the selected text, the kind of app
-and your dictionary words to the service you chose. With a local Ollama, that also stays
-on your computer.
+and your dictionary words to the service you chose. With a model that
+runs in Ollama on your computer, that also stays there; Ollama's cloud models send it on.
 
 ## Languages and speech models
 

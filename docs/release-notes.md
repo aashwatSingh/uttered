@@ -8,9 +8,10 @@ The installer is not signed, so Windows may say "Windows protected your PC". Cli
 
 **Meeting notes.** Open **Notes** and click **Record a meeting**. Uttered records your microphone and what your computer plays, and writes down the words as **You** and **Them** while the call goes on. It all stays on your computer. **Tell the others before you record**: some places require that everyone agrees.
 
-- A summary is optional. After a one-time 5.2 GB download, Uttered writes a short summary, decisions, tasks and open questions when the call ends. It needs a computer with 8 GB of memory or more. Writing takes a while: several minutes even for a short call, and longer for a long one. Treat a summary as a draft. It can be wrong or miss things, so each point links to the words it came from.
-- The sound is deleted once the transcript is saved. You can choose to keep it for 7 or 30 days.
-- A meeting stops after 2 hours. You can change this to 1 or 3 hours.
+- **Summaries are optional, and drafts.** After a one-time 5.2 GB download, Uttered writes a short summary, decisions, tasks and open questions when the call ends. They can be wrong or miss things, so decisions, tasks and questions link to the words they came from.
+- **Writing a summary takes a while**: several minutes even for a short call, and longer for a long one. It needs a computer with 8 GB of memory or more, and about 4 GB of it free while it writes, so close big programs first if you have 8 GB.
+- The sound is deleted once the transcript is saved. You can choose to keep it for 7 or 30 days. If the transcript could not be finished, the sound is kept for 7 days so that you can try again.
+- A recording stops after 2 hours, or 1 or 3 if you choose so. It also stops when nobody has spoken for 15 minutes, when the call seems to be over and you don't say otherwise, when the computer sleeps for more than 5 minutes, or when the disk is nearly full. The note says which.
 - Dictation keeps working during a meeting, and what you dictate is left out of the transcript.
 - Wear headphones if you can. The notes are better when your microphone does not hear the other people.
 
@@ -48,6 +49,7 @@ Every version is tested on real Windows with recorded speech, real key presses a
 
 - Real microphones, Bluetooth headsets included
 - Meetings in real Teams, Zoom or Google Meet calls, with headsets or loudspeakers, and on battery
+- Meetings longer than 40 minutes in one go
 - Remote Desktop, and several screens at different zoom levels
 - Pausing music in real players while you dictate
 - Real people's accents and rooms, beyond recorded samples
@@ -58,4 +60,4 @@ If something goes wrong, please [open an issue](https://github.com/aashwatSingh/
 
 - Clean-up rules are written for English. Other languages get simpler clean-up.
 - It does not type into password fields, or into apps that run as administrator.
-- Mac: not yet. Linux packages, when attached, are untested on real desktops.
+- Mac: not yet. Linux packages, when attached, are untested on real desktops and cannot record meetings.

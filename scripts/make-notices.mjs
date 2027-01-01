@@ -98,6 +98,10 @@ const writers = [...read("crates/engine/src/writers.rs").matchAll(/credit: "([^"
 if (!writers.length) throw new Error("no credits found for the writing models");
 const llama = found.get([...found.keys()].find((k) => k.startsWith("llama-cpp-sys-2 ")));
 const llamaLicence = read(join(dirname(llama.manifest_path), "llama.cpp", "LICENSE"));
+// One of its files has another owner, who is named only at its top.
+const sgemm = read(join(dirname(llama.manifest_path), "llama.cpp", "ggml", "src", "ggml-cpu", "llamafile", "sgemm.cpp"));
+const mozilla = /^(?:\/\/.*\r?\n)+/.exec(sgemm)[0].replace(/^\/\/ ?/gm, "").trim();
+if (!/Mozilla Foundation[^]*SOFTWARE\.$/.test(mozilla)) throw new Error("sgemm.cpp: its notice is not where it was");
 const words = read("crates/text/data/README.txt");
 if (!words.includes("SCOWL notice")) throw new Error("the SCOWL notice is missing");
 
@@ -144,6 +148,7 @@ const out = [
     ].join("\n"),
   ),
   section("llama.cpp and ggml, in uttered-writer", llamaLicence),
+  section("tinyBLAS by Mozilla, in llama.cpp", mozilla),
   section("Common English word list", words),
   section("Newsreader font", read("public/fonts/OFL-Newsreader.txt")),
   section("IBM Plex Mono font", read("public/fonts/OFL-IBMPlexMono.txt")),
