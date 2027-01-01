@@ -25,6 +25,7 @@ export function useCalm(): boolean {
 export function Meter({ side, talking, off, note }: { side: Side; talking: boolean; off: boolean; note: string | null }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const calm = useCalm();
+  const worded = Boolean(note) || calm;
   useEffect(() => {
     const el = canvas.current;
     const ctx = el?.getContext("2d");
@@ -59,12 +60,13 @@ export function Meter({ side, talking, off, note }: { side: Side; talking: boole
       stop();
       window.removeEventListener("uttered:shade", draw);
     };
-  }, [side, calm]);
+    // A word takes the place of the picture for a while. Afterwards there is a new one to draw on.
+  }, [side, worded]);
   const word = note ?? (off ? "paused" : talking ? "talking" : "quiet");
   return (
     <div className="meter" role="img" aria-label={`${SIDES[side]}: ${word}`} data-off={off || undefined}>
       <span>{SIDES[side]}</span>
-      {note || calm ? (
+      {worded ? (
         <span className="meter-word">{word}</span>
       ) : (
         <span className="meter-view">

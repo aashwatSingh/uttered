@@ -184,9 +184,9 @@ export function Transcript({ noteId, meeting, said, marked = null, live }: Trans
           title={`Delete everything from ${clockTime(asking.startMs)}?`}
           text={
             <>
-              {plural(rest, "line")} {rest === 1 ? "goes" : "go"}, with the sound. This cannot be undone.
-              {meeting.written && (meeting.edited ? " The summary is then written again, and your changes to it are lost." : " The summary is then written again.")}
-              {live && " The recording goes on."}
+              {plural(rest, "line")} {rest === 1 ? "goes" : "go"}
+              {(live || meeting.hasAudio) && ", with the sound"}. What was said before that stays{live && ", and the recording goes on"}.
+              {meeting.written && (meeting.edited ? " The summary is written again, and your changes to it are lost." : " The summary is written again.")} This cannot be undone.
             </>
           }
           confirm="Delete"

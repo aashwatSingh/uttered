@@ -55,6 +55,19 @@ test("the words follow the newest line, stay put while you read back, and offer 
   await expect(page.getByText("and it follows again")).toBeInViewport();
 });
 
+test("the meters show both sides, and the microphone is back after a dictation", async ({ page }) => {
+  await open(page, LIVE);
+  const drawn = (i: number) =>
+    page.locator(".meter").nth(i).locator("canvas").evaluate((el: HTMLCanvasElement) => el.getContext("2d")!.getImageData(0, 0, el.width, el.height).data.some((v) => v > 0));
+  for (const i of [0, 1]) await expect.poll(() => drawn(i)).toBe(true);
+  await page.evaluate(() => window.__utteredMock!.startSession("handsFree"));
+  await expect(page.locator(".meters")).toContainText("dictating");
+  await page.evaluate(() => window.__utteredMock!.cancelSession());
+  await expect(page.locator(".meters")).not.toContainText("dictating");
+  await expect.poll(() => drawn(0)).toBe(true);
+  await expect(page.getByText("You dictated something here. It is not part of the meeting.")).toBeVisible();
+});
+
 test("2,000 lines stay smooth while more arrive", async ({ page }) => {
   await open(page, "/?mock=longMeeting,told#/notes/live");
   await expect(page.locator(".word-line")).toHaveCount(2000);
