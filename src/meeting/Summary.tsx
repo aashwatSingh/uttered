@@ -42,7 +42,7 @@ export function Summary({ meeting, there, onOpen, onSaved }: SummaryProps) {
     <div className="summary">
       {sectionsOf(written).map((s) => (
         <section key={s.key} data-key={s.key} aria-label={s.title ?? "Short summary"}>
-          {s.title && <h3>{s.title}</h3>}
+          {s.title && <h2>{s.title}</h2>}
           <ul>
             {s.items.map((item, at) => (
               <li key={at} className="sum-line">

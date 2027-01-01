@@ -133,8 +133,8 @@ export function Bar() {
     },
     [sizer],
   );
-  const place = together(hidden ? null : size, mark);
-  const { w, h } = place.window;
+  const place = mark && together(size, mark, hidden);
+  const { w, h } = place?.window ?? REST;
   useLayoutEffect(() => {
     // With a mark the window takes clicks all the time, so it is never larger than what is drawn.
     if (mark) sizer.fit({ w, h });
@@ -149,7 +149,7 @@ export function Bar() {
   const scenes = useScenes(scene, state);
   return (
     <>
-      <main className="bar" data-top={top || undefined} data-scene={scene} data-open={open || undefined} data-hidden={hidden || undefined} data-beside={mark ? true : undefined} style={{ width: STAGE.w, height: STAGE.h, transform: mark ? `translateX(${place.main}px)` : undefined }}>
+      <main className="bar" data-top={top || undefined} data-scene={scene} data-open={open || undefined} data-hidden={hidden || undefined} data-beside={mark ? true : undefined} style={{ width: STAGE.w, height: STAGE.h, transform: place ? `translateX(${place.main}px)` : undefined }}>
         <div className="bar-ring" aria-hidden="true">
           <i style={{ clipPath: clip(size, top, 1, 4) }} />
         </div>
@@ -172,7 +172,7 @@ export function Bar() {
           {spoken(state, platform)}
         </span>
       </main>
-      <MeetingMark top={top} beside={scene !== "idle"} x={place.mark} size={mark} settings={settings} onSize={setMark} run={run} />
+      <MeetingMark top={top} beside={scene !== "idle"} x={place?.mark ?? 0} size={mark} settings={settings} onSize={setMark} run={run} />
     </>
   );
 }

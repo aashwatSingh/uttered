@@ -105,15 +105,15 @@ export function clockText(startedAt: number, warn: boolean, now: number): string
 const BETWEEN = 6;
 
 /**
- * Side by side, in the middle of the window together. A pill that is not shown takes no room.
- * Gives where each one goes, from the middle, and the window that fits around both and no more.
+ * The mark of a meeting beside the pill for dictation, in the middle of the window together. Gives
+ * where each one goes, from the middle, and the window that fits around what is shown and no more.
+ * A hidden pill waits at the side of the mark, so it grows out of there and is never under it.
  */
-export function together(main: Size | null, mark: Size | null): { main: number; mark: number; window: Size } {
-  const both = main && mark ? BETWEEN : 0;
-  const w = (main?.w ?? 0) + both + (mark?.w ?? 0);
+export function together(main: Size, mark: Size, hidden: boolean): { main: number; mark: number; window: Size } {
+  const markAt = hidden ? 0 : (main.w + BETWEEN) / 2;
   return {
-    main: main ? (main.w - w) / 2 : 0,
-    mark: mark ? (w - mark.w) / 2 : 0,
-    window: windowFor({ w, h: Math.max(main?.h ?? 0, mark?.h ?? 0) }),
+    main: markAt - mark.w / 2 - BETWEEN - main.w / 2,
+    mark: markAt,
+    window: windowFor(hidden ? mark : { w: main.w + BETWEEN + mark.w, h: Math.max(main.h, mark.h) }),
   };
 }

@@ -153,13 +153,14 @@ describe("the two pills side by side", () => {
     for (const w of [40, 182, 277, 380]) {
       const main = { w, h: 40 };
       const mark = { w: 134, h: 40 };
-      const at = together(main, mark);
+      const at = together(main, mark, false);
       const edges = { left: at.main - w / 2, mainRight: at.main + w / 2, markLeft: at.mark - 67, right: at.mark + 67 };
       expect(edges.markLeft - edges.mainRight).toBe(6);
       expect(edges.left).toBe(-edges.right);
       expect(at.window).toEqual({ w: w + 6 + 134 + 12, h: 52 });
       expect(at.window.w).toBeLessThanOrEqual(560);
     }
-    expect(together(null, { w: 134, h: 40 })).toEqual({ main: 0, mark: 0, window: { w: 146, h: 52 } });
+    const alone = together({ w: 44, h: 10 }, { w: 134, h: 40 }, true);
+    expect(alone).toEqual({ main: -67 - 6 - 22, mark: 0, window: { w: 146, h: 52 } });
   });
 });
