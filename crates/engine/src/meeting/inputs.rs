@@ -1,7 +1,9 @@
 //! What a track listens to: one microphone, or every output that is in use.
 
 use crate::devices::MicrophoneSource;
-use crate::source::{pipe, AudioSource, Opened, SourceOutput, SourceReporter, SourceSink, WavSource};
+use crate::source::{pipe, AudioSource, Opened, SourceOutput, WavSource};
+#[cfg(test)]
+use crate::source::{SourceReporter, SourceSink};
 use crate::{EngineError, Result};
 use std::path::Path;
 

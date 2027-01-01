@@ -29,8 +29,6 @@ const LOOK_EVERY: Duration = Duration::from_secs(1);
 const GONE: Duration = Duration::from_millis(1_500);
 /// The first sound may take longer, because headsets switch profile first.
 const FIRST_SOUND: Duration = Duration::from_millis(4_800);
-/// So may an output on which somebody plays: its stream is dead.
-const STUCK: Duration = Duration::from_secs(4);
 /// An output that nobody uses any more is closed after this.
 const UNUSED: Duration = Duration::from_secs(60);
 /// A shorter gap is not worth a word.
@@ -232,6 +230,9 @@ struct Device {
     last_sound: Option<Instant>,
     /// Nobody uses it since then.
     unused: Option<Instant>,
+    /// Somebody played on it and nothing came. Twice in a row, and the stream is
+    /// dead: Windows does not say so when its sound service was restarted.
+    suspicious: bool,
 }
 
 impl Device {
@@ -506,7 +507,7 @@ impl Worker {
         }
         let one_only = self.inputs.never_silent();
         let missed = &mut self.missed;
-        let mut next = None;
+        let (mut next, mut again) = (None, false);
         self.devices.retain_mut(|device| {
             let wanted = found.wanted.contains(&device.name);
             if wanted {
@@ -518,10 +519,16 @@ impl Worker {
                 // The one before stays until the new one is open.
                 wanted || !came
             } else {
-                let stuck = found.playing.contains(&device.name) && device.quiet_for() > STUCK;
+                let odd = found.playing.contains(&device.name) && device.quiet_for() > LOOK_EVERY / 2;
+                let stuck = odd && device.suspicious;
+                device.suspicious = odd;
                 let unused = device.unused.is_some_and(|since| since.elapsed() > UNUSED);
                 found.there.contains(&device.name) && !stuck && !unused
             };
+            if !keep && found.playing.contains(&device.name) {
+                // Open it again without waiting for the next look.
+                again = true;
+            }
             if !keep {
                 *missed += device.missed();
                 next = next.max(device.lane.next());
@@ -529,6 +536,9 @@ impl Worker {
             keep
         });
         self.note_loss(next, now);
+        if again {
+            self.next_look = Instant::now();
+        }
     }
 
     /// Notices devices that are gone, and tells about it.
@@ -641,6 +651,7 @@ fn open_device(inputs: &mut dyn Inputs, name: String) -> Result<Device> {
         opened: Instant::now(),
         last_sound: None,
         unused: None,
+        suspicious: false,
     })
 }
 

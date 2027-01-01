@@ -197,6 +197,28 @@ fn another_output_is_added_as_soon_as_somebody_plays_on_it() {
     assert!(run.events.lock().unwrap().is_empty());
 }
 
+/// Windows restarts its sound service, and says nothing about it.
+#[test]
+fn a_dead_stream_is_opened_again_when_somebody_plays() {
+    let bench = Bench::with(&["speakers"]);
+    let run = start(Box::new(Fake(bench.clone(), false)), None);
+    bench.play("speakers", 0.3, &run.clock, 2_000);
+    // Silent for a while, and nobody plays: it is left alone.
+    std::thread::sleep(LOOK_EVERY * 5 / 2);
+    assert_eq!(bench.opened.lock().unwrap().len(), 1);
+    bench.found.lock().unwrap().playing = vec!["speakers".into()];
+    let asked = Instant::now();
+    while bench.opened.lock().unwrap().len() < 2 {
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(asked.elapsed() < LOOK_EVERY * 3, "still dead");
+    }
+    // While it gives sound, it is not opened again and again.
+    bench.play("speakers", 0.3, &run.clock, run.clock.now_ms() + 12_000);
+    assert_eq!(bench.opened.lock().unwrap().len(), 2);
+    run.track.stop().unwrap();
+    assert!(run.events.lock().unwrap().is_empty());
+}
+
 #[test]
 fn a_microphone_that_goes_away_leaves_a_gap_and_the_track_goes_on() {
     let bench = Bench::with(&["desk"]);

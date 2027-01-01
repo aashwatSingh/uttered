@@ -5,9 +5,8 @@
 //! cargo test -p uttered-engine --lib -- --ignored --test-threads 1 real_windows_
 //! ```
 //!
-//! Nothing else may play while they run. `real_windows_device_goes_away` needs
-//! an administrator and the name of the device in `UTTERED_TEST_SOUND_CARD`, by
-//! default `VB-Audio Virtual Cable`.
+//! Nothing else may play while they run. The two in which the sound goes away
+//! need an administrator. They put everything back, also when they fail.
 
 use super::*;
 use crate::{Hints, InstalledModel};
@@ -164,56 +163,134 @@ fn play_as_a_call(length: Duration) -> windows::core::Result<()> {
     }
 }
 
-/// Test E: the output is switched off and on again in the middle.
+const PLAY_FOR: &str = "UTTERED_TEST_PLAY_MS";
+
+/// Another program that plays, for [`play_elsewhere`]. Does nothing by itself.
 #[test]
 #[ignore]
-fn real_windows_device_goes_away() {
-    let card = std::env::var("UTTERED_TEST_SOUND_CARD").unwrap_or("VB-Audio Virtual Cable".into());
-    let switch = |on: bool| {
-        let verb = if on { "Enable" } else { "Disable" };
-        let script = format!(
-            "$ErrorActionPreference = 'Stop'; $d = @(Get-PnpDevice -Class MEDIA | Where-Object FriendlyName -like '*{card}*'); \
-             if ($d.Count -eq 0) {{ throw 'no such sound card' }}; $d | {verb}-PnpDevice -Confirm:$false"
-        );
-        let done = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).status().unwrap();
-        assert!(done.success(), "{verb} {card}");
-    };
-    // Whatever happens, leave the card on.
-    struct Restore<F: Fn(bool)>(F);
-    impl<F: Fn(bool)> Drop for Restore<F> {
-        fn drop(&mut self) {
-            if std::thread::panicking() {
-                (self.0)(true);
-            }
-        }
+fn helper_plays() {
+    if let Ok(ms) = std::env::var(PLAY_FOR) {
+        play(tone, Duration::from_millis(ms.parse().unwrap()));
     }
-    let restore = Restore(switch);
-    let run = record();
-    std::thread::sleep(Duration::from_secs(1));
-    play(tone, Duration::from_secs(3));
-    (restore.0)(false);
-    let off = run.clock.now_ms();
-    std::thread::sleep(Duration::from_secs(4));
-    assert!(run.track.status().lost, "{:?} {:?}", run.track.status(), run.events.lock().unwrap());
-    (restore.0)(true);
+}
+
+/// Plays from another program, as a meeting app does.
+fn play_elsewhere(length: Duration) {
+    let done = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "meeting::real_windows_tests::helper_plays"])
+        .env(PLAY_FOR, length.as_millis().to_string())
+        .status()
+        .unwrap();
+    assert!(done.success(), "the other program could not play");
+}
+
+/// Runs something at the end, whatever happens before.
+struct Afterwards<F: Fn()>(F);
+
+impl<F: Fn()> Drop for Afterwards<F> {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
+fn wait_for(what: &str, longest: Duration, ready: impl Fn() -> bool) {
     let since = Instant::now();
-    while run.track.status().lost {
-        assert!(since.elapsed() < Duration::from_secs(20), "not found again");
+    while !ready() {
+        assert!(since.elapsed() < longest, "{what}: not within {longest:?}");
         std::thread::sleep(Duration::from_millis(50));
     }
-    let again = run.clock.now_ms();
-    play(tone, Duration::from_secs(3));
+}
+
+/// Checks a recording in which sound was played before and after a trouble.
+fn check_both(run: Running, second_from: u64, late: u64) -> Vec<TrackEvent> {
     std::thread::sleep(Duration::from_secs(1));
     let now = run.clock.now_ms();
     let end = run.track.stop().unwrap();
     let parts = loud(&run.path);
     let events = run.events.lock().unwrap().clone();
-    eprintln!("off at {off}, back at {again}: {events:?}");
+    eprintln!("played again from {second_from}, ended at {now}: {events:?}");
     assert_eq!(parts.len(), 2, "{parts:?}");
-    assert!(parts[1].0 + 500 >= again, "{parts:?}");
+    assert!((second_from..second_from + late).contains(&parts[1].0), "{parts:?}");
     assert!(end.duration_ms.abs_diff(now) <= 100, "{end:?} for {now} ms");
+    events
+}
+
+/// Test E: the sound service stops and starts again, and every stream is dead.
+#[test]
+#[ignore]
+fn real_windows_sound_service_restarts() {
+    let service = |verb: &str| {
+        let script = format!("$ErrorActionPreference = 'Stop'; {verb}-Service Audiosrv");
+        let done = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).status().unwrap();
+        assert!(done.success(), "{verb} the sound service");
+    };
+    let _back = Afterwards(|| {
+        let _ = std::process::Command::new("net").args(["start", "Audiosrv"]).output();
+    });
+    let run = record();
+    std::thread::sleep(Duration::from_secs(1));
+    play_elsewhere(Duration::from_secs(3));
+    service("Stop");
+    eprintln!("stopped at {}: {:?}", run.clock.now_ms(), run.track.status());
+    std::thread::sleep(Duration::from_secs(3));
+    service("Start");
+    wait_for("the sound is back", Duration::from_secs(20), || {
+        cpal::default_host().default_output_device().is_some_and(|d| d.default_output_config().is_ok())
+    });
+    let again = run.clock.now_ms();
+    play_elsewhere(Duration::from_secs(6));
+    // The other program needs a moment to start, and a dead stream is noticed
+    // after one or two looks.
+    check_both(run, again, 4_000);
+}
+
+/// The same, with an output that is switched off in the sound settings.
+#[test]
+#[ignore]
+fn real_windows_output_is_switched_off_and_on() {
+    let id = cpal::default_host().default_output_device().and_then(|d| d.id().ok()).expect("an output").id().to_string();
+    let _back = Afterwards(|| {
+        let _ = show_output(&id, true);
+    });
+    let run = record();
+    std::thread::sleep(Duration::from_secs(1));
+    play_elsewhere(Duration::from_secs(3));
+    show_output(&id, false).unwrap();
+    wait_for("the loss is noticed", Duration::from_secs(10), || run.track.status().lost);
+    show_output(&id, true).unwrap();
+    wait_for("the output is found again", Duration::from_secs(20), || !run.track.status().lost);
+    let again = run.clock.now_ms();
+    play_elsewhere(Duration::from_secs(4));
+    let events = check_both(run, again, 3_000);
     assert!(events.iter().any(|e| matches!(e, TrackEvent::Lost { .. })));
     assert!(events.iter().any(|e| matches!(e, TrackEvent::Gap { .. })));
+}
+
+/// What "Disable" in the sound control panel does. Windows has no documented way
+/// for it, so this calls the panel's own, and only in this test.
+fn show_output(id: &str, visible: bool) -> windows::core::Result<()> {
+    use std::ffi::c_void;
+    use windows::core::{Interface, GUID, HRESULT, HSTRING, PCWSTR};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+    const CLASS: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+    const INTERFACE: GUID = GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
+    /// The place of SetEndpointVisibility among the functions of IPolicyConfig.
+    const SHOW: usize = 14;
+    // SAFETY: the interface has had this shape since Windows 7. A wrong place
+    // would end this test program and nothing else.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let object: windows::core::IUnknown = CoCreateInstance(&CLASS, None, CLSCTX_ALL)?;
+        let mut policy: *mut c_void = std::ptr::null_mut();
+        object.query(&INTERFACE, &mut policy).ok()?;
+        let table = *policy.cast::<*const *const c_void>();
+        let show: unsafe extern "system" fn(*mut c_void, PCWSTR, i32) -> HRESULT =
+            std::mem::transmute(*table.add(SHOW));
+        let id = HSTRING::from(id);
+        let result = show(policy, PCWSTR(id.as_ptr()), visible.into());
+        drop(windows::core::IUnknown::from_raw(policy));
+        result.ok()
+    }
 }
 
 /// Half a minute of speech, out of the sound card and into words. The words are
