@@ -64,12 +64,21 @@ impl AudioSource for Scripted {
 
 /// Plays `value` in blocks of 10 ms at normal speed.
 fn play(sink: &mut SourceSink, stop: &AtomicBool, value: f32, blocks: usize) {
-    for _ in 0..blocks {
+    play_each(sink, stop, blocks, |_| value);
+}
+
+/// The same with a value for each block. It keeps to the clock, as a real
+/// microphone does: Windows may take 16 ms for a sleep of 10, and then 400 ms
+/// would bring only 250 ms of sound.
+fn play_each(sink: &mut SourceSink, stop: &AtomicBool, blocks: usize, value: impl Fn(usize) -> f32) {
+    let mut due = Instant::now();
+    for i in 0..blocks {
         if stop.load(Ordering::SeqCst) {
             return;
         }
-        sink.audio(&[value; RATE / 100], 1);
-        std::thread::sleep(Duration::from_millis(10));
+        sink.audio(&[value(i); RATE / 100], 1);
+        due += Duration::from_millis(10);
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
     }
 }
 
@@ -215,12 +224,7 @@ fn file_and_tap_get_the_same_audio() {
 fn an_open_microphone_gives_the_moment_before_the_key() {
     // The value tells how many blocks have been played.
     let source = Scripted::new(|sink, _, stop| {
-        for i in 1.. {
-            if stop.load(Ordering::SeqCst) {
-                return;
-            }
-            play(sink, stop, i as f32 / 10_000.0, 1);
-        }
+        play_each(sink, stop, usize::MAX, |i| (i + 1) as f32 / 10_000.0);
     });
     let opened = source.opened.clone();
     let mut rig = rig(source, |_| {});
