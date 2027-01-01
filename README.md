@@ -104,7 +104,7 @@ such as removing "um" are written for English.
 
 | Folder | What is in it |
 |---|---|
-| [`docs/`](docs) | [Installing](docs/INSTALL.md), [building](docs/BUILDING.md), [what it should do](docs/BEHAVIOUR.md), [licences](docs/THIRD-PARTY.md) |
+| [`docs/`](docs) | [Installing](docs/INSTALL.md), [building](docs/BUILDING.md), [what it should do](docs/BEHAVIOUR.md), [meetings](docs/MEETINGS.md), [licences](docs/THIRD-PARTY.md) |
 | [`src/`](src) | The windows you see (React and TypeScript) |
 | [`src-tauri/`](src-tauri) | The Windows app around them (Rust, Tauri) |
 | [`crates/`](crates) | Speech recognition and text clean-up |
