@@ -68,11 +68,22 @@ export function markText(line: Line): string {
 
 /** "The other side was not recorded from 3:10 to 6:52." */
 export function missingText(m: Meeting): string[] {
-  return m.missing.map(({ side, fromMs, toMs }) => {
+  return m.missing.map(({ side, fromMs, toMs, unwritten }) => {
     const who = side === "you" ? "Your side" : "The other side";
     const all = fromMs <= 1000 && toMs >= m.durationMs - 1000;
-    return all ? `${who} was not recorded.` : `${who} was not recorded from ${clockTime(fromMs)} to ${clockTime(toMs)}.`;
+    return `${who} was ${unwritten ? "recorded but not written down" : "not recorded"}${all ? "" : ` from ${clockTime(fromMs)} to ${clockTime(toMs)}`}.`;
   });
+}
+
+const dayOf = (at: number) => new Date(at).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+
+/** What a transcript that was not finished lacks, and how long that can still be put right. */
+export function unfinishedText(m: Meeting, words: boolean): { what: string; until: string } {
+  const from = m.unwrittenFromMs ?? 0;
+  return {
+    what: words ? `The rest of the transcript is missing. The recording is only written down up to ${clockTime(from)}.` : "The transcript is missing.",
+    until: !m.hasAudio ? "" : m.audioUntil ? `The sound is kept until ${dayOf(m.audioUntil)}.` : "The sound is kept.",
+  };
 }
 
 export const lengthOf = (ms: number): string => (ms < 60_000 ? "under a minute" : hoursAndMinutes(ms / 60_000));

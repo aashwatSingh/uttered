@@ -10,6 +10,7 @@ import { errorMessage } from "./api";
 const WAIT = 6000;
 let hidden: ReadonlySet<string> = new Set();
 const watchers = new Set<() => void>();
+const sending = new Set<Promise<void>>();
 const waiting = new Map<number, { keys: string[]; send: () => Promise<unknown>; timer: ReturnType<typeof setTimeout>; toastId: number }>();
 let next = 1;
 
@@ -20,12 +21,18 @@ function setHidden(change: (set: Set<string>) => void) {
   watchers.forEach((fn) => fn());
 }
 
-async function commit(id: number) {
+function commit(id: number): Promise<void> {
   const job = waiting.get(id);
-  if (!job) return;
+  if (!job) return Promise.resolve();
   waiting.delete(id);
   clearTimeout(job.timer);
   closeToast(job.toastId);
+  const sent = send(job).finally(() => void sending.delete(sent));
+  sending.add(sent);
+  return sent;
+}
+
+async function send(job: { keys: string[]; send: () => Promise<unknown> }) {
   try {
     await job.send();
     // Leave it hidden: ids are never used twice, and the list may not have reloaded yet.
@@ -56,7 +63,11 @@ export function deleteWithUndo(kind: string, ids: string[], text: string, send: 
   waiting.set(id, { keys, send, toastId, timer: setTimeout(() => void commit(id), WAIT) });
 }
 
-export const flushDeletes = () => Promise.all([...waiting.keys()].map(commit));
+/** Resolves when everything that was deleted is gone, also what is on its way already. */
+export async function flushDeletes(): Promise<void> {
+  [...waiting.keys()].forEach((id) => void commit(id));
+  await Promise.all([...sending]);
+}
 
 export function useHidden(kind: string): (id: string) => boolean {
   const set = useSyncExternalStore(

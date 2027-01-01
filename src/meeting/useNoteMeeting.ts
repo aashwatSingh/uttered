@@ -4,6 +4,7 @@ import { useApp } from "../lib/store";
 import { toast } from "../lib/toast";
 import type { Meeting } from "../lib/types";
 import { useWay } from "../ui/Glide";
+import { writeMeeting } from "./actions";
 import { meetingSettings, useLines, useMeeting, useMeetingState, type Lines } from "./data";
 import { useWriters, writerInUse } from "./Writers";
 
@@ -15,6 +16,10 @@ export const PARTS = [
 export type Part = (typeof PARTS)[number]["value"];
 
 export const isWorking = (m: Meeting) => m.status === "transcribing" || m.status === "waiting" || m.status === "writing";
+/** Speech recognition failed before the end, so there is more in the sound than in the transcript. */
+export const isUnfinished = (m: Meeting) => m.status === "failed" && m.unwrittenFromMs !== null && m.unwrittenFromMs !== undefined;
+/** Some of it was never written down, and cannot be any more. */
+export const hasLostWords = (m: Meeting) => m.missing.some((x) => x.unwritten);
 export const anyWords = (said: Lines) => Boolean(said.lines?.some((l) => l.side !== "mark" && !l.echo));
 
 export interface NoteMeeting {
@@ -63,7 +68,7 @@ export function useNoteMeeting(noteId: string, listed: Meeting | undefined, reco
     // It was stopped just now. Whoever is still typing goes on typing.
     if (stopped) choose(document.activeElement === typing.current ? "notes" : able === false ? "transcript" : "summary");
     // An older one opens at the best part it has.
-    else if (!recording && part === null && now) setPart(now.written || now.status === "failed" || isWorking(now) ? "summary" : "transcript");
+    else if (!recording && part === null && now) setPart(now.written || (now.status === "failed" && !isUnfinished(now)) || isWorking(now) ? "summary" : "transcript");
   }, [recording, part, now, able, choose, typing]);
 
   // The summary came while another part is open. Say so, and leave the person where they are.
@@ -81,6 +86,10 @@ export function useNoteMeeting(noteId: string, listed: Meeting | undefined, reco
     // It tried and wrote nothing, and nobody stopped it.
     setLittle((old.status === "writing" || old.status === "waiting") && now.status === "ready" && !now.written && !stopped.current);
     stopped.current = false;
+    if (isUnfinished(now)) {
+      if (part !== "transcript") toast({ text: "The transcript could not be finished.", tone: "problem", action: { label: "Show", run: () => choose("transcript") } });
+      return;
+    }
     if (part === "summary") return;
     if (now.status === "failed") toast({ text: "The summary was not written.", tone: "problem", action: { label: "Show", run: () => choose("summary") } });
     else if (now.written) toast({ text: "The summary is ready.", action: { label: "Show", run: () => choose("summary") } });
@@ -93,7 +102,7 @@ export function useNoteMeeting(noteId: string, listed: Meeting | undefined, reco
     const was = couldWrite.current;
     couldWrite.current = able;
     if (was !== false || !able || !now || now.written || now.status !== "ready" || !words) return;
-    api.writeMeeting(noteId).catch((error) => toast({ text: errorMessage(error), tone: "problem" }));
+    void writeMeeting(noteId);
   }, [able, now, words, noteId]);
 
   const way = useWay(part, PARTS.findIndex((p) => p.value === part));

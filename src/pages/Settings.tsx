@@ -6,6 +6,7 @@ import { allLanguages } from "../lib/language";
 import { hrefFor, useRoute } from "../lib/route";
 import { addressProblem, hostOf, isLocal } from "../lib/address";
 import { toast } from "../lib/toast";
+import { flushDeletes } from "../lib/undo";
 import type { CleanupLevel, HistoryKeep, Platform, PolishProvider, PolishTest, Settings, Theme } from "../lib/types";
 import { MeetingsSection } from "../meeting/MeetingsSection";
 import { Button, Field, Keys, Pick, Select } from "../ui/controls";
@@ -629,6 +630,7 @@ function Privacy() {
   const exportAll = async () => {
     setExporting(true);
     try {
+      await flushDeletes();
       const path = await api.exportData();
       if (path) toast({ text: `Saved to ${path}`, ms: 7000 });
     } catch (error) {

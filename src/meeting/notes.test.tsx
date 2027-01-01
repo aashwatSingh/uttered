@@ -1,78 +1,9 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "../lib/api";
-import type { MockApi } from "../lib/mock";
-import { AppProvider, forgetLists } from "../lib/store";
-import { clearToasts } from "../lib/toast";
-import type { Meeting, MeetingWarning, Note, Settings } from "../lib/types";
-import { Notes } from "../pages/Notes";
-import { Toaster } from "../ui/Toaster";
+import { act, fireEvent, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { MeetingWarning } from "../lib/types";
+import { inside, liveId, mine, mock, openPart, pane, pass, press, recording, saved, show, startClean, state, write } from "./testing";
 
-// jsdom has no modal dialogs, draws nothing and does not scroll.
-HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
-  this.open = true;
-};
-HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
-  this.open = false;
-};
-Element.prototype.scrollIntoView = () => undefined;
-Element.prototype.scrollTo = (() => undefined) as never;
-window.scrollTo = (() => undefined) as never;
-HTMLCanvasElement.prototype.getContext = (() => null) as never;
-
-const mock = api as MockApi;
-const asItWas = structuredClone((mock.meetings as unknown as { kept: Map<string, Meeting> }).kept.get("m1")!);
-/** In small steps, because React only draws between them. */
-const pass = async (ms: number) => {
-  for (let gone = 0; gone < ms; gone += 50) await act(() => vi.advanceTimersByTimeAsync(Math.min(50, ms - gone)));
-};
-const inside = mock as unknown as { notes: Note[]; settings: Settings; meetings: { kept: Map<string, Meeting> } };
-const saved = (id: string) => inside.notes.find((n) => n.id === id);
-const state = () => mock.meetings.current();
-const liveId = () => {
-  const s = state();
-  return s.kind === "idle" ? "" : s.noteId;
-};
-
-async function show(hash: string) {
-  render(
-    <AppProvider waiting={() => null}>
-      <Notes />
-      <Toaster />
-    </AppProvider>,
-  );
-  await pass(50);
-  window.location.hash = hash;
-  act(() => void window.dispatchEvent(new Event("hashchange")));
-  await pass(200);
-}
-const mine = () => screen.getByLabelText<HTMLTextAreaElement>("My notes", { selector: "textarea" });
-const write = (text: string) => fireEvent.change(mine(), { target: { value: text } });
-const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
-const openPart = () => screen.queryAllByRole("tab", { selected: true }).map((t) => t.textContent);
-const pane = (name: string) => document.querySelector<HTMLElement>(`.pane-${name}`)!;
-
-/** Starts a recording from the list and waits until it runs. */
-async function recording() {
-  press("Record a meeting");
-  await pass(1200);
-  expect(state().kind).toBe("recording");
-}
-
-beforeEach(() => {
-  vi.useFakeTimers();
-  inside.settings.meetings.told = true;
-  Object.assign(inside.meetings.kept.get("m1")!, structuredClone(asItWas));
-  forgetLists();
-  clearToasts();
-});
-afterEach(async () => {
-  cleanup();
-  mock.flags.clear();
-  if (state().kind === "recording") mock.meetings.stop();
-  await vi.advanceTimersByTimeAsync(20_000);
-  vi.useRealTimers();
-});
+startClean();
 
 describe("starting", () => {
   it("says first that the others must be told, and starts only when asked to", async () => {

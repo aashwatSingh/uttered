@@ -97,6 +97,7 @@ export const MEETING_FLAGS = [
   "cannotWrite", // and no way to run one
   "tooLittle", // it finds nothing to write
   "writeFails", // it stops half way
+  "wordsFail", // the speech model stops before everything is written down
   "nobodySpoke", // a meeting with no words
   "noSpace", // recording cannot start
   "noSound",
@@ -182,9 +183,13 @@ export class MockMeetings {
     if (this.host.has("meetingStates")) {
       const day = now - 2 * DAY;
       const speakers = withEchoes(script(SCRIPT.length, 7));
-      this.add("m2", "Call with the printers", "", day, { written: WRITTEN, ended: "cutOff", missing: [{ side: "them", fromMs: 190_000, toMs: 412_000 }], speakers: true }, speakers);
+      this.add("m2", "Call with the printers", "", day, { written: WRITTEN, ended: "cutOff", missing: [{ side: "them", fromMs: 190_000, toMs: 412_000, unwritten: false }], speakers: true }, speakers);
       this.add("m3", "Crew call", "", day - DAY, { status: "failed", error: "The writing model ran out of memory. Close some programs and try again.", hasAudio: true });
       this.add("m4", "Meeting, 9:30", "", day - 2 * DAY, { durationMs: 4 * MINUTE }, []);
+      const half = script(SCRIPT.length, 7).slice(0, 20);
+      const unwrittenFromMs = half.at(-1)!.endMs + 1000;
+      this.add("m6", "Site visit", "", day - 4 * DAY, { ...unfinished(unwrittenFromMs, now + 3 * DAY), durationMs: 30 * MINUTE }, half);
+      this.add("m7", "Call with the crew", "", day - 4 * DAY, { ...unfinished(0, now + 3 * DAY), durationMs: 12 * MINUTE }, []);
       this.add("m5", "Lease questions", "", day - 3 * DAY, { written: null, hasAudio: true });
     }
     const long = this.host.has("longMeeting");
@@ -194,7 +199,7 @@ export class MockMeetings {
   private add(id: string, title: string, body: string, startedAt: number, more: Partial<Meeting>, lines = script(SCRIPT.length, 7)) {
     const durationMs = more.durationMs ?? Math.max(0, ...lines.map((l) => l.endMs)) + 4000;
     this.host.addNote(id, title, body, startedAt + durationMs);
-    this.kept.set(id, { ...blank(id, startedAt), ended: "stopped", ...more, durationMs, writtenBy: more.written ? "writer-small" : null, lines });
+    this.kept.set(id, { ...blank(id, startedAt), ended: "stopped", autoTitle: title.startsWith("Meeting") ? title : "Meeting", ...more, durationMs, writtenBy: more.written ? "writer-small" : null, lines });
   }
 
   /** A recording that has been running for a while. */
@@ -236,8 +241,9 @@ export class MockMeetings {
     if (noteId && this.kept.has(noteId)) throw fail("meetingBusy", "This note has a meeting already. Record the next one in a new note.");
     const now = Date.now();
     const id = noteId ?? `m${now}`;
-    if (!noteId) this.host.addNote(id, `Meeting, ${new Date(now).toLocaleString("en-US", { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}`, "", now);
-    this.kept.set(id, { ...blank(id, now), status: "recording", lines: [] });
+    const autoTitle = `Meeting, ${new Date(now).toLocaleString("en-US", { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}`;
+    if (!noteId) this.host.addNote(id, autoTitle, "", now);
+    this.kept.set(id, { ...blank(id, now), autoTitle, status: "recording", lines: [] });
     this.coming = this.host.has("nobodySpoke") ? [] : script(2400);
     this.next = 1;
     this.set({ kind: "starting", noteId: id });
@@ -376,6 +382,11 @@ export class MockMeetings {
       clearInterval(timer);
       if (mine) this.set({ kind: "idle" });
       if (!this.kept.has(k.noteId)) return;
+      if (this.host.has("wordsFail")) {
+        const from = Math.max(0, ...k.lines.map((l) => l.endMs));
+        Object.assign(k, unfinished(from, Date.now() + 7 * DAY));
+        return this.host.emit("meetingsChanged", null);
+      }
       k.status = "ready";
       k.hasAudio = this.host.settings().keepAudioDays > 0;
       if (this.writer() && k.lines.some((l) => l.side !== "mark")) this.write(k.noteId);
@@ -450,6 +461,7 @@ export class MockMeetings {
 
   write(noteId: string) {
     const k = this.of(noteId);
+    if (k.unwrittenFromMs !== null) return this.writeDown(k);
     const by = this.writer();
     if (!by) throw fail("meetingNoWriter", "Download a writing model first.");
     clearInterval(this.writing.get(noteId));
@@ -481,6 +493,25 @@ export class MockMeetings {
     );
   }
 
+  /** The rest of the words, after that failed. */
+  private writeDown(k: Kept) {
+    const from = k.unwrittenFromMs!;
+    Object.assign(k, { status: "transcribing", error: null, progress: 0.2, unwrittenFromMs: null });
+    this.host.emit("meetingsChanged", null);
+    setTimeout(() => {
+      if (!this.kept.has(k.noteId)) return;
+      if (this.host.has("wordsFail")) Object.assign(k, unfinished(from, Date.now() + 7 * DAY));
+      else {
+        const last = Math.max(0, ...k.lines.map((l) => l.n));
+        k.lines.push(...script(SCRIPT.length, 7).filter((l) => l.startMs >= from && l.startMs < k.durationMs).map((l, i) => ({ ...l, n: last + 1 + i })));
+        Object.assign(k, { status: "ready", progress: null, hasAudio: false, audioUntil: null });
+        this.host.emit("meetingLines", { noteId: k.noteId, after: last });
+      }
+      this.host.emit("meetingsChanged", null);
+      if (k.status === "ready" && this.writer()) this.write(k.noteId);
+    }, 1500 / this.rate);
+  }
+
   private end(k: Kept, change: Partial<Meeting>) {
     clearInterval(this.writing.get(k.noteId));
     this.writing.delete(k.noteId);
@@ -499,7 +530,12 @@ export class MockMeetings {
   }
 
   deleteAudio(noteId: string): Meeting {
-    this.of(noteId).hasAudio = false;
+    const k = this.of(noteId);
+    Object.assign(k, { hasAudio: false, audioUntil: null });
+    if (k.unwrittenFromMs !== null) {
+      for (const side of ["you", "them"] as const) k.missing.push({ side, fromMs: k.unwrittenFromMs, toMs: k.durationMs, unwritten: true });
+      Object.assign(k, { unwrittenFromMs: null, status: "ready", error: null });
+    }
     this.host.emit("meetingsChanged", null);
     return this.get(noteId)!;
   }
@@ -507,7 +543,7 @@ export class MockMeetings {
   async copy(noteId: string, what: MeetingPart): Promise<void> {
     const k = this.of(noteId);
     const note = this.host.noteText(noteId);
-    const out = [`# ${note?.title || "Meeting"}`, ...k.missing.map((m) => `_${NAMES[m.side]}: nothing was recorded from ${stamp(m.fromMs)} to ${stamp(m.toMs)}._`)];
+    const out = [`# ${note?.title || "Meeting"}`, ...k.missing.map((m) => `_${NAMES[m.side]}: nothing was ${m.unwritten ? "written down" : "recorded"} from ${stamp(m.fromMs)} to ${stamp(m.toMs)}._`)];
     if (what !== "transcript" && k.written) {
       const list = (title: string, items: Written["actions"]) =>
         items.length ? [`## ${title}\n\n${items.map((i) => `- ${i.text}${i.owner || i.due ? ` (${[i.owner, i.due].filter(Boolean).join(", ")})` : ""}`).join("\n")}`] : [];
@@ -572,6 +608,14 @@ export class MockMeetings {
   }
 }
 
+const unfinished = (unwrittenFromMs: number, audioUntil: number): Partial<Meeting> => ({
+  status: "failed",
+  error: "The speech model stopped while it wrote down the meeting.",
+  unwrittenFromMs,
+  hasAudio: true,
+  audioUntil,
+});
+
 const blank = (noteId: string, startedAt: number): Meeting => ({
   noteId,
   startedAt,
@@ -586,6 +630,9 @@ const blank = (noteId: string, startedAt: number): Meeting => ({
   ended: null,
   speakers: false,
   missing: [],
+  unwrittenFromMs: null,
+  audioUntil: null,
+  autoTitle: "Meeting",
 });
 
 const running = (noteId: string, startedAt: number): Recording => ({

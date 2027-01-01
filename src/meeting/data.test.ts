@@ -110,7 +110,7 @@ describe("words", () => {
     expect([0, 59_999, 60_000, 3_599_999, 3_600_000, 7_325_000].map(clockTime)).toEqual(["0:00", "0:59", "1:00", "59:59", "1:00:00", "2:02:05"]);
   });
   it("says which side is missing, and when", () => {
-    const meeting = { durationMs: 60_000, missing: [{ side: "them", fromMs: 190_000, toMs: 412_000 }, { side: "you", fromMs: 0, toMs: 60_000 }] } as Meeting;
+    const meeting = { durationMs: 60_000, missing: [{ side: "them", fromMs: 190_000, toMs: 412_000, unwritten: false }, { side: "you", fromMs: 0, toMs: 60_000, unwritten: false }] } as Meeting;
     expect(missingText(meeting)).toEqual(["The other side was not recorded from 3:10 to 6:52.", "Your side was not recorded."]);
   });
   it("names every mark", () => {

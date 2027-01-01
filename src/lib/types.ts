@@ -306,7 +306,14 @@ export interface Meeting {
   ended: MeetingEnd | null;
   /** The microphone hears the loudspeakers, so what they said is heard twice. */
   speakers: boolean;
-  missing: { side: Side; fromMs: number; toMs: number }[];
+  /** `unwritten`: it was recorded, and its sound went before it was written down. */
+  missing: { side: Side; fromMs: number; toMs: number; unwritten: boolean }[];
+  /** Writing down stopped here because something failed. Null once it is complete, and while it goes on. */
+  unwrittenFromMs: number | null;
+  /** When the sound is deleted by itself. Null without sound. */
+  audioUntil: number | null;
+  /** The title its note was given. With another one, the note stays when the meeting is deleted. */
+  autoTitle: string;
 }
 
 export interface Written {
