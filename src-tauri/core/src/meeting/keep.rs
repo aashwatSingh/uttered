@@ -14,7 +14,15 @@ use uttered_engine::{cut_off_recording, silence_recording, Side};
 /// A file with this name says that the folder has to go.
 const CONDEMNED: &str = "delete";
 /// And this one that the whole meeting has to, which the database may not know.
+/// It says whether the note stays in any case.
 const DISCARDED: &str = "discard";
+/// A recording in here could not be opened. The next start tries again.
+const AGAIN: &str = "again";
+/// How many attempts to write it down have begun and not come back: a crash
+/// inside the speech library ends the whole program.
+const TRIES: &str = "tries";
+/// After so many, a start does not try again by itself.
+pub(super) const ENOUGH_TRIES: u32 = 2;
 /// How long a folder stays that no meeting names. The database may have been
 /// damaged, and somebody may bring it back.
 const UNNAMED: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -35,15 +43,54 @@ pub(super) fn condemn(folder: &Path) {
 }
 
 /// The same for the meeting with everything in it.
-pub(super) fn condemn_all(folder: &Path) {
+pub(super) fn condemn_all(folder: &Path, keep_note: bool) {
     condemn(folder);
+    mark(folder, DISCARDED, if keep_note { "keep" } else { "" });
+}
+
+fn mark(folder: &Path, name: &str, text: &str) {
     if folder.is_dir() {
-        let _ = std::fs::write(folder.join(DISCARDED), b"");
+        if let Err(e) = std::fs::write(folder.join(name), text) {
+            log::warn!("meeting: a folder could not be marked: {e}");
+        }
     }
 }
 
-pub(super) fn is_discarded(folder: &Path) -> bool {
-    folder.join(DISCARDED).exists()
+/// If the meeting has to go: whether its note stays in any case.
+pub(super) fn is_discarded(folder: &Path) -> Option<bool> {
+    std::fs::read_to_string(folder.join(DISCARDED)).ok().map(|text| text == "keep")
+}
+
+/// Deletes the sound and leaves the marks, so that the next start goes on.
+pub(super) fn empty(folder: &Path) {
+    for side in [Side::You, Side::Them] {
+        let _ = std::fs::remove_file(file_of(folder, side));
+    }
+}
+
+pub(super) fn try_again(folder: &Path, later: bool) {
+    if later {
+        mark(folder, AGAIN, "");
+    } else {
+        let _ = std::fs::remove_file(folder.join(AGAIN));
+    }
+}
+
+pub(super) fn is_for_later(folder: &Path) -> bool {
+    folder.join(AGAIN).exists()
+}
+
+pub(super) fn tries(folder: &Path) -> u32 {
+    std::fs::read_to_string(folder.join(TRIES)).ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0)
+}
+
+/// Written before an attempt begins. 0: one has come back.
+pub(super) fn set_tries(folder: &Path, tries: u32) {
+    if tries > 0 {
+        mark(folder, TRIES, &tries.to_string());
+    } else {
+        let _ = std::fs::remove_file(folder.join(TRIES));
+    }
 }
 
 /// Makes the folder for a new recording. The note may have had one before, of
@@ -126,7 +173,8 @@ pub(super) fn sweep(root: &Path, database: &Path, store: &Store) {
     for folder in folders.flatten().map(|f| f.path()).filter(|p| p.is_dir()) {
         let name = folder.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let goes = if folder.join(CONDEMNED).exists() {
-            true
+            // Its mark is all that says so as long as the database has it.
+            is_discarded(&folder).is_none() || matches!(store.meeting(&name), Ok(None))
         } else {
             match store.meeting(&name) {
                 Ok(Some(m)) => !m.audio,

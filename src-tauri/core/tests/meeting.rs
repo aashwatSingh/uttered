@@ -36,6 +36,8 @@ struct Model {
     fail_after: AtomicU32,
     /// The sound of each piece so far.
     pieces: Mutex<Vec<u64>>,
+    /// It takes the whole program with it, as a fault in the speech library can.
+    crashes: AtomicBool,
     /// It cannot be loaded.
     missing: AtomicBool,
     loads: AtomicU32,
@@ -57,6 +59,9 @@ impl Recognizer for Writes {
     fn transcribe_timed(&mut self, pcm: &[f32], _: &Hints) -> Result<Vec<Word>, EngineError> {
         let m = &self.0;
         m.begun.fetch_add(1, SeqCst);
+        if m.crashes.load(SeqCst) {
+            std::process::abort();
+        }
         std::thread::sleep(Duration::from_millis(m.slow.load(SeqCst).into()));
         if m.fails.load(SeqCst) {
             return Err(EngineError::new(ErrorKind::ModelFailed, "It broke."));
@@ -160,6 +165,10 @@ impl Ui for Seen {
     }
 }
 
+fn now() -> i64 {
+    std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as i64
+}
+
 /// Speech at these seconds, three seconds each, in a file that long.
 fn track(path: &Path, at: &[f64], seconds: f64, offset: f32) {
     let speech = read_wav(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/engine/tests/data/speech.wav")).unwrap();
@@ -188,12 +197,31 @@ fn track(path: &Path, at: &[f64], seconds: f64, offset: f32) {
     std::fs::write(path, out).unwrap();
 }
 
+/// Where a test has its files. Gone afterwards, if it is the test's own.
+struct Home(PathBuf, Option<tempfile::TempDir>);
+
+impl Home {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+fn home() -> Arc<Home> {
+    let dir = tempfile::tempdir().unwrap();
+    Arc::new(Home(dir.path().into(), Some(dir)))
+}
+
+/// One that another process works in too.
+fn home_in(path: &Path) -> Arc<Home> {
+    Arc::new(Home(path.into(), None))
+}
+
 struct Stage {
     core: Arc<Core>,
     room: Arc<Room>,
     seen: Arc<Seen>,
     model: Arc<Model>,
-    dir: Arc<tempfile::TempDir>,
+    dir: Arc<Home>,
     /// Of each meeting: how much was recorded when it began to play.
     late: Mutex<HashMap<String, u64>>,
     /// The meeting that started last, or is looked at.
@@ -206,19 +234,20 @@ const THEM: [f64; 3] = [6.0, 16.0, 26.0];
 const LONG: f64 = 30.0;
 
 fn stage() -> Stage {
-    stage_in(Arc::new(tempfile::tempdir().unwrap()), 8.0, &YOU, &THEM, LONG)
+    stage_in(home(), 8.0, &YOU, &THEM, LONG)
 }
 
 fn stage_at(speed: f64) -> Stage {
-    stage_in(Arc::new(tempfile::tempdir().unwrap()), speed, &YOU, &THEM, LONG)
+    stage_in(home(), speed, &YOU, &THEM, LONG)
 }
 
-fn stage_in(dir: Arc<tempfile::TempDir>, speed: f64, you: &[f64], them: &[f64], seconds: f64) -> Stage {
+fn stage_in(dir: Arc<Home>, speed: f64, you: &[f64], them: &[f64], seconds: f64) -> Stage {
     stage_with(dir, speed, (you, them, seconds), |_| {})
 }
 
 /// `prepare` changes the model before anything can use it.
-fn stage_with(dir: Arc<tempfile::TempDir>, speed: f64, (you, them, seconds): (&[f64], &[f64], f64), prepare: impl FnOnce(&Model)) -> Stage {
+fn stage_with(dir: Arc<Home>, speed: f64, tracks: (&[f64], &[f64], f64), prepare: impl FnOnce(&Model)) -> Stage {
+    let (you, them, seconds) = tracks;
     uttered_core::keychain::use_memory_only();
     let sound = dir.path().join("sound");
     std::fs::create_dir_all(&sound).unwrap();
@@ -422,9 +451,7 @@ fn after_a_crash_the_rest_is_written_down() {
     const CHILD: &str = "UTTERED_TEST_CRASH_IN";
     const NAME: &str = "after_a_crash_the_rest_is_written_down";
     if let Some(dir) = std::env::var_os(CHILD) {
-        let dir = PathBuf::from(dir);
-        // Never removed by this side: the test wants what is left behind.
-        let s = stage_in(Arc::new(tempfile::Builder::new().disable_cleanup(true).rand_bytes(0).prefix("run").tempdir_in(dir).unwrap()), 2.0, &YOU, &THEM, LONG);
+        let s = stage_in(home_in(Path::new(&dir)), 2.0, &YOU, &THEM, LONG);
         s.model.slow.store(150, SeqCst);
         let id = s.start();
         s.record(23_500);
@@ -435,16 +462,14 @@ fn after_a_crash_the_rest_is_written_down() {
     let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", NAME]).env(CHILD, dir.path()).output().unwrap();
     assert!(!out.status.success(), "it should have crashed");
 
-    let run = Arc::new(tempfile::Builder::new().disable_cleanup(true).rand_bytes(0).prefix("back").tempdir_in(dir.path()).unwrap());
-    std::fs::rename(dir.path().join("run/data"), run.path().join("data")).unwrap();
     let before = {
-        let (store, _) = uttered_core::store::Store::open(&run.path().join("data/uttered.db")).unwrap();
+        let (store, _) = uttered_core::store::Store::open(&dir.path().join("data/uttered.db")).unwrap();
         let all = store.meetings().unwrap();
         assert_eq!((all.len(), all[0].status, all[0].ended), (1, MeetingStatus::Recording, None));
         store.meeting_lines(&all[0].note_id, 0).unwrap()
     };
     assert!(!before.is_empty());
-    let s = stage_in(run, 8.0, &YOU, &THEM, LONG);
+    let s = stage_in(home_in(dir.path()), 8.0, &YOU, &THEM, LONG);
     let id = s.core.list_meetings().unwrap()[0].note_id.clone();
     let m = s.written(&id);
     assert_eq!((m.status, m.ended), (MeetingStatus::Ready, Some(Ended::CutOff)));
@@ -459,6 +484,96 @@ fn after_a_crash_the_rest_is_written_down() {
     s.check(&id, LineSide::Them, &THEM[..2]);
     s.check(&id, LineSide::You, &YOU[..s.said(&id, LineSide::You).len()]);
     until("without its sound", || !s.folder(&id).exists());
+}
+
+/// N6: nobody knows what is in a file that cannot be opened.
+#[test]
+fn a_recording_that_cannot_be_opened_is_kept_for_the_next_start() {
+    let (s, id) = left_behind_with(&[1.0], &[6.1], 12.0, |folder| {
+        // A folder in its place cannot be opened either, whoever asks.
+        std::fs::rename(folder.join("you.wav"), folder.join("kept")).unwrap();
+        std::fs::remove_file(folder.join("them.wav")).unwrap();
+        std::fs::create_dir(folder.join("you.wav")).unwrap();
+    }, |_| {});
+    let m = s.core.get_meeting(&id).unwrap().unwrap();
+    assert_eq!((m.status, m.unwritten_from_ms, m.has_audio), (MeetingStatus::Failed, Some(0), true), "{m:?}");
+    assert!(m.error.is_some() && s.folder(&id).join("kept").is_file());
+    s.core.shut_down();
+    let folder = s.folder(&id);
+    std::fs::remove_dir(folder.join("you.wav")).unwrap();
+    std::fs::rename(folder.join("kept"), folder.join("you.wav")).unwrap();
+    let s = stage_in(s.dir.clone(), 8.0, &YOU, &THEM, LONG);
+    assert_eq!(s.written(&id).status, MeetingStatus::Ready);
+    assert_eq!(s.lines(&id).len(), 1);
+}
+
+/// A crash inside the speech library would otherwise come back at every start.
+#[test]
+fn two_attempts_that_crash_are_enough() {
+    const CHILD: &str = "UTTERED_TEST_CRASHES_IN";
+    const NAME: &str = "two_attempts_that_crash_are_enough";
+    if let Some(dir) = std::env::var_os(CHILD) {
+        let s = stage_with(home_in(Path::new(&dir)), 8.0, (&YOU, &THEM, LONG), |m| m.crashes.store(true, SeqCst));
+        until("crashed, or given up", || s.core.list_meetings().unwrap()[0].status == MeetingStatus::Failed);
+        std::process::exit(0);
+    }
+    let (s, id) = left_behind(&[1.0, 11.3], &[6.1], 20.0, |m| m.slow.store(60_000, SeqCst));
+    // Before it has done anything, as if the computer had gone off.
+    let home = tempfile::tempdir().unwrap();
+    copy(&s.dir.path().join("data"), &home.path().join("data"));
+    std::fs::remove_file(home.path().join("data/meetings").join(&id).join("tries")).unwrap();
+    let run = || {
+        let me = std::env::current_exe().unwrap();
+        std::process::Command::new(me).args(["--exact", NAME]).env(CHILD, home.path()).output().unwrap()
+    };
+    for (attempt, comes_back) in [(1, false), (2, false), (3, true), (4, true)] {
+        let out = run();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.success(), comes_back, "{attempt}: {:?} {said}", out.status);
+    }
+    // The person may try again, and then it may work.
+    let s = stage_in(home_in(home.path()), 8.0, &YOU, &THEM, LONG);
+    let m = s.core.get_meeting(&id).unwrap().unwrap();
+    assert!(m.status == MeetingStatus::Failed && m.error.unwrap().contains("twice") && m.has_audio);
+    s.core.write_meeting(&id).unwrap();
+    assert_eq!(s.written(&id).status, MeetingStatus::Ready);
+    assert_eq!(s.lines(&id).len(), 3);
+}
+
+/// A deletion that the database refuses must not be reported as done.
+#[test]
+fn a_deletion_that_fails_says_so_and_is_finished_later() {
+    let (s, id) = left_behind(&[1.0], &[6.1], 12.0, |_| {});
+    s.written(&id);
+    s.keep_sound();
+    let db = rusqlite::Connection::open(s.dir.path().join("data/uttered.db")).unwrap();
+    db.execute_batch("CREATE TRIGGER no BEFORE DELETE ON meetings BEGIN SELECT raise(ABORT,'full'); END").unwrap();
+    // As a recording that is still there.
+    std::fs::create_dir_all(s.folder(&id)).unwrap();
+    std::fs::write(s.folder(&id).join("you.wav"), b"sound").unwrap();
+    assert!(s.core.discard_meeting(&id).is_err());
+    assert!(s.core.delete_note(&id).is_err());
+    assert_eq!(s.lines(&id).len(), 2);
+    assert!(!s.folder(&id).join("you.wav").exists() && s.folder(&id).join("discard").exists());
+    s.core.shut_down();
+    let again = stage_in(s.dir.clone(), 8.0, &YOU, &THEM, LONG);
+    assert!(again.folder(&id).join("discard").exists(), "the database still refuses");
+    again.core.shut_down();
+    db.execute_batch("DROP TRIGGER no").unwrap();
+    let again = stage_in(s.dir.clone(), 8.0, &YOU, &THEM, LONG);
+    assert!(again.core.get_meeting(&id).unwrap().is_none() && again.notes().is_empty() && !again.folder(&id).exists());
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let to = to.join(e.file_name());
+        if e.path().is_dir() {
+            copy(&e.path(), &to);
+        } else {
+            std::fs::copy(e.path(), to).unwrap();
+        }
+    }
 }
 
 /// N26a, the strict half: nothing that was said after that moment is left.
@@ -582,17 +697,22 @@ fn a_model_that_cannot_be_loaded_does_not_stop_the_recording() {
 /// A recording that an earlier run left behind. Everything about it is exact,
 /// while live tracks open when the computer finds time.
 fn left_behind(you: &[f64], them: &[f64], seconds: f64, model: impl FnOnce(&Model)) -> (Stage, String) {
-    let dir = Arc::new(tempfile::tempdir().unwrap());
+    left_behind_with(you, them, seconds, |_| {}, model)
+}
+
+fn left_behind_with(you: &[f64], them: &[f64], seconds: f64, change: impl FnOnce(&Path), model: impl FnOnce(&Model)) -> (Stage, String) {
+    let dir = home();
     let data = dir.path().join("data");
     std::fs::create_dir_all(&data).unwrap();
     let id = {
         let (store, _) = uttered_core::store::Store::open(&data.join("uttered.db")).unwrap();
-        store.create_meeting(None, 1_798_000_000_000).unwrap()
+        store.create_meeting(None, now()).unwrap()
     };
     let folder = data.join("meetings").join(&id);
     std::fs::create_dir_all(&folder).unwrap();
     track(&folder.join("you.wav"), you, seconds, 0.0);
     track(&folder.join("them.wav"), them, seconds, 0.1);
+    change(&folder);
     let s = stage_with(dir, 8.0, (&YOU, &THEM, LONG), model);
     (s, id)
 }
@@ -698,12 +818,12 @@ fn discarding_keeps_a_note_with_something_in_it() {
 /// The person deleted it, and then the computer went off.
 #[test]
 fn a_deletion_that_was_cut_off_is_finished_at_the_next_start() {
-    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let dir = home();
     let data = dir.path().join("data");
     std::fs::create_dir_all(&data).unwrap();
     let ids = {
         let (store, _) = uttered_core::store::Store::open(&data.join("uttered.db")).unwrap();
-        [(); 2].map(|()| store.create_meeting(None, 1_798_000_000_000).unwrap())
+        [(); 2].map(|()| store.create_meeting(None, now()).unwrap())
     };
     for id in &ids {
         let folder = data.join("meetings").join(id);
@@ -763,12 +883,12 @@ fn closing_uttered_keeps_the_recording_for_the_next_start() {
 /// left behind, because two devices never open at exactly the same moment.
 #[test]
 fn echoes_are_hidden_once_they_are_proven_and_then_all_of_them() {
-    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let dir = home();
     let data = dir.path().join("data");
     std::fs::create_dir_all(&data).unwrap();
     let id = {
         let (store, _) = uttered_core::store::Store::open(&data.join("uttered.db")).unwrap();
-        store.create_meeting(None, 1_798_000_000_000).unwrap()
+        store.create_meeting(None, now()).unwrap()
     };
     let folder = data.join("meetings").join(&id);
     std::fs::create_dir_all(&folder).unwrap();
@@ -827,6 +947,8 @@ fn a_meeting_that_cannot_start_says_why_and_leaves_nothing() {
     // A note that was there stays as it was.
     let note = s.core.store().unwrap().save_note(Note { id: "".into(), title: "".into(), body: "".into(), updated_at: 0, pinned: false }).unwrap().remove(0);
     s.core.start_meeting(Some(&note.id)).unwrap_err();
+    assert_eq!(s.notes().len(), 1, "it was there before, so it stays, empty as it is");
+    assert!(s.core.get_meeting(&note.id).unwrap().is_none());
 }
 
 /// N26: how long sound is kept.

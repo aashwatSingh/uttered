@@ -236,10 +236,12 @@ impl Core {
         }
         let Some(store) = self.store() else { return };
         for m in store.meetings().unwrap_or_default() {
-            if keep::is_discarded(&self.meeting_folder(&m.note_id)) {
-                self.stop_for_good(&m.note_id);
-                self.meeting_discarded(&m.note_id);
-            } else if matches!(m.status, MeetingStatus::Recording | MeetingStatus::Transcribing) {
+            let folder = self.meeting_folder(&m.note_id);
+            if let Some(keep_note) = keep::is_discarded(&folder) {
+                let _ = self.discard(&m.note_id, keep_note);
+            } else if matches!(m.status, MeetingStatus::Recording | MeetingStatus::Transcribing)
+                || (m.is_unfinished() && keep::is_for_later(&folder))
+            {
                 self.recover_meeting(store, &m);
             } else if m.status == MeetingStatus::Writing {
                 self.change_meeting(&m.note_id, |m| m.status = MeetingStatus::Waiting);
@@ -251,31 +253,55 @@ impl Core {
 
     fn recover_meeting(&self, store: &Store, m: &Stored) {
         let folder = self.meeting_folder(&m.note_id);
-        let length = [Track::You, Track::Them]
-            .into_iter()
-            .map(|side| file_of(&folder, side))
-            .filter(|file| file.is_file())
-            .filter_map(|file| repair_recording(&file).inspect_err(|e| log::warn!("meeting: not repaired: {:?}", e.kind())).ok())
-            .max()
-            .map_or(0, |d| d.as_millis() as i64);
+        // A file that cannot be opened may hold the whole meeting. Only one that
+        // was opened says what is in it.
+        let (mut length, mut closed) = (0, false);
+        for file in [Track::You, Track::Them].map(|side| file_of(&folder, side)) {
+            match file.try_exists().map(|there| there.then(|| repair_recording(&file))) {
+                Ok(None) => {}
+                Ok(Some(Ok(d))) => length = length.max(d.as_millis() as i64),
+                Ok(Some(Err(e))) => {
+                    log::warn!("meeting: a recording cannot be opened: {:?}", e.kind());
+                    closed = true;
+                }
+                Err(e) => {
+                    log::warn!("meeting: cannot look for a recording: {e}");
+                    closed = true;
+                }
+            }
+        }
         log::info!("meeting: found one that was not finished, {length} ms long");
-        if length == 0 && store.meeting_lines(&m.note_id, 0).is_ok_and(|l| l.is_empty()) {
+        if !closed && length == 0 && store.meeting_lines(&m.note_id, 0).is_ok_and(|l| l.is_empty()) {
             // It was cut off before there was anything.
-            keep::erase(&folder);
-            self.meeting_discarded(&m.note_id);
+            let _ = self.discard(&m.note_id, false);
             return;
         }
+        keep::try_again(&folder, closed);
+        let tries = keep::tries(&folder);
+        let why = if closed {
+            Some("The recording of this meeting could not be opened. It is kept, and Uttered tries again at the next start.")
+        } else if tries >= keep::ENOUGH_TRIES {
+            log::error!("meeting: gave up after {tries} attempts that did not come back");
+            Some("Uttered closed twice while it wrote down this recording, so it has stopped trying by itself. The recording is kept.")
+        } else {
+            None
+        };
         let now = self.change_meeting(&m.note_id, |m| {
             m.duration_ms = m.duration_ms.max(length);
-            m.status = MeetingStatus::Transcribing;
+            m.status = if why.is_some() { MeetingStatus::Failed } else { MeetingStatus::Transcribing };
+            m.error = why.map(String::from);
             m.ended.get_or_insert(Ended::CutOff);
         });
-        self.meetings.words.resume(&m.note_id, &folder, now.and_then(|m| m.ended));
+        if why.is_none() {
+            keep::set_tries(&folder, tries + 1);
+            self.meetings.words.resume(&m.note_id, &folder, now.and_then(|m| m.ended));
+        }
     }
 
     /// Before the program ends: closes the files. The next start goes on.
     pub(crate) fn close_meetings(&self) {
-        self.meetings.words.quit();
+        // What is stopped on purpose has not crashed.
+        self.meetings.words.quit().iter().for_each(|folder| keep::set_tries(folder, 0));
         self.meetings.scribe.quit();
         if self.meetings.ask(CLOSING, Message::Quit).is_none() {
             log::warn!("meeting: closing took too long");
@@ -316,15 +342,14 @@ impl Core {
             Ok(()) => {
                 self.models.hold(&model);
                 let start = |reply| Message::Start { note: id.clone(), folder: folder.clone(), max_hours, reply };
-                self.meetings.ask(PATIENCE, start).unwrap_or_else(|| {
-                    self.stop_for_good(&id);
-                    Err(AppError::new("internal", "The recording could not start. Restart Uttered."))
-                })
+                self.meetings
+                    .ask(PATIENCE, start)
+                    .unwrap_or_else(|| Err(AppError::new("internal", "The recording could not start. Restart Uttered.")))
             }
         };
         if let Err(e) = started {
-            keep::erase(&folder);
-            self.meeting_discarded(&id);
+            // A note that was there before is none of our business.
+            let _ = self.discard(&id, note_id.is_some());
             return Err(e);
         }
         self.meetings.tell(Shown::Notes);
@@ -359,17 +384,14 @@ impl Core {
     /// in it.
     pub fn discard_meeting(&self, note_id: &str) -> Result<()> {
         self.store_or_error()?.meeting(note_id)?.ok_or_else(gone)?;
-        self.stop_for_good(note_id);
-        self.meeting_discarded(note_id);
-        Ok(())
+        self.discard(note_id, false)
     }
 
     /// Deletes a note and everything that was recorded with it.
     pub fn delete_note(&self, id: &str) -> Result<Vec<Note>> {
         let store = self.store_or_error()?;
         if store.meeting(id)?.is_some() {
-            self.stop_for_good(id);
-            self.meetings.show_changed();
+            self.discard(id, false)?;
         }
         store.delete_note(id)
     }
@@ -425,8 +447,9 @@ impl Core {
             let model = self.models.for_meetings(&self.settings()).ok_or_else(|| {
                 AppError::new("meetingNoModel", "Writing down a meeting needs one of the Parakeet speech models. Download one first.")
             })?;
-            self.change_meeting(note_id, |m| (m.status, m.error) = (MeetingStatus::Transcribing, None));
-            self.meetings.words.resume(note_id, &folder, m.ended);
+            // The person asked for it, so it counts anew.
+            keep::set_tries(&folder, 0);
+            self.recover_meeting(self.store_or_error()?, &m);
             self.models.hold(&model);
             return Ok(());
         }
@@ -564,28 +587,29 @@ impl Core {
         }
     }
 
-    /// Takes a meeting out of everything that works on it, with its sound. When
-    /// this returns, nothing of it is written anywhere any more.
-    fn stop_for_good(&self, note_id: &str) {
+    /// Deletes a meeting with its sound, whatever is being done with it, and its
+    /// note if that is empty and not to be kept. If the database does not let
+    /// go of it, the next start does the rest, and the caller hears of it.
+    fn discard(&self, note_id: &str, keep_note: bool) -> Result<()> {
         let folder = self.meeting_folder(note_id);
-        keep::condemn_all(&folder);
+        keep::condemn_all(&folder, keep_note);
         if self.meetings.ask(PATIENCE, |reply| Message::Drop { note: note_id.into(), reply }).is_none() {
             log::error!("meeting: the recording did not stop");
         }
         self.meetings.words.forget(note_id);
         self.meetings.scribe.stop(note_id);
-        keep::erase(&folder);
-    }
-
-    /// Deletes the meeting from the database, and its note if it is empty.
-    fn meeting_discarded(&self, note_id: &str) {
-        let Some(store) = self.store() else { return };
-        match store.discard_meeting(note_id) {
+        match self.store_or_error()?.discard_meeting(note_id, keep_note) {
             Ok(_) => {
+                keep::erase(&folder);
                 self.meetings.tell(Shown::Notes);
                 self.meetings.show_changed();
+                Ok(())
             }
-            Err(e) => log::error!("meeting: not deleted: {}", e.code),
+            Err(e) => {
+                log::error!("meeting: not deleted: {}", e.code);
+                keep::empty(&folder);
+                Err(AppError::new(e.code, "The sound is deleted, but the words could not be deleted now. Check that the disk is not full, then try again. Otherwise Uttered does it at the next start."))
+            }
         }
     }
 

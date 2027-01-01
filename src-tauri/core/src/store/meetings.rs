@@ -55,7 +55,8 @@ impl Stored {
 
     /// The recording is not written down completely, and nobody is at it.
     pub fn is_unfinished(&self) -> bool {
-        self.status == MeetingStatus::Failed && self.done_you.min(self.done_them) < self.duration_ms
+        // Without a length nobody has been able to open it yet.
+        self.status == MeetingStatus::Failed && (self.done_you.min(self.done_them) < self.duration_ms || self.duration_ms == 0)
     }
 
     /// What the windows see, except for what only the settings and the
@@ -276,14 +277,15 @@ impl Store {
     }
 
     /// Deletes the meeting and keeps the note, unless nobody wrote anything in
-    /// it. Returns whether the note is still there.
-    pub fn discard_meeting(&self, note_id: &str) -> Result<bool> {
+    /// it. With `keep_note` it stays in any case, because it was there before.
+    /// Returns whether it is still there.
+    pub fn discard_meeting(&self, note_id: &str, keep_note: bool) -> Result<bool> {
         let mut db = self.db.lock();
         let tx = db.transaction().map_err(fail)?;
         if let Some(m) = get(&tx, note_id).map_err(fail)? {
             tx.execute("DELETE FROM meetings WHERE note_id=?1", [note_id]).map_err(fail)?;
-            let sql = "DELETE FROM notes WHERE id=?1 AND NOT pinned AND title IN ('',?2) AND trim(body, char(9,10,13,32))=''";
-            tx.execute(sql, params![note_id, title(&tx, m.started_at)?]).map_err(fail)?;
+            let sql = "DELETE FROM notes WHERE id=?1 AND NOT ?3 AND NOT pinned AND title IN ('',?2) AND trim(body, char(9,10,13,32))=''";
+            tx.execute(sql, params![note_id, title(&tx, m.started_at)?, keep_note]).map_err(fail)?;
         }
         let there = tx.query_row("SELECT EXISTS (SELECT 1 FROM notes WHERE id=?1)", [note_id], |r| r.get(0)).map_err(fail)?;
         tx.commit().map_err(fail)?;

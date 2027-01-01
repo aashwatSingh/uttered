@@ -348,15 +348,13 @@ impl Control {
             }
             Effect::Close { note, at, ended, missing } => self.close(core, note, at, ended, missing),
             Effect::Discard { note } => {
-                let (tracks, folder, to, core) = (self.tracks.take(), self.folder.clone(), self.to.clone(), core.clone());
+                let (tracks, to, core) = (self.tracks.take(), self.to.clone(), core.clone());
                 self.aside(move || {
-                    keep::condemn_all(&folder);
+                    // Whoever asked for it deletes the rest, and hears if that fails.
                     core.meetings.words.forget(&note);
                     if let Some(t) = tracks {
                         t.close();
                     }
-                    keep::erase(&folder);
-                    core.meeting_discarded(&note);
                     let _ = to.send(Message::Closed);
                 });
             }

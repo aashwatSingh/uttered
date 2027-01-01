@@ -10,6 +10,7 @@
 //! in the database.
 
 use super::hands::{model_stopped, Hands};
+use super::keep;
 use super::machine::{Event, Rest};
 use crate::app::Core;
 use crate::model::{AppError, Ended, LineSide, MeetingLines, Missing, Side};
@@ -360,8 +361,12 @@ impl Words {
         Some(Rest { note: j.note.clone(), done: j.done as f64 / j.total.max(1) as f64, ended: j.ended })
     }
 
-    pub fn quit(&self) {
-        self.change(|i| i.quit = true);
+    /// Returns the folders of the recordings that were being finished.
+    pub fn quit(&self) -> Vec<PathBuf> {
+        self.change(|i| {
+            i.quit = true;
+            i.jobs.iter().filter(|j| !j.live).map(|j| j.folder.clone()).collect()
+        })
     }
 
     // --- for the thread that works it off --------------------------------
@@ -449,6 +454,8 @@ struct Memory {
     aside: Option<PieceTask>,
     /// The last piece that gave words.
     good: Option<PieceTask>,
+    /// This attempt has come further than the last one, so it is a new one.
+    further: bool,
 }
 
 struct Worker {
@@ -545,6 +552,10 @@ impl Worker {
             match self.attempt(core, t) {
                 Ok(()) => {
                     self.words.done(t);
+                    let m = self.memory.entry(t.note.clone()).or_default();
+                    if !std::mem::replace(&mut m.further, true) {
+                        keep::set_tries(&t.folder, 0);
+                    }
                     self.blame_the_piece(core, &t.note);
                     core.meetings.progressed();
                     return self.judge(core, &t.note);

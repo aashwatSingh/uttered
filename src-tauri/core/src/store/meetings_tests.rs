@@ -261,11 +261,14 @@ fn discarding_keeps_what_the_person_wrote() {
     ] {
         let id = s.create_meeting(None, 1).unwrap();
         edit(&id, title, body, pinned);
-        assert_eq!(s.discard_meeting(&id).unwrap(), stays, "{title:?} {body:?} {pinned}");
+        assert_eq!(s.discard_meeting(&id, false).unwrap(), stays, "{title:?} {body:?} {pinned}");
         assert_eq!(s.notes().unwrap().iter().any(|n| n.id == id), stays);
         assert!(s.meeting(&id).unwrap().is_none());
-        assert_eq!(s.discard_meeting(&id).unwrap(), stays, "a second time changes nothing");
+        assert_eq!(s.discard_meeting(&id, false).unwrap(), stays, "a second time changes nothing");
     }
+    // One that was there before stays, even if it is empty.
+    let id = s.create_meeting(None, 1).unwrap();
+    assert!(s.discard_meeting(&id, true).unwrap() && s.meeting(&id).unwrap().is_none());
 }
 
 #[test]
