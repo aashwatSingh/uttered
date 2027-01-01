@@ -120,6 +120,8 @@ pub fn load_with(
             },
             multilingual,
         ),
+        // Not in the list that `find` looks in.
+        Kind::Writer => return Err(EngineError::new(ErrorKind::ModelFailed, "This model cannot recognise speech.")),
     };
     let native = NativeRecognizer::load(&NativeModel {
         family,

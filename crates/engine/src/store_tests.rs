@@ -774,3 +774,58 @@ fn a_file_that_cannot_be_read_proves_nothing() {
     assert_eq!(store.check("tiny"), Health::Unknown);
     assert!(!model.join(".broken").exists());
 }
+
+/// A model that is one plain file, like those that write meeting notes.
+fn plain(data: &[u8], urls: &[String]) -> &'static [ModelSpec] {
+    let urls: Vec<&'static str> = urls.iter().map(|u| &*Box::leak(u.clone().into_boxed_str())).collect();
+    let bytes = data.len() as u64;
+    Box::leak(Box::new([ModelSpec {
+        id: "tiny",
+        name: "Tiny",
+        description: "",
+        languages: &["en"],
+        urls: Box::leak(urls.into_boxed_slice()),
+        archive_bytes: bytes,
+        archive_sha256: hash(data),
+        root: "",
+        files: Box::leak(Box::new([FileSpec { name: crate::writers::WRITER_FILE, bytes, sha256: hash(data) }])),
+        kind: Kind::Writer,
+        max_seconds: 0.0,
+        speed: 1,
+        accuracy: 1,
+        credit: "",
+    }]))
+}
+
+#[test]
+fn a_plain_file_is_checked_and_put_in_place() {
+    let data = noise(700_000, 3);
+    let sent = data.clone();
+    // The connection breaks on the way.
+    let (url, requests) = serve(move |_, range, c| send(c, &sent, range, 300_000));
+    let run = run(plain(&data, &[url]));
+    assert_eq!(run.result, Ok(()));
+    assert_eq!((run.state(), run.left(), run.partials()), (ModelState::Ready, vec!["tiny".into()], vec![]));
+    let file = run.store.installed("tiny").unwrap().dir.join(crate::writers::WRITER_FILE);
+    assert!(fs::read(&file).unwrap() == data);
+    assert!(requests.lock().unwrap().iter().any(Option::is_some), "it went on where it broke");
+
+    // Damage on the disk is found, and the next download repairs it.
+    let mut spoilt = data.clone();
+    spoilt[500_000] ^= 1;
+    fs::write(&file, spoilt).unwrap();
+    assert_eq!(run.store.check("tiny"), Health::Damaged);
+    assert_eq!(run.state(), ModelState::Broken);
+    assert!(run.store.download("tiny", &CancelToken::new(), &|_| {}).is_ok());
+    assert_eq!(run.state(), ModelState::Ready);
+    fs::OpenOptions::new().write(true).open(&file).unwrap().set_len(1_000).unwrap();
+    assert!(run.store.installed("tiny").is_err(), "half a file is no model");
+}
+
+#[test]
+fn a_plain_file_with_other_contents_is_never_installed() {
+    let (data, mut other) = (noise(200_000, 3), noise(200_000, 3));
+    other[150_000] ^= 1;
+    let (url, _) = serve(move |_, range, c| send(c, &other, range, usize::MAX));
+    run(plain(&data, &[url])).assert_nothing_installed(ErrorKind::BadDownload);
+}

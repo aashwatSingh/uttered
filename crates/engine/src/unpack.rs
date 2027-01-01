@@ -106,7 +106,8 @@ pub(crate) enum UnpackError {
     Abandoned,
 }
 
-/// Unpacks the archive at `archive` into the new folder `staging`.
+/// Unpacks the archive at `archive` into the new folder `staging`, or moves it
+/// there if it is not an archive but the model itself.
 ///
 /// Returns only when the whole archive was read and its hash is right, so the
 /// folder can be used as it is.
@@ -128,6 +129,9 @@ pub(crate) fn unpack(
         hash: Sha256::new(),
         seen,
     };
+    if spec.root.is_empty() {
+        return take_file(spec, source, archive, staging);
+    }
     let mut tar = tar::Archive::new(bzip2::read::BzDecoder::new(source));
     let outcome = write_files(spec, &mut tar, staging);
     let mut source = tar.into_inner().into_inner();
@@ -141,6 +145,21 @@ pub(crate) fn unpack(
         return Err(UnpackError::Bad(format!("the archive has hash {hash}")));
     }
     Ok(())
+}
+
+/// The download is the one file of the model. It is hashed as it arrives and then
+/// moved, not copied: it can be larger than what is left on the disk.
+fn take_file(spec: &ModelSpec, mut source: GrowingFile<'_>, download: &Path, staging: &Path) -> Result<(), UnpackError> {
+    let mut buffer = vec![0u8; BLOCK];
+    while source.read(&mut buffer).map_err(classify)? > 0 {}
+    let hash = hex(&source.hash.finalize());
+    if hash != spec.archive_sha256 {
+        return Err(UnpackError::Bad(format!("the file has hash {hash}")));
+    }
+    drop(source.file);
+    // After a power cut, a file of the right size full of zeros would look fine.
+    fs::OpenOptions::new().write(true).open(download).and_then(|f| f.sync_all()).map_err(UnpackError::Disk)?;
+    crate::files::rename_patiently(download, &staging.join(spec.files[0].name)).map_err(UnpackError::Disk)
 }
 
 fn write_files<R: Read>(

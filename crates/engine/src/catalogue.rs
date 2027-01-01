@@ -16,6 +16,8 @@ pub(crate) enum Kind {
     /// NVIDIA Parakeet. `hotwords`: has the word list that word hints need.
     Parakeet { hotwords: bool },
     Whisper { prefix: &'static str, multilingual: bool },
+    /// Writes the notes of a meeting. Runs in another program, see `writers`.
+    Writer,
 }
 
 pub(crate) struct ModelSpec {
@@ -27,7 +29,8 @@ pub(crate) struct ModelSpec {
     pub urls: &'static [&'static str],
     pub archive_bytes: u64,
     pub archive_sha256: &'static str,
-    /// Folder inside the archive.
+    /// Folder inside the archive. Empty: the download is no archive but the one
+    /// file of the model.
     pub root: &'static str,
     /// The files that are needed. Everything else in the archive is skipped.
     pub files: &'static [FileSpec],

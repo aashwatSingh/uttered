@@ -89,6 +89,7 @@ mod transcriber;
 #[cfg(test)]
 mod transcriber_tests;
 mod unpack;
+mod writers;
 
 #[cfg(feature = "test-catalogue")]
 pub use store::test_model;
@@ -114,6 +115,7 @@ pub use store::{
 };
 pub use system::{microphone_access, MicrophoneAccess};
 pub use transcriber::{Live, Transcriber};
+pub use writers::WRITER_FILE;
 
 /// Sample rate of all audio after the recorder: 16 kHz mono, `f32` in -1..1.
 pub const SAMPLE_RATE: u32 = 16_000;

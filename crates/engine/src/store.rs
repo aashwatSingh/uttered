@@ -151,6 +151,12 @@ impl ModelStore {
         Self::with_catalogue(dir.into(), MODELS, download::Patience::default())
     }
 
+    /// The same for the models that write meeting notes. They have a folder and
+    /// a list of their own: none of them can be chosen for speech.
+    pub fn open_writers(dir: impl Into<PathBuf>) -> Result<Self> {
+        Self::with_catalogue(dir.into(), crate::writers::WRITERS, download::Patience::default())
+    }
+
     pub(crate) fn with_catalogue(
         dir: PathBuf,
         models: &'static [ModelSpec],
@@ -428,7 +434,8 @@ impl ModelStore {
         self.drop_outdated_downloads(spec, &partial);
 
         let have = fs::metadata(&partial).map_or(0, |m| m.len());
-        let needed = spec.archive_bytes.saturating_sub(have) + spec.disk_bytes() + SPARE_BYTES;
+        let unpacked = if spec.root.is_empty() { 0 } else { spec.disk_bytes() };
+        let needed = spec.archive_bytes.saturating_sub(have) + unpacked + SPARE_BYTES;
         // When the system cannot tell, just try.
         if let Ok(free) = crate::system::free_bytes(&self.inner.dir) {
             if free < needed {
