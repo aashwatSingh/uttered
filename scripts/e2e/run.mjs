@@ -13,7 +13,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { freemem, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -244,6 +244,9 @@ async function selfCheck() {
 // --- the app ----------------------------------------------------------------
 const PHRASE_A = "The meeting starts at noon on Friday.";
 const PHRASE_B = "Please bring the green folder with you.";
+// The two sides of a meeting.
+const MEETING_YOU = "We agreed to paint the front office on Tuesday morning.";
+const MEETING_THEM = "The supplier will send twelve new chairs early next week.";
 
 async function appTests() {
   const { chromium } = await import("playwright");
@@ -251,10 +254,17 @@ async function appTests() {
   const seconds = { a: await win("speak", { path: wav.a, text: PHRASE_A }), b: await win("speak", { path: wav.b, text: PHRASE_B }) };
   const use = (which) => copyFileSync(wav[which], wav.live);
   use("a");
+  const sides = join(out, "meeting");
+  mkdirSync(sides, { recursive: true });
+  const meetingSeconds = Math.max(
+    await win("speak", { path: join(sides, "you.wav"), text: MEETING_YOU }),
+    await win("speak", { path: join(sides, "them.wav"), text: MEETING_THEM }),
+  );
 
   const env = {
     ...process.env,
     UTTERED_FAKE_AUDIO: wav.live,
+    UTTERED_FAKE_MEETING: sides,
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
     RUST_BACKTRACE: "1",
   };
@@ -811,6 +821,50 @@ while True:
         spawn("taskkill", ["/pid", String(consolePid), "/t", "/f"], { stdio: "ignore" });
       }
     });
+
+    await test(
+      "a meeting is recorded and written down, and dictation still works during it",
+      async () => {
+        await idle().catch(() => {});
+        const id = await invoke("start_meeting", { noteId: null });
+        const state = await invoke("get_meeting_state");
+        check(state.kind === "recording", `after Start the meeting is ${state.kind}`);
+        await sleep(meetingSeconds * 1000 + 2000);
+        await prepare("plain");
+        await hold("a");
+        onceOnly(PHRASE_A, await settled("plain"));
+        await sleep(1500);
+        await invoke("stop_meeting");
+        const meeting = await waitFor(
+          "the meeting to be written down",
+          () => invoke("get_meeting", { noteId: id }),
+          (m) => m && ["ready", "failed"].includes(m.status),
+          60_000,
+        );
+        check(meeting.status === "ready", `the meeting is ${meeting.status}: ${meeting.error}`);
+        const lines = await invoke("get_meeting_lines", { noteId: id, after: 0 });
+        const said = (side) => lines.filter((l) => l.side === side && !l.echo).map((l) => l.text).join(" ");
+        for (const [side, expected] of [["you", MEETING_YOU], ["them", MEETING_THEM]]) {
+          const rate = errorRate(expected, said(side));
+          check(rate <= 0.3, `"${side}" heard as ${JSON.stringify(said(side))}`);
+        }
+        check(lines.some((l) => l.side === "mark" && l.text === "dictated"), "the dictation is not marked in the transcript");
+        const { dataDir } = await invoke("app_info");
+        const folder = join(dataDir, "meetings", id);
+        const left = existsSync(folder) ? readdirSync(folder).filter((f) => f.endsWith(".wav")) : [];
+        check(!meeting.hasAudio && left.length === 0, `the sound is still there: ${left.join(", ")}`);
+        await invoke("copy_meeting", { noteId: id, what: "transcript" });
+        const copied = await win("getClipboard");
+        check(/chairs/i.test(copied) && /office/i.test(copied), `copied: ${JSON.stringify(copied.slice(0, 200))}`);
+        await main.reload();
+        await waitFor("the page", () => invoke("app_info").catch(() => null), Boolean);
+        await main.evaluate(() => (location.hash = "#/notes"));
+        await sleep(1500);
+        await main.screenshot({ path: join(out, "meeting.png") });
+        return `${Math.round(meeting.durationMs / 1000)} s, ${lines.length} lines`;
+      },
+      { limit: 120 },
+    );
 
     await test("a second launch only opens the window", async () => {
       const own = async () => (await appWindows()).find((w) => w.title === "Uttered");
