@@ -114,10 +114,13 @@ export function SummaryPane(props: PaneProps & { onOpen: (from: number[]) => voi
       <Next {...props} />
       {meeting.written ? (
         <>
-          <Summary meeting={meeting} there={there} onOpen={onOpen} onSaved={onSaved} />
-          <p className="hint pane-foot">
-            Written by a model on this computer, which can be wrong. The transcript is what counts.{sectionsOf(meeting.written).some((x) => x.items.some((i) => i.from.length)) && " Choose a line with a time to see where it was said."}
+          <p className="hint sum-draft">
+            <b>Draft.</b> Written by a model on this computer, which can be wrong. The transcript is what counts.
           </p>
+          <Summary meeting={meeting} there={there} onOpen={onOpen} onSaved={onSaved} />
+          {sectionsOf(meeting.written).some((x) => x.items.some((i) => i.from.length)) && (
+            <p className="hint pane-foot">Choose a line with a time to see where it was said.</p>
+          )}
         </>
       ) : (
         empty && <Nothing />
