@@ -97,6 +97,10 @@ pub(super) fn markdown(p: &Page<'_>, what: MeetingPart) -> Option<String> {
     if what != MeetingPart::Transcript {
         let mut body = String::new();
         p.meeting.written.iter().for_each(|w| summary(&mut body, w));
+        // Whoever gets this has not seen the page, which says the same.
+        if !body.is_empty() && p.meeting.written_by.is_some() {
+            body.push_str("*Written by a model on this computer, which can be wrong. The transcript is what counts.*\n");
+        }
         any |= part("Summary", body);
     }
     if all {
@@ -160,5 +164,18 @@ mod tests {
         assert!(transcript.contains("**You**") && !transcript.contains("They met"));
         m.written = None;
         assert_eq!(text(&m, MeetingPart::Summary), None);
+    }
+
+    #[test]
+    fn a_summary_says_that_a_model_wrote_it() {
+        let (note, mut m, lines) = meeting();
+        let text = |m: &Meeting, what| markdown(&Page { note: &note, meeting: m, lines: &lines }, what);
+        let says = |t: Option<String>| t.is_some_and(|t| t.contains("Written by a model"));
+        assert!(!says(text(&m, MeetingPart::All)), "the person did");
+        m.written_by = Some("Gemma".into());
+        assert!(says(text(&m, MeetingPart::All)) && says(text(&m, MeetingPart::Summary)));
+        assert!(!says(text(&m, MeetingPart::Transcript)));
+        m.written = Some(Written::default());
+        assert_eq!(text(&m, MeetingPart::Summary), None, "nothing to copy is nothing");
     }
 }
