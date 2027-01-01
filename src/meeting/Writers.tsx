@@ -8,8 +8,8 @@ import { Button, Ghosts, Problem, Progress } from "../ui/controls";
 import { Confirm } from "../ui/Dialog";
 import { downloadText } from "../ui/Models";
 
-/** The list of models is empty: too little memory, or too old a processor. */
-export const CANNOT_WRITE = "This computer cannot run a writing model, so its meetings have a transcript and no summary.";
+/** The list of models is empty: too little memory, too old a processor, or the program that writes is not there. */
+export const CANNOT_WRITE = "Uttered cannot write summaries on this computer, so its meetings have a transcript and no summary.";
 
 /** The models that can write a summary, and what can be done with them. */
 export function useWriters() {
@@ -163,6 +163,7 @@ export function WriterOffer({ state }: { state: ReturnType<typeof useWriters> })
     <div className="offer">
       <div className="offer-say">
         <p>A summary needs a writing model. It is downloaded once and then works on this computer, without the internet.</p>
+        <p className="hint offer-more">{model.description} Writing takes some minutes, and longer after a long meeting.</p>
         {p?.phase === "failed" && (
           <p className="wrong" role="alert">
             {p.error || "The download stopped."}

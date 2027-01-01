@@ -40,6 +40,13 @@ it("asks before sound that is there now can be deleted, and not when more is kep
   await waitFor(async () => expect((await now()).keepAudioDays).toBe(30));
 });
 
+it("does not say that the sound of a meeting that failed is deleted now", async () => {
+  pick("Do not keep it");
+  const text = (await screen.findByRole("dialog")).textContent!;
+  expect(text).toContain("The sound of every meeting that is written down is deleted now.");
+  expect(text).toContain("Where that failed, it stays for 7 days.");
+});
+
 it("keeps the longest recording and the writing model that are chosen", async () => {
   pick("3 hours");
   await waitFor(async () => expect((await now()).maxHours).toBe(3));

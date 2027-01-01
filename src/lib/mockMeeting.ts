@@ -176,7 +176,7 @@ export class MockMeetings {
   ) {
     const there = !this.host.has("noWriter") && !this.host.has("cannotWrite");
     this.writers = [
-      { id: "writer-small", name: "Small", description: "For most computers. Takes a few minutes after an hour of talking.", downloadBytes: 1_117_320_736, diskBytes: 1_117_320_736, state: there ? "ready" : "absent", recommended: true },
+      { id: "writer-small", name: "Small", description: "Writes the notes in the language of the meeting. Needs about 4 GB of free memory while it writes.", downloadBytes: 1_117_320_736, diskBytes: 1_117_320_736, state: there ? "ready" : "absent", recommended: true },
       { id: "writer-large", name: "Large", description: "Finds more, and needs 16 GB of memory. Takes about twice as long.", downloadBytes: 2_497_280_256, diskBytes: 2_497_280_256, state: "absent", recommended: false },
     ];
     if (!empty) this.add("m1", "Kestrel Bay open day", "Ask about the school.\nWho has the key to the shed?", now - DAY - 3 * 60 * MINUTE, { written: there ? WRITTEN : null });

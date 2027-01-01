@@ -27,7 +27,7 @@ export function MeetingsSection() {
   const keep = (days: MeetingSettings["keepAudioDays"]) => (days < now.keepAudioDays ? setFewer(days) : set({ keepAudioDays: days }));
   return (
     <Section id="meetings" title="Meetings" about="Record a meeting from the Notes page. The sound, the transcript and the summary stay on this computer.">
-      <Row title="Keep the sound" about="The words are kept either way. An hour takes about 230 MB.">
+      <Row title="Keep the sound" about="The words are kept either way. An hour takes about 230 MB. If a meeting could not be written down, its sound stays for 7 days, so that you can try again.">
         <Pick label="Keep the sound" value={String(now.keepAudioDays) as "0" | "7" | "30"} options={KEEP} onChange={(days) => keep(Number(days) as MeetingSettings["keepAudioDays"])} />
       </Row>
       <Row title="Longest recording" about="You are asked 5 minutes before the end, and can add one more hour.">
@@ -43,7 +43,7 @@ export function MeetingsSection() {
       {fewer !== null && (
         <Confirm
           title="Keep less sound?"
-          text={`${fewer ? `The sound of meetings older than ${fewer} days` : "The sound of every meeting"} is deleted now. The words stay. This cannot be undone.`}
+          text={`${fewer ? `The sound of meetings older than ${fewer} days is deleted now.` : "The sound of every meeting that is written down is deleted now. Where that failed, it stays for 7 days."} The words stay. This cannot be undone.`}
           confirm="Delete it"
           onConfirm={() => {
             set({ keepAudioDays: fewer });

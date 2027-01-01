@@ -108,6 +108,7 @@
 [data-meeting="over"] .pane-words > .word-list { padding-top: 0.5rem; }
 .offer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.7rem 1.4rem; margin: 0.9rem 2rem 0.6rem; }
 .offer-say { flex: 1 1 16rem; min-width: 0; line-height: 1.45; }
+.offer-more { margin-top: 0.3rem; }
 .offer-say .progress { margin: 0.7rem 0 0.4rem; }
 
 /* Silver, as everywhere, with less light on it, because it is large and there to be read. */

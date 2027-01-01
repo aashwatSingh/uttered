@@ -1,9 +1,10 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { MeetingWarning } from "../lib/types";
+import type { MeetingWarning, Recording, Writer } from "../lib/types";
 import { inside, liveId, mine, mock, openPart, pane, pass, press, recording, saved, show, startClean, state, write } from "./testing";
 
 startClean();
+const m1 = () => inside.meetings.kept.get("m1")!;
 
 describe("starting", () => {
   it("says first that the others must be told, and starts only when asked to", async () => {
@@ -155,6 +156,34 @@ describe("while it records", () => {
     expect(document.querySelector(".live-warning")).toBeNull();
   });
 
+  it("is read out once, and not with every second of the clock", async () => {
+    await show("#/notes");
+    await recording();
+    const heard: string[] = [];
+    const region = () => document.querySelector(".live-warning [role=status]")?.textContent ?? "";
+    const listen = async (ms: number) => {
+      for (let gone = 0; gone < ms; gone += 250) {
+        await pass(250);
+        if (region() && heard.at(-1) !== region()) heard.push(region());
+      }
+    };
+    act(() => mock.meetings.warn("nobodyTalking"));
+    await listen(6000);
+    expect(document.querySelector(".live-warning")!.textContent).toMatch(/It stops in 4:5\d/);
+    expect(heard).toEqual(["Still recording? Nobody has spoken for 10 minutes. It stops in 5 minutes."]);
+    // The other side is still talking, so there is no end yet. Then there is one.
+    const live = (endsAt: number | null) => act(() => mock.emit("meeting", { ...(state() as Recording), warning: "callOver", endsAt }));
+    heard.length = 0;
+    live(null);
+    expect(document.querySelector(".live-warning")!.textContent).not.toContain("It stops in");
+    expect(region()).toBe("Call over? Your call seems to have ended.");
+    live(Date.now() + 120_000);
+    expect(region()).toBe("Call over? Your call seems to have ended. It stops in 2 minutes.");
+    live(null);
+    live(Date.now() + 90_000);
+    expect(region()).toBe("Call over? Your call seems to have ended. It stops in 2 minutes.");
+  });
+
   it("leaves someone who is typing where they are when it stops by itself", async () => {
     await show("#/notes");
     await recording();
@@ -242,20 +271,31 @@ describe("afterwards", () => {
     expect(within(pane("summary")).queryByRole("button")).toBeNull();
   });
 
+  it("says before the download what the model needs, and that writing takes a while", async () => {
+    mock.flags.add("noWriter");
+    const writers = (inside.meetings as unknown as { writers: Writer[] }).writers;
+    writers[0]!.state = "absent";
+    m1().written = null;
+    await show("#/notes/m1");
+    const offer = pane("words").querySelector(".offer")!;
+    expect(offer.textContent).toContain("about 4 GB of free memory while it writes");
+    expect(offer.textContent).toContain("Writing takes some minutes");
+    expect(within(offer as HTMLElement).getByRole("button").textContent).toMatch(/Download, 1\.1\sGB/);
+    writers[0]!.state = "ready";
+  });
+
   it("offers no download on a computer that cannot write, and says so", async () => {
     mock.flags.add("cannotWrite");
-    const m1 = inside.meetings.kept.get("m1")!;
-    m1.written = null;
+    m1().written = null;
     await show("#/notes/m1");
     expect(openPart()).toEqual(["Transcript"]);
     expect(pane("words").textContent).not.toContain("Download");
-    expect(pane("summary").textContent).toContain("This computer cannot run a writing model");
+    expect(pane("summary").textContent).toContain("Uttered cannot write summaries on this computer");
     expect(pane("summary").textContent).not.toContain("Download");
   });
 
   it("says before a deletion that a changed summary is lost with it", async () => {
-    const m1 = inside.meetings.kept.get("m1")!;
-    m1.edited = true;
+    m1().edited = true;
     await show("#/notes/m1");
     fireEvent.click(document.querySelector('[data-n="50"]')!);
     press("Delete from here to the end");
