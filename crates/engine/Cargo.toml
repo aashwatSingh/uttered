@@ -19,7 +19,7 @@ num_cpus = "1"
 realfft = "3"
 # The system's own proxy settings and trusted certificates.
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "system-proxy"] }
-rtrb = "0.3"
+rtrb = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Pinned: the build downloads the native library of exactly this version.
