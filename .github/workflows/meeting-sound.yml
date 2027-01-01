@@ -55,6 +55,38 @@ jobs:
           shared-key: meeting-sound
           cache-on-failure: true
       - uses: ./.github/actions/speech-library
+      - name: A small speech model
+        shell: bash
+        run: |
+          name=sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8
+          curl -fsSL --retry 4 -o model.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$name.tar.bz2"
+          echo "f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b  model.tar.bz2" | sha256sum -c
+          tar xjf model.tar.bz2 && mv "$name" parakeet-small
+          echo "UTTERED_TEST_MODEL=$(cygpath -w "$PWD/parakeet-small")" >> "$GITHUB_ENV"
       - name: The sound tests that need real Windows
         shell: bash
-        run: cargo test -p uttered-engine --lib -- --ignored real_windows_ --test-threads=1 --nocapture
+        run: |
+          cargo test -p uttered-engine --lib -- --ignored --test-threads 1 --nocapture real_windows_ 2>&1 | tee sound.log
+          if grep -qi "no model" sound.log; then echo "::error::a speech test ran without a model"; exit 1; fi
+  ordinary:
+    name: The engine's own tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: ./scripts/setup-linux.sh
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: meeting-sound-${{ matrix.os }}
+          cache-on-failure: true
+      - uses: ./.github/actions/speech-library
+      - shell: bash
+        run: cargo test -p uttered-engine --lib
