@@ -202,7 +202,8 @@ fn on_click(app: &AppHandle, id: &str) {
         "open" => show_main(app, None),
         "settings" => show_main(app, Some("settings")),
         "updates" => {
-            show_main(app, Some("settings"));
+            // There is the button that says what came of it. A newer version is also announced.
+            show_main(app, Some("settings/about"));
             std::thread::spawn(move || {
                 if let Ok(info) = uttered_core::update::check() {
                     shell.emit("updateAvailable", &info);

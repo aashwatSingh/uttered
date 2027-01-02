@@ -20,6 +20,8 @@ pub struct Shell {
     pub meeting_item: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
     /// What was told last, because most news of a meeting is only its clock.
     pub meeting: Mutex<MeetingState>,
+    /// Whether Uttered was last told to open at sign-in. `None` until the start is over.
+    pub login: Mutex<Option<bool>>,
 }
 
 impl Shell {

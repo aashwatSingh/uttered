@@ -209,11 +209,6 @@ pub fn copy_text(app: App<'_>, text: String) -> Result<()> {
 }
 
 #[tauri::command(async)]
-pub fn paste_last(app: App<'_>) {
-    app.core.session().send(Event::Press(uttered_core::session::Slot::PasteLast));
-}
-
-#[tauri::command(async)]
 pub fn get_stats(app: App<'_>) -> Result<Stats> {
     app.core.store_or_error()?.stats()
 }
@@ -443,14 +438,8 @@ pub fn set_bar_interactive(app: App<'_>, interactive: bool) {
     bar::set_interactive(&app, interactive);
 }
 
-/// Hosts that buttons in the interface lead to.
-const HOSTS: &[&str] = &[
-    "github.com",
-    "ollama.com",
-    "platform.openai.com",
-    "console.anthropic.com",
-    "platform.claude.com",
-];
+/// Where buttons in the interface lead to.
+const HOSTS: &[&str] = &["github.com"];
 
 #[tauri::command(async)]
 pub fn open_external(handle: AppHandle, url: String) -> Result<()> {

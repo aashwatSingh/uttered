@@ -37,7 +37,6 @@
     "allow-clear-history",
     "allow-retry-history",
     "allow-copy-text",
-    "allow-paste-last",
     "allow-get-stats",
     "allow-list-dictionary",
     "allow-save-dictionary-entry",

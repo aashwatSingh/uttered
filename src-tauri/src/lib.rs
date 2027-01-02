@@ -67,7 +67,6 @@ pub fn run() -> ExitCode {
             commands::clear_history,
             commands::retry_history,
             commands::copy_text,
-            commands::paste_last,
             commands::get_stats,
             commands::list_dictionary,
             commands::save_dictionary_entry,
@@ -187,6 +186,7 @@ fn setup(app: &AppHandle, slot: Arc<OnceLock<Arc<Shell>>>) -> Result<(), Box<dyn
         toggle: Default::default(),
         meeting_item: Default::default(),
         meeting: parking_lot::Mutex::new(MeetingState::Idle),
+        login: Default::default(),
     });
     // The pages call commands as soon as they load, which need the shell.
     app.manage(shell.clone());
@@ -308,6 +308,29 @@ fn window_theme(t: Theme) -> Option<tauri::Theme> {
     }
 }
 
+/// What to do about opening at sign-in, if anything. `registered`: this copy is in the list
+/// of Windows. Windows has a switch of its own for each program in that list (Task Manager,
+/// Startup apps), and enabling turns it on again. So that happens only when somebody
+/// changes the setting here, or when the list has lost us.
+fn login_change(before: Option<bool>, wanted: bool, registered: bool) -> Option<bool> {
+    let asked = before.is_some_and(|b| b != wanted);
+    (asked && (wanted || registered) || before.is_none() && wanted != registered).then_some(wanted)
+}
+
+/// Whether the list of programs that open at sign-in has this copy, switched on or not.
+#[cfg(windows)]
+fn opens_at_login(app: &AppHandle) -> bool {
+    let list = windows_registry::CURRENT_USER.open(r"Software\Microsoft\Windows\CurrentVersion\Run");
+    let entry = list.and_then(|l| l.get_string(&app.package_info().name)).unwrap_or_default();
+    // Another folder after a new installation: then it has to be written again.
+    let here = std::env::current_exe().map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default();
+    !here.is_empty() && entry.to_lowercase().contains(&here)
+}
+#[cfg(not(windows))]
+fn opens_at_login(app: &AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
 /// Applies what the settings say about windows, login and tray.
 pub(crate) fn follow_settings(shell: &Arc<Shell>, s: &Settings) {
     if let Some(w) = shell.app.get_webview_window("main") {
@@ -318,12 +341,44 @@ pub(crate) fn follow_settings(shell: &Arc<Shell>, s: &Settings) {
     }
     // Test runs must not leave the app behind in the login items.
     if !TEST_BUILD {
+        let before = shell.login.lock().replace(s.launch_at_login);
         let login = shell.app.autolaunch();
-        let result = if s.launch_at_login { login.enable() } else if login.is_enabled().unwrap_or(false) { login.disable() } else { Ok(()) };
+        let result = match login_change(before, s.launch_at_login, opens_at_login(&shell.app)) {
+            Some(true) => login.enable(),
+            Some(false) => login.disable(),
+            None => Ok(()),
+        };
         if let Err(e) = result {
             log::warn!("login: {e}");
         }
     }
     shell.bar.refresh();
     tray::refresh(shell);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_switch_windows_has_for_opening_at_sign_in_is_left_alone() {
+        for (before, wanted, registered, what) in [
+            // At the start, and after a change of some other setting.
+            (None, true, true, None),
+            (Some(true), true, true, None),
+            (Some(true), true, false, None),
+            (Some(false), false, true, None),
+            // The list has lost us, or has us though nobody wants it.
+            (None, true, false, Some(true)),
+            (None, false, true, Some(false)),
+            (None, false, false, None),
+            // Somebody changes it here.
+            (Some(false), true, false, Some(true)),
+            (Some(false), true, true, Some(true)),
+            (Some(true), false, true, Some(false)),
+            (Some(true), false, false, None),
+        ] {
+            assert_eq!(login_change(before, wanted, registered), what, "{before:?} {wanted} {registered}");
+        }
+    }
 }

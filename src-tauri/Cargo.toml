@@ -41,4 +41,6 @@ windows = { version = "0.62", features = [
   "Win32_System_Console",
   "Win32_UI_WindowsAndMessaging",
 ] }
+# What the autostart plugin uses as well.
+windows-registry = "0.6"
 

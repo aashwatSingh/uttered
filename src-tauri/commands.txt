@@ -27,7 +27,6 @@ delete_history
 clear_history
 retry_history
 copy_text
-paste_last
 get_stats
 list_dictionary
 save_dictionary_entry

@@ -1,7 +1,7 @@
 # Contract between the parts
 
 All JSON is camelCase. Rust types use `#[serde(rename_all = "camelCase")]`. Times are Unix milliseconds. Ids are strings.
-TypeScript mirror: `src/lib/types.ts`. Rust mirror: `src-tauri/src/model.rs`.
+TypeScript mirror: `src/lib/types.ts`. Rust mirror: `src-tauri/core/src/model.rs`.
 
 ## Session states (event `session`)
 
@@ -123,7 +123,6 @@ interface AppError { code: string; message: string }   // every command rejects 
 | `clear_history` | | |
 | `retry_history` | `{ id }` | `HistoryEntry` |
 | `copy_text` | `{ text }` | |
-| `paste_last` | | |
 | `get_stats` | | `Stats` |
 | `list_dictionary`, `save_dictionary_entry`, `delete_dictionary_entry` | | `DictionaryEntry[]` |
 | `list_snippets`, `save_snippet`, `delete_snippet` | | `Snippet[]` |
@@ -168,7 +167,7 @@ Defaults: macOS hold `Fn`, hands-free `Fn+Space`, command `Fn+Ctrl`, paste last 
 ## Command line
 
 `uttered --self-test` opens no window. It loads the native speech library, opens a database in a temporary folder, runs one clean-up, prints one line per check and exits 0, or 1 if any check failed. Installer builds run it.
-`UTTERED_FAKE_AUDIO=/path.wav` replaces the microphone. Debug builds and `--self-test` only.
+`UTTERED_FAKE_AUDIO=/path.wav` replaces the microphone. Debug and test builds, and `--self-test`, only.
 `UTTERED_FAKE_MEETING=/folder` replaces both sides of a meeting by `you.wav` and `them.wav` in that folder. `UTTERED_FAKE_MEETING_SPEED=4` plays them four times faster. Debug and test builds only.
 
 ## Rust crates

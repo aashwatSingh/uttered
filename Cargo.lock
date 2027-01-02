@@ -5127,6 +5127,7 @@ dependencies = [
  "uttered-engine",
  "uttered-text",
  "windows",
+ "windows-registry",
 ]
 
 [[package]]
