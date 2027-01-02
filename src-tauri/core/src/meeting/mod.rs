@@ -32,7 +32,7 @@ use control::{busy, Control, Message, Place};
 use hands::file_of;
 use machine::{Event, DISK_TO_START};
 use parking_lot::Mutex;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
@@ -211,7 +211,7 @@ impl Meetings {
 
 /// When the sound of this meeting goes, in Unix time, if it is there and nobody
 /// needs it. `days`: how long the person wants to keep it (N26).
-fn audio_until(m: &Stored, days: u32) -> Option<i64> {
+fn audio_until(m: &Stored, days: u32, folder: &Path) -> Option<i64> {
     if !m.audio || matches!(m.status, MeetingStatus::Recording | MeetingStatus::Transcribing) {
         return None;
     }
@@ -219,7 +219,13 @@ fn audio_until(m: &Stored, days: u32) -> Option<i64> {
     // wants to keep even what is not needed.
     let days = if m.is_unfinished() { KEEP_FAILED.max(days.into()) } else { days.into() };
     // At once, whatever the clock says.
-    Some(if days == 0 { m.started_at } else { m.started_at + m.duration_ms + days * DAY_MS })
+    let until = if days == 0 { m.started_at } else { m.started_at + m.duration_ms + days * DAY_MS };
+    // One that could not be opened does not go by itself, however old (N27a):
+    // its date stays ahead until it was opened or the person deletes it.
+    if m.status == MeetingStatus::Failed && keep::is_for_later(folder) {
+        return Some(until.max(crate::session::runner::unix_ms() as i64 + KEEP_FAILED * DAY_MS));
+    }
+    Some(until)
 }
 
 fn gone() -> AppError {
@@ -240,7 +246,7 @@ impl Core {
             if let Some(keep_note) = keep::is_discarded(&folder) {
                 let _ = self.discard(&m.note_id, keep_note);
             } else if matches!(m.status, MeetingStatus::Recording | MeetingStatus::Transcribing)
-                || (m.is_unfinished() && keep::is_for_later(&folder))
+                || (m.status == MeetingStatus::Failed && keep::is_for_later(&folder))
             {
                 self.recover_meeting(store, &m);
             } else if m.status == MeetingStatus::Writing {
@@ -569,7 +575,7 @@ impl Core {
             MeetingStatus::Writing => self.meetings.scribe.progress(&m.note_id),
             _ => self.meetings.words.progress(&m.note_id),
         };
-        let audio_until = self.sound_days().and_then(|days| audio_until(&m, days));
+        let audio_until = self.sound_days().and_then(|days| audio_until(&m, days, &self.meeting_folder(&m.note_id)));
         let auto_title = self.store().and_then(|s| s.meeting_title(m.started_at).ok()).unwrap_or_default();
         Meeting { audio_until, auto_title, ..m.shown(progress) }
     }
@@ -721,7 +727,8 @@ impl Core {
         let now = crate::session::runner::unix_ms() as i64;
         let Some(days) = self.sound_days() else { return };
         for m in store.meetings().unwrap_or_default() {
-            if audio_until(&m, days).is_some_and(|until| now >= until) && !self.meetings.words.has(&m.note_id) {
+            let until = audio_until(&m, days, &self.meeting_folder(&m.note_id));
+            if until.is_some_and(|until| now >= until) && !self.meetings.words.has(&m.note_id) {
                 self.drop_sound(&m.note_id);
             }
         }

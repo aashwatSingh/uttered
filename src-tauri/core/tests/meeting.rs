@@ -331,8 +331,9 @@ impl Stage {
         read_wav(self.folder(note).join(format!("{side}.wav"))).unwrap()
     }
 
-    fn keep_sound(&self) {
-        self.core.update_settings(&serde_json::json!({ "meetings": { "keepAudioDays": 7 } })).unwrap();
+    /// Keeps the sound for so many days.
+    fn keep(&self, days: u32) {
+        self.core.update_settings(&serde_json::json!({ "meetings": { "keepAudioDays": days } })).unwrap();
     }
 
     fn notes(&self) -> Vec<Note> {
@@ -405,7 +406,7 @@ fn both_sides_become_lines_with_their_times() {
 #[test]
 fn what_is_dictated_is_neither_heard_nor_kept() {
     let s = stage_at(2.0);
-    s.keep_sound();
+    s.keep(7);
     let id = s.start();
     s.record(10_000);
     s.core.session().send(Event::Press(Slot::Hold));
@@ -522,7 +523,7 @@ fn what_was_written_before_a_write_error_is_written_down() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
 }
 
-/// N6: nobody knows what is in a file that cannot be opened.
+/// N6 and N27a: nobody knows what is in a file that cannot be opened.
 #[test]
 fn a_recording_that_cannot_be_opened_is_kept_for_the_next_start() {
     let (s, id) = left_behind_with(&[1.0], &[6.1], 12.0, |folder| {
@@ -530,9 +531,17 @@ fn a_recording_that_cannot_be_opened_is_kept_for_the_next_start() {
         std::fs::rename(folder.join("you.wav"), folder.join("kept")).unwrap();
         std::fs::remove_file(folder.join("them.wav")).unwrap();
         std::fs::create_dir(folder.join("you.wav")).unwrap();
+        // Long ago: what cannot be written down stays for a week, this for longer.
+        let db = rusqlite::Connection::open(folder.join("../../uttered.db")).unwrap();
+        db.execute("UPDATE meetings SET started_at = started_at - 8*86400000", []).unwrap();
     }, |_| {});
     let m = s.core.get_meeting(&id).unwrap().unwrap();
     assert_eq!((m.status, m.unwritten_from_ms, m.has_audio), (MeetingStatus::Failed, Some(0), true), "{m:?}");
+    // Whatever the setting says. A change of it looks at all sound at once.
+    s.keep(30);
+    s.keep(0);
+    let m = s.core.get_meeting(&id).unwrap().unwrap();
+    assert!(m.has_audio && m.audio_until.is_some_and(|until| until > now()), "{m:?}");
     assert!(m.error.is_some() && s.folder(&id).join("kept").is_file());
     s.core.shut_down();
     let folder = s.folder(&id);
@@ -581,7 +590,7 @@ fn two_attempts_that_crash_are_enough() {
 fn a_deletion_that_fails_says_so_and_is_finished_later() {
     let (s, id) = left_behind(&[1.0], &[6.1], 12.0, |_| {});
     s.written(&id);
-    s.keep_sound();
+    s.keep(7);
     let db = rusqlite::Connection::open(s.dir.path().join("data/uttered.db")).unwrap();
     db.execute_batch("CREATE TRIGGER no BEFORE DELETE ON meetings BEGIN SELECT raise(ABORT,'full'); END").unwrap();
     // As a recording that is still there.
@@ -625,7 +634,7 @@ fn check_gone_after(s: &Stage, id: &str, ms: i64) {
 #[test]
 fn deleting_from_a_line_to_the_end_leaves_nothing_of_it_anywhere() {
     let s = stage();
-    s.keep_sound();
+    s.keep(7);
     // Slow, so that pieces wait and one is being recognised.
     s.model.slow.store(700, SeqCst);
     let id = s.start();
@@ -650,7 +659,7 @@ fn deleting_from_a_line_to_the_end_leaves_nothing_of_it_anywhere() {
 #[test]
 fn deleting_to_the_end_works_while_it_records_and_the_rest_goes_on() {
     let s = stage_at(3.0);
-    s.keep_sound();
+    s.keep(7);
     let id = s.start();
     until("their line", || !s.said(&id, LineSide::Them).is_empty());
     let first = s.said(&id, LineSide::Them).remove(0);
@@ -677,7 +686,7 @@ fn deleting_to_the_end_works_while_it_records_and_the_rest_goes_on() {
 #[test]
 fn deleting_one_line_silences_its_sound_and_no_other() {
     let s = stage();
-    s.keep_sound();
+    s.keep(7);
     let id = s.start();
     s.record(20_000);
     s.finish(&id);
@@ -954,7 +963,7 @@ fn a_deleted_line_does_not_come_back_as_its_echo() {
         m.same.store(true, SeqCst);
         m.slow.store(700, SeqCst);
     });
-    s.keep_sound();
+    s.keep(7);
     let theirs = |ms: i64| s.said(&id, LineSide::Them).into_iter().find(|l| (l.start_ms - ms).abs() < 1_000);
     // Before its echo is written down, and one whose echo is there already.
     for ms in [16_000, 6_000] {
@@ -1021,7 +1030,7 @@ fn a_meeting_that_cannot_start_says_why_and_leaves_nothing() {
 #[test]
 fn old_sound_is_deleted_and_what_it_held_is_listed_as_missing() {
     let s = stage();
-    s.keep_sound();
+    s.keep(7);
     let good = s.start();
     s.record(3_000);
     assert!(s.finish(&good).has_audio);
