@@ -20,7 +20,10 @@ export function toast(options: { text: string; tone?: Toast["tone"]; action?: To
   const id = next++;
   const item: Toast = { id, tone: "plain", ms: options.action ? 6000 : options.tone === "problem" ? 8000 : 3200, ...options };
   // The same words twice say nothing new.
-  publish([...toasts.filter((t) => t.text !== item.text || t.action || item.action), item].slice(-3));
+  const list = [...toasts.filter((t) => t.text !== item.text || t.action || item.action), item];
+  // Three at a time. One with a button stays until its time is up, or its Undo would go with it.
+  let over = list.length - 3;
+  publish(list.filter((t) => t === item || t.action || over-- <= 0));
   return id;
 }
 

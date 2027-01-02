@@ -1,5 +1,6 @@
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearToasts } from "./toast";
+import { clearToasts, toast, useToasts } from "./toast";
 import { deleteWithUndo } from "./undo";
 
 describe("a delete that is still waiting", () => {
@@ -8,6 +9,29 @@ describe("a delete that is still waiting", () => {
     clearToasts();
     vi.restoreAllMocks();
     vi.useRealTimers();
+  });
+
+  it("keeps its Undo on the screen, however many messages follow", async () => {
+    const { result, unmount } = renderHook(() => useToasts());
+    const shown = () => result.current.map((t) => t.text);
+    const send = vi.fn(async () => undefined);
+    act(() => {
+      for (const n of [1, 2, 3, 4]) deleteWithUndo("word", [`w${n}`], `Word ${n} deleted.`, send);
+    });
+    expect(shown()).toEqual(["Word 1 deleted.", "Word 2 deleted.", "Word 3 deleted.", "Word 4 deleted."]);
+    // Messages without a button still make room for each other, and the newest is always shown.
+    act(() => {
+      toast({ text: "Copied." });
+      toast({ text: "Saved." });
+    });
+    expect(shown().slice(4)).toEqual(["Saved."]);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    act(() => {
+      clearToasts();
+      for (const n of [1, 2, 3, 4]) toast({ text: `Said ${n}.` });
+    });
+    expect(shown()).toEqual(["Said 2.", "Said 3.", "Said 4."]);
+    unmount();
   });
 
   const leave: Record<string, () => void> = {
