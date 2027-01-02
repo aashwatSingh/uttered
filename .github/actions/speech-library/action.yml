@@ -3,9 +3,17 @@ description: >
   Downloads the prebuilt sherpa-onnx library that the build links against and checks its
   SHA-256. The crate that uses it checks nothing, so this check is ours. Sets
   SHERPA_ONNX_ARCHIVE_DIR for later steps. Keep the version in step with crates/engine/Cargo.toml.
+  Comes after the Rust toolchain and after the build cache, where a job has one.
 runs:
   using: composite
   steps:
+    # A restored build cache keeps cargo's note that the speech library's build script ran, but
+    # not what the script unpacked into target/: it then takes the empty folder for unpacked.
+    - shell: bash
+      run: |
+        cargo clean -p sherpa-onnx-sys
+        cargo clean -p sherpa-onnx-sys --release
+        rm -rf target/sherpa-onnx-prebuilt
     - id: pick
       shell: bash
       run: |

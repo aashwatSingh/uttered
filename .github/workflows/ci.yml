@@ -53,19 +53,11 @@ jobs:
           rustup default stable
           rustc -V
 
-      - uses: ./.github/actions/speech-library
-
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
-      # The cache keeps cargo's note that the speech library's build script ran, but not
-      # what the script unpacked into target/: it then takes the empty folder for unpacked.
-      - name: Speech library unpacked again
-        shell: bash
-        run: |
-          cargo clean -p sherpa-onnx-sys
-          cargo clean -p sherpa-onnx-sys --release
-          rm -rf target/sherpa-onnx-prebuilt
+
+      - uses: ./.github/actions/speech-library
 
       # The front end is built first: Tauri reads its output when src-tauri is compiled.
       - name: Install front end packages

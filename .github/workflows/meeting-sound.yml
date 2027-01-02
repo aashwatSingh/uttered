@@ -54,14 +54,6 @@ jobs:
         with:
           shared-key: meeting-sound
           cache-on-failure: true
-      # The cache keeps cargo's note that the speech library's build script ran, but not
-      # what the script unpacked into target/: it then takes the empty folder for unpacked.
-      - name: Speech library unpacked again
-        shell: bash
-        run: |
-          cargo clean -p sherpa-onnx-sys
-          cargo clean -p sherpa-onnx-sys --release
-          rm -rf target/sherpa-onnx-prebuilt
       - uses: ./.github/actions/speech-library
       - name: A small speech model
         shell: bash
@@ -95,14 +87,6 @@ jobs:
         with:
           shared-key: meeting-sound-${{ matrix.os }}
           cache-on-failure: true
-      # The cache keeps cargo's note that the speech library's build script ran, but not
-      # what the script unpacked into target/: it then takes the empty folder for unpacked.
-      - name: Speech library unpacked again
-        shell: bash
-        run: |
-          cargo clean -p sherpa-onnx-sys
-          cargo clean -p sherpa-onnx-sys --release
-          rm -rf target/sherpa-onnx-prebuilt
       - uses: ./.github/actions/speech-library
       - shell: bash
         # The second part measures how fast a dictation is, so nothing else runs beside it.

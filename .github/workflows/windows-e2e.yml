@@ -57,15 +57,6 @@ jobs:
         with:
           shared-key: windows-release
           cache-on-failure: true
-      # The cache keeps cargo's note that the speech library's build script ran, but not
-      # what the script unpacked into target/: it then takes the empty folder for unpacked.
-      - name: Speech library unpacked again
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          cargo clean -p sherpa-onnx-sys
-          cargo clean -p sherpa-onnx-sys --release
-          rm -rf target/sherpa-onnx-prebuilt
 
       - uses: ./.github/actions/speech-library
         if: ${{ !cancelled() }}
