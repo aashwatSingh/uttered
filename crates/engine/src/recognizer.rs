@@ -8,7 +8,8 @@ use std::time::Instant;
 /// Things the recogniser should know about the speaker.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Hints {
-    /// Names and jargon to listen for. Models that cannot use them ignore them.
+    /// Names and jargon the person wants written their way. No model is asked
+    /// to listen for them: the clean-up of the text applies the dictionary.
     pub words: Vec<String>,
     /// BCP-47 code such as `en` or `de`, or `None` to detect it.
     pub language: Option<String>,
@@ -62,7 +63,7 @@ fn no_times() -> EngineError {
 
 /// Whether a model can tell when each word was said. The Whisper models cannot.
 pub fn gives_word_times(model_id: &str) -> bool {
-    catalogue::find(model_id).is_some_and(|m| matches!(m.kind, Kind::Parakeet { .. }))
+    catalogue::find(model_id).is_some_and(|m| m.kind == Kind::Parakeet)
 }
 
 /// Loads a model into memory. Blocks for one to a few seconds.
@@ -78,8 +79,6 @@ pub fn load(model: &InstalledModel) -> Result<Box<dyn Recognizer>, EngineError> 
 pub struct LoadOptions {
     /// `None` picks by the number of processor cores.
     pub threads: Option<u32>,
-    /// Listen for [`Hints::words`] with models that can. Slower.
-    pub word_hints: bool,
 }
 
 pub fn load_with(
@@ -101,13 +100,12 @@ pub fn load_with(
 
     let path = |name: &str| utf8(&model.dir.join(name));
     let (family, multilingual) = match spec.kind {
-        Kind::Parakeet { hotwords } => (
+        Kind::Parakeet => (
             Family::Transducer {
                 encoder: path("encoder.int8.onnx")?,
                 decoder: path("decoder.int8.onnx")?,
                 joiner: path("joiner.int8.onnx")?,
                 tokens: path("tokens.txt")?,
-                vocab: hotwords.then(|| path("bpe.vocab")).transpose()?,
             },
             false,
         ),
@@ -126,8 +124,6 @@ pub fn load_with(
     let native = NativeRecognizer::load(&NativeModel {
         family,
         threads: options.threads.map_or_else(system::decode_threads, |n| n.max(1) as i32),
-        hotwords: options.word_hints,
-        hotword_score: 1.5,
     })?;
     Ok(Box::new(Loaded {
         native,
@@ -158,9 +154,8 @@ impl Recognizer for Loaded {
             .and_then(|l| l.split(['-', '_']).next())
             .map(str::to_lowercase)
             .filter(|l| self.languages.contains(&l.as_str()));
-        let words = hint_list(&hints.words);
         let started = Instant::now();
-        let result = self.native.decode(pcm16k, words.as_deref(), language.as_deref())?;
+        let result = self.native.decode(pcm16k, language.as_deref())?;
         Ok(Transcript {
             text: result.text.trim().to_string(),
             language: Some(result.lang)
@@ -172,11 +167,11 @@ impl Recognizer for Loaded {
         })
     }
 
-    fn transcribe_timed(&mut self, pcm16k: &[f32], hints: &Hints) -> Result<Vec<Word>> {
+    fn transcribe_timed(&mut self, pcm16k: &[f32], _hints: &Hints) -> Result<Vec<Word>> {
         if pcm16k.len() < SHORTEST {
             return Ok(Vec::new());
         }
-        let result = self.native.decode(pcm16k, hint_list(&hints.words).as_deref(), None)?;
+        let result = self.native.decode(pcm16k, None)?;
         if result.timestamps.len() != result.tokens.len() {
             return Err(no_times());
         }
@@ -208,28 +203,9 @@ fn words_of(tokens: &[String], starts: &[f32], lengths: &[f32]) -> Vec<Word> {
     words
 }
 
-/// The library takes words separated by `/`.
-fn hint_list(words: &[String]) -> Option<String> {
-    let list: Vec<String> = words
-        .iter()
-        .map(|w| w.replace(['/', '\n', '\r', '\0', ':', '#', '@'], " ").trim().to_string())
-        .filter(|w| !w.is_empty())
-        .take(500)
-        .collect();
-    (!list.is_empty()).then(|| list.join("/"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hint_words_cannot_break_the_list() {
-        assert_eq!(hint_list(&[]), None);
-        assert_eq!(hint_list(&["  ".into(), "/".into()]), None);
-        let words = ["Zoë".to_string(), "and/or".into(), "a\0b".into()];
-        assert_eq!(hint_list(&words).unwrap(), "Zoë/and or/a b");
-    }
 
     #[test]
     fn parts_of_words_become_words_with_times() {

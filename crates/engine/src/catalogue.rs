@@ -13,8 +13,8 @@ pub(crate) struct FileSpec {
 /// How to run a model, and which files play which part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// NVIDIA Parakeet. `hotwords`: has the word list that word hints need.
-    Parakeet { hotwords: bool },
+    /// NVIDIA Parakeet.
+    Parakeet,
     Whisper { prefix: &'static str, multilingual: bool },
     /// Writes the notes of a meeting. Runs in another program, see `writers`.
     Writer,
@@ -33,13 +33,16 @@ pub(crate) struct ModelSpec {
     /// file of the model.
     pub root: &'static str,
     /// The files that are needed. Everything else in the archive is skipped.
+    /// `bpe.vocab` is no longer read, but version 0.2.0 and older ask for it.
     pub files: &'static [FileSpec],
     pub kind: Kind,
     /// Longest clip in seconds to decode in one go.
     pub max_seconds: f32,
     pub speed: u8,
     pub accuracy: u8,
-    /// Who made it and under which terms, for the About page.
+    /// Who made it and under which terms. `scripts/make-notices.mjs` reads it
+    /// from this source for the About page.
+    #[allow(dead_code)]
     pub credit: &'static str,
 }
 
@@ -94,7 +97,7 @@ pub(crate) static MODELS: &[ModelSpec] = &[
             FileSpec { name: "bpe.vocab", bytes: 12_441, sha256: "23286427234a08393da0a6511bbccaf8edab3dc77378279d8b129137a235dbbb" },
             FileSpec { name: "README.md", bytes: 4_846, sha256: "3f1f55af0ee1ad7063debee7c4d5581e6cf7963554e9a126032943947ebd7d00" },
         ],
-        kind: Kind::Parakeet { hotwords: true },
+        kind: Kind::Parakeet,
         max_seconds: 20.0,
         speed: 4,
         accuracy: 5,
@@ -118,7 +121,7 @@ pub(crate) static MODELS: &[ModelSpec] = &[
             FileSpec { name: "bpe.vocab", bytes: 117_408, sha256: "41d5e71b3591642eff088151efd7acd4e750124cc0054c8ba9fa3245187a4804" },
             FileSpec { name: "README.md", bytes: 5_413, sha256: "07fe66f513dc10fc625640a264d2bdc1b7b494d564910aebf187eea48bdb777b" },
         ],
-        kind: Kind::Parakeet { hotwords: true },
+        kind: Kind::Parakeet,
         max_seconds: 20.0,
         speed: 4,
         accuracy: 4,
@@ -139,7 +142,7 @@ pub(crate) static MODELS: &[ModelSpec] = &[
             FileSpec { name: "joiner.int8.onnx", bytes: 1_411_403, sha256: "bf7dff69e9f2cdbe9943d70da358f38b361c115ba0105bae7e908e0d6ec782f6" },
             FileSpec { name: "tokens.txt", bytes: 9_953, sha256: "450e56bd2f036fe5b6aa821865838cc5aa9d8b0106134ce9a9ba0664abe6cd10" },
         ],
-        kind: Kind::Parakeet { hotwords: false },
+        kind: Kind::Parakeet,
         max_seconds: 20.0,
         speed: 5,
         accuracy: 4,

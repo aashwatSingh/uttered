@@ -212,11 +212,6 @@ impl ModelStore {
             .collect()
     }
 
-    /// Who made each model and under which licence, for the About page.
-    pub fn credits(&self) -> Vec<&'static str> {
-        self.inner.models.iter().map(|m| m.credit).collect()
-    }
-
     fn state(&self, spec: &ModelSpec) -> ModelState {
         if self.downloading().contains(spec.id) {
             return ModelState::Downloading;
@@ -644,7 +639,7 @@ pub fn test_model(dir: &Path, files: &[(&'static str, u64, &'static str)]) -> Re
         archive_sha256: "000000000000",
         root: "tiny",
         files: Box::leak(files.into_boxed_slice()),
-        kind: Kind::Parakeet { hotwords: false },
+        kind: Kind::Parakeet,
         max_seconds: 20.0,
         speed: 1,
         accuracy: 1,

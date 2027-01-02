@@ -24,7 +24,6 @@ extern "C" {
     fn uttered_recognizer_destroy(recognizer: *const c_void);
     fn uttered_recognizer_decode(
         recognizer: *const c_void,
-        hotwords: *const c_char,
         language: *const c_char,
         samples: *const f32,
         n: i32,
@@ -44,32 +43,18 @@ extern "C" {
 }
 
 /// Which files make up a model and how to run them.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct NativeModel {
     pub family: Family,
     pub threads: i32,
-    /// Beam search with word boosting. Slower than the default greedy search.
-    pub hotwords: bool,
-    pub hotword_score: f32,
 }
 
 /// Paths are UTF-8 strings because that is what the library takes.
 #[derive(Debug, Clone)]
 pub(crate) enum Family {
     /// NVIDIA Parakeet and FastConformer transducers.
-    Transducer { encoder: String, decoder: String, joiner: String, tokens: String, vocab: Option<String> },
+    Transducer { encoder: String, decoder: String, joiner: String, tokens: String },
     Whisper { encoder: String, decoder: String, tokens: String, language: String },
-}
-
-impl Default for Family {
-    fn default() -> Self {
-        Family::Whisper {
-            encoder: String::new(),
-            decoder: String::new(),
-            tokens: String::new(),
-            language: String::new(),
-        }
-    }
 }
 
 /// Text plus what else the library reports.
@@ -114,7 +99,6 @@ fn read_error(buffer: &[u8; ERROR_CAPACITY]) -> String {
 
 pub(crate) struct NativeRecognizer {
     ptr: *const c_void,
-    hotwords: bool,
 }
 
 // SAFETY: the library keeps no thread-local state in a recognizer, and it is
@@ -148,18 +132,12 @@ impl NativeRecognizer {
         config.max_active_paths = 4;
 
         match &model.family {
-            Family::Transducer { encoder, decoder, joiner, tokens, vocab } => {
+            Family::Transducer { encoder, decoder, joiner, tokens } => {
                 config.model_config.transducer.encoder = keep.ptr(encoder)?;
                 config.model_config.transducer.decoder = keep.ptr(decoder)?;
                 config.model_config.transducer.joiner = keep.ptr(joiner)?;
                 config.model_config.tokens = keep.ptr(tokens)?;
                 config.model_config.model_type = keep.ptr("nemo_transducer")?;
-                if let (true, Some(vocab)) = (model.hotwords, vocab) {
-                    config.decoding_method = keep.ptr("modified_beam_search")?;
-                    config.model_config.modeling_unit = keep.ptr("bpe")?;
-                    config.model_config.bpe_vocab = keep.ptr(vocab)?;
-                    config.hotwords_score = model.hotword_score;
-                }
             }
             Family::Whisper { encoder, decoder, tokens, language } => {
                 config.model_config.whisper.encoder = keep.ptr(encoder)?;
@@ -180,16 +158,11 @@ impl NativeRecognizer {
             return Err(EngineError::new(ErrorKind::ModelFailed, crate::COULD_NOT_OPEN)
                 .with_detail(read_error(&error)));
         }
-        Ok(Self { ptr, hotwords: model.hotwords })
+        Ok(Self { ptr })
     }
 
-    /// `hotwords` are separated by `/`. `language` is only used by Whisper.
-    pub fn decode(
-        &mut self,
-        pcm16k: &[f32],
-        hotwords: Option<&str>,
-        language: Option<&str>,
-    ) -> Result<NativeResult> {
+    /// `language` is only used by Whisper.
+    pub fn decode(&mut self, pcm16k: &[f32], language: Option<&str>) -> Result<NativeResult> {
         extern "C" fn sink(context: *mut c_void, json: *const c_char) {
             // SAFETY: `context` is the Option below and `json` is a valid C string.
             unsafe {
@@ -199,11 +172,6 @@ impl NativeRecognizer {
         }
 
         let n = i32::try_from(pcm16k.len()).map_err(|_| internal("the clip is too long"))?;
-        let hotwords = hotwords
-            .filter(|w| self.hotwords && !w.is_empty())
-            .map(CString::new)
-            .transpose()
-            .map_err(|_| internal("a word contains a zero byte"))?;
         let language = language
             .map(CString::new)
             .transpose()
@@ -215,7 +183,6 @@ impl NativeRecognizer {
         let ok = unsafe {
             uttered_recognizer_decode(
                 self.ptr,
-                hotwords.as_ref().map_or(null, |s| s.as_ptr()),
                 language.as_ref().map_or(null, |s| s.as_ptr()),
                 pcm16k.as_ptr(),
                 n,
@@ -316,22 +283,9 @@ pub(crate) fn utf8(path: &Path) -> Result<String> {
     })
 }
 
-/// Version of the native library, for logs and the self-test.
-pub(crate) fn version() -> String {
-    // SAFETY: returns a static C string.
-    unsafe { CStr::from_ptr(sys::SherpaOnnxGetVersionStr()) }
-        .to_string_lossy()
-        .into_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn library_is_linked() {
-        assert_eq!(version(), "2.0.4");
-    }
 
     #[test]
     fn missing_files_are_an_error_not_a_crash() {
@@ -343,7 +297,6 @@ mod tests {
                 language: "en".into(),
             },
             threads: 1,
-            ..Default::default()
         };
         let error = NativeRecognizer::load(&model).err().expect("must fail");
         assert_eq!(error.kind(), ErrorKind::ModelFailed);
@@ -363,7 +316,6 @@ mod tests {
                 language: "en".into(),
             },
             threads: 1,
-            ..Default::default()
         };
         let error = NativeRecognizer::load(&model).err().expect("must fail");
         assert_eq!(error.kind(), ErrorKind::ModelFailed);

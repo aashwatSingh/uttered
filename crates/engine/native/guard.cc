@@ -13,8 +13,6 @@ extern "C" {
 const void *SherpaOnnxCreateOfflineRecognizer(const void *config);
 void SherpaOnnxDestroyOfflineRecognizer(const void *recognizer);
 const void *SherpaOnnxCreateOfflineStream(const void *recognizer);
-const void *SherpaOnnxCreateOfflineStreamWithHotwords(const void *recognizer,
-                                                      const char *hotwords);
 void SherpaOnnxDestroyOfflineStream(const void *stream);
 void SherpaOnnxAcceptWaveformOffline(const void *stream, int32_t sample_rate,
                                      const float *samples, int32_t n);
@@ -116,16 +114,14 @@ void uttered_recognizer_destroy(const void *recognizer) {
 }
 
 // Hands the result to `sink` as JSON. Returns 0 and fills `error` on failure.
-int32_t uttered_recognizer_decode(const void *recognizer, const char *hotwords,
-                                  const char *language, const float *samples,
-                                  int32_t n, void (*sink)(void *, const char *),
+int32_t uttered_recognizer_decode(const void *recognizer, const char *language,
+                                  const float *samples, int32_t n,
+                                  void (*sink)(void *, const char *),
                                   void *context, char *error,
                                   int32_t capacity) {
   return Guarded(error, capacity, [&] {
     std::unique_ptr<const void, StreamDeleter> stream(
-        hotwords
-            ? SherpaOnnxCreateOfflineStreamWithHotwords(recognizer, hotwords)
-            : SherpaOnnxCreateOfflineStream(recognizer));
+        SherpaOnnxCreateOfflineStream(recognizer));
     if (language) {
       SherpaOnnxOfflineStreamSetOption(stream.get(), "language", language);
     }

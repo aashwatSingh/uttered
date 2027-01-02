@@ -129,7 +129,7 @@ fn parakeet_tells_when_each_word_was_said() {
     for model in [SMALL, ENGLISH, MULTILINGUAL].into_iter().filter_map(model) {
         // Two seconds of quiet first, so that a time of zero cannot pass.
         let pcm = [vec![0.0; 32_000], speech()].concat();
-        let mut recognizer = load_with(&model, &LoadOptions { threads: Some(1), word_hints: false }).unwrap();
+        let mut recognizer = load_with(&model, &LoadOptions { threads: Some(1) }).unwrap();
         let text = recognizer.transcribe(&pcm, &Hints::default()).unwrap().text;
         let words = recognizer.transcribe_timed(&pcm, &Hints::default()).unwrap();
         let joined: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();

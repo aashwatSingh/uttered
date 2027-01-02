@@ -89,7 +89,7 @@ fn catalogue(archive: &[u8], urls: &[String]) -> &'static [ModelSpec] {
         archive_sha256: hash(archive),
         root: "tiny",
         files: Box::leak(files.into_boxed_slice()),
-        kind: Kind::Parakeet { hotwords: false },
+        kind: Kind::Parakeet,
         max_seconds: 20.0,
         speed: 1,
         accuracy: 1,

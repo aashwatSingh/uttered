@@ -7,7 +7,6 @@
 //!   --sets a,b        only these sets
 //!   --conditions a,b  clean, noise, whisper, clipped, 8k, 44k, 48k, 96k, stereo
 //!   --threads N       processor threads for the model
-//!   --hints a,b       listen for these words
 //!   --live a,b        time from key release to text for dictations of so many seconds
 //!   --out FILE        writes every result as: model, condition, set, said, heard
 //! ```
@@ -39,11 +38,8 @@ fn main() -> Result<()> {
         option(name).map(|v| v.split(',').map(str::to_string).collect())
     };
     let root = PathBuf::from(std::env::var("UTTERED_MODELS").unwrap_or_else(|_| "models".into()));
-    let options = LoadOptions {
-        threads: option("--threads").and_then(|n| n.parse().ok()),
-        word_hints: option("--hints").is_some(),
-    };
-    let hints = Hints { words: list("--hints").unwrap_or_default(), language: None };
+    let options = LoadOptions { threads: option("--threads").and_then(|n| n.parse().ok()) };
+    let hints = Hints::default();
     let speech = option("--speech").map(|file| read_speech(Path::new(&file), list("--sets")));
     let conditions = list("--conditions").unwrap_or_else(|| {
         // Asking for times only should not take minutes.
