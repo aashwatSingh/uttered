@@ -177,13 +177,24 @@ fn unwrap(out: &str, original: &str) -> String {
             s = inner.trim().to_string();
         }
     }
+    // Only if the first and the last belong together: two blocks of code are both the answer.
     if s.starts_with("```") && s.ends_with("```") && s.len() > 6 && !original.trim_start().starts_with("```") {
         let inner = &s[3..s.len() - 3];
-        s = inner.split_once('\n').map_or(inner, |(_, rest)| rest).trim_end().to_string();
+        if !inner.contains("```") {
+            s = inner.split_once('\n').map_or(inner, |(_, rest)| rest).trim_end().to_string();
+        }
     }
     for (open, close) in [('"', '"'), ('\u{201c}', '\u{201d}')] {
         if s.len() > 2 && s.starts_with(open) && s.ends_with(close) && !original.trim_start().starts_with(['"', '\u{201c}']) {
-            s = s[open.len_utf8()..s.len() - close.len_utf8()].to_string();
+            let inner = &s[open.len_utf8()..s.len() - close.len_utf8()];
+            // The first quote inside, if any, must open a pair of its own. If
+            // it closes one, it closes the first, as in `"a", "b"`.
+            let wraps = inner.find([open, close]).is_none_or(|i| {
+                inner[i..].starts_with(open) && (i == 0 || inner[..i].ends_with(|c: char| c.is_whitespace() || c == '('))
+            });
+            if wraps {
+                s = inner.to_string();
+            }
         }
     }
     s
