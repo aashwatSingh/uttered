@@ -113,7 +113,7 @@ function Told({ busy, onClose, onStart }: { busy: boolean; onClose: () => void; 
       </div>
       <div className="dialog-actions">
         <Button onClick={onClose}>Not now</Button>
-        <Button look="primary" busy={busy} autoFocus onClick={() => void onStart()}>
+        <Button look="primary" busy={busy} data-first onClick={() => void onStart()}>
           Start recording
         </Button>
       </div>

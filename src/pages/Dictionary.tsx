@@ -191,7 +191,7 @@ function Import({ onClose }: { onClose: () => void }) {
     <Dialog title="Import words" onClose={onClose}>
       <div className="field">
         <label htmlFor={area}>One word on each line. To fix a mishearing, write what it hears, a comma, then the right word.</label>
-        <textarea id={area} autoFocus className="input input-mono" rows={8} spellCheck={false} placeholder={"Wellington\ncastrol bay, Kestrel Bay"} value={text} onChange={(ev) => setText(ev.target.value)} />
+        <textarea id={area} data-first className="input input-mono" rows={8} spellCheck={false} placeholder={"Wellington\ncastrol bay, Kestrel Bay"} value={text} onChange={(ev) => setText(ev.target.value)} />
       </div>
       {error && (
         <p className="wrong" role="alert">

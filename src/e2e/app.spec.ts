@@ -507,3 +507,18 @@ test("the chosen pill slides, and with reduced motion everything is simply there
   await expect.poll(off).toBeLessThan(1);
   await expect(page.locator(".tones")).toHaveCSS("--by", "2rem");
 });
+
+test("a dialog opens with the cursor on what it is for", async ({ page }) => {
+  const app = await open(page, "/#/notes");
+  await page.getByRole("button", { name: "Record a meeting", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Start recording" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.goto("/#/dictionary");
+  await page.getByRole("button", { name: "Import" }).click();
+  await expect(page.getByRole("dialog").getByRole("textbox")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.goto("/#/settings/privacy");
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Keep it" })).toBeFocused();
+  app.quiet();
+});

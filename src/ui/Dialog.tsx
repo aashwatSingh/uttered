@@ -9,7 +9,7 @@ interface DialogProps {
   wide?: boolean;
 }
 
-/** A native dialog: the browser keeps focus inside and gives it back on closing. */
+/** A native dialog: the browser keeps focus inside and gives it back on closing. Mark with `data-first` what gets it. */
 export function Dialog({ title, onClose, children, wide }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const heading = useId();
@@ -20,6 +20,8 @@ export function Dialog({ title, onClose, children, wide }: DialogProps) {
     const dialog = ref.current!;
     const opener = document.activeElement;
     if (!dialog.open) dialog.showModal();
+    // Not React's autoFocus: that runs before the dialog is open, and the browser then picks Close.
+    dialog.querySelector<HTMLElement>("[data-first]")?.focus();
     return () => {
       if (dialog.open) dialog.close();
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
@@ -68,7 +70,7 @@ export function Confirm({ title, text, confirm, cancel = "Keep it", busy, onConf
     <Dialog title={title} onClose={onClose}>
       <p>{text}</p>
       <div className="dialog-actions">
-        <Button autoFocus onClick={onClose}>
+        <Button data-first onClick={onClose}>
           {cancel}
         </Button>
         <Button look="primary" busy={busy} onClick={onConfirm}>
