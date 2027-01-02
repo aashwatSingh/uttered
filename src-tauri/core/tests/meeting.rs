@@ -730,12 +730,12 @@ fn a_model_that_fails_costs_no_sound_and_can_be_tried_again() {
     let ended = m.started_at + m.duration_ms;
     assert_eq!((m.unwritten_from_ms, m.audio_until), (Some(0), Some(ended + 7 * DAY)));
     assert_eq!(m.auto_title, s.notes()[0].title, "so the note would go with the meeting");
-    s.core.update_settings(&serde_json::json!({ "meetings": { "keepAudioDays": 30 } })).unwrap();
+    s.keep(30);
     assert_eq!(s.core.get_meeting(&id).unwrap().unwrap().audio_until, Some(ended + 30 * DAY), "not sooner than what is not needed");
     assert!(m.missing.is_empty(), "nothing is given up yet: {:?}", m.missing);
     // A day later it is still there, and trying again works.
-    s.core.update_settings(&serde_json::json!({ "meetings": { "keepAudioDays": 7 } })).unwrap();
-    s.core.update_settings(&serde_json::json!({ "meetings": { "keepAudioDays": 0 } })).unwrap();
+    s.keep(7);
+    s.keep(0);
     assert!(s.core.get_meeting(&id).unwrap().unwrap().has_audio);
     s.model.fails.store(false, SeqCst);
     s.core.write_meeting(&id).unwrap();
@@ -945,20 +945,9 @@ fn closing_uttered_keeps_the_recording_for_the_next_start() {
 /// left behind, because two devices never open at exactly the same moment.
 #[test]
 fn echoes_are_hidden_once_they_are_proven_and_then_all_of_them() {
-    let dir = home();
-    let data = dir.path().join("data");
-    std::fs::create_dir_all(&data).unwrap();
-    let id = {
-        let (store, _) = uttered_core::store::Store::open(&data.join("uttered.db")).unwrap();
-        store.create_meeting(None, now()).unwrap()
-    };
-    let folder = data.join("meetings").join(&id);
-    std::fs::create_dir_all(&folder).unwrap();
     // At 26 seconds only you say something.
-    track(&folder.join("them.wav"), &[1.0, 6.0, 11.0, 16.0, 21.0], LONG, 0.0);
-    track(&folder.join("you.wav"), &[1.1, 6.1, 11.1, 16.1, 21.1, 26.0], LONG, 0.0);
-    let s = stage_in(dir, 8.0, &YOU, &THEM, LONG);
-    s.model.same.store(true, SeqCst);
+    let them = [1.0, 6.0, 11.0, 16.0, 21.0];
+    let (s, id) = left_behind(&[1.1, 6.1, 11.1, 16.1, 21.1, 26.0], &them, LONG, |m| m.same.store(true, SeqCst));
     let m = s.written(&id);
     assert_eq!((m.status, m.speakers, m.ended), (MeetingStatus::Ready, true, Some(Ended::CutOff)));
     let you = s.said(&id, LineSide::You);
@@ -1075,13 +1064,12 @@ fn old_sound_is_deleted_and_what_it_held_is_listed_as_missing() {
     s.record(9_000);
     assert_eq!(s.finish(&bad).status, MeetingStatus::Failed);
     until("idle", || s.core.meeting_state() == MeetingState::Idle);
-    let set = |days| s.core.update_settings(&serde_json::json!({ "meetings": { "keepAudioDays": days } })).unwrap();
-    set(0);
+    s.keep(0);
     assert!(!s.core.get_meeting(&good).unwrap().unwrap().has_audio && !s.folder(&good).exists());
     assert!(s.core.get_meeting(&bad).unwrap().unwrap().has_audio, "seven days for what could not be written down");
     let db = rusqlite::Connection::open(s.dir.path().join("data/uttered.db")).unwrap();
     db.execute("UPDATE meetings SET started_at = started_at - 8*86400000", []).unwrap();
-    set(7);
+    s.keep(7);
     let m = s.core.get_meeting(&bad).unwrap().unwrap();
     assert_eq!((m.status, m.has_audio, m.missing.len()), (MeetingStatus::Ready, false, 2), "{m:?}");
     assert!(m.missing.iter().all(|gap| gap.unwritten), "it was recorded: {m:?}");
@@ -1093,7 +1081,7 @@ fn old_sound_is_deleted_and_what_it_held_is_listed_as_missing() {
 #[test]
 fn sound_that_was_to_be_kept_survives_damaged_settings() {
     let s = stage();
-    s.core.update_settings(&serde_json::json!({ "meetings": { "keepAudioDays": 30 } })).unwrap();
+    s.keep(30);
     let id = s.start();
     s.record(3_000);
     assert!(s.finish(&id).has_audio);
@@ -1111,7 +1099,7 @@ fn sound_that_was_to_be_kept_survives_damaged_settings() {
     until("told", || s.seen.dictation.lock().iter().any(|d| matches!(d, SessionState::Notice(n) if n.message.contains("sound of your meetings") && n.action == Some(NoticeAction::OpenMeetings))));
     // The same value as the default is a choice like any other.
     until("idle", || s.core.meeting_state() == MeetingState::Idle);
-    s.core.update_settings(&serde_json::json!({ "meetings": { "keepAudioDays": 0 } })).unwrap();
+    s.keep(0);
     for id in [&id, &new] {
         assert!(!s.core.get_meeting(id).unwrap().unwrap().has_audio && !s.folder(id).exists());
     }
@@ -1121,8 +1109,7 @@ fn sound_that_was_to_be_kept_survives_damaged_settings() {
 #[test]
 fn a_shorter_time_deletes_older_sound_at_once() {
     let s = stage();
-    let set = |days| s.core.update_settings(&serde_json::json!({ "meetings": { "keepAudioDays": days } })).unwrap();
-    set(30);
+    s.keep(30);
     let [old, new] = [(); 2].map(|()| {
         let id = s.start();
         s.record(2_000);
@@ -1134,10 +1121,10 @@ fn a_shorter_time_deletes_older_sound_at_once() {
     for (id, days) in [(&old, 8), (&new, 6)] {
         db.execute("UPDATE meetings SET started_at = started_at - ?2*86400000 WHERE note_id=?1", rusqlite::params![id, days]).unwrap();
     }
-    set(7);
+    s.keep(7);
     let has = |id: &str| (s.core.get_meeting(id).unwrap().unwrap().has_audio, s.folder(id).exists());
     assert_eq!((has(&old), has(&new)), ((false, false), (true, true)));
-    set(30);
+    s.keep(30);
     assert_eq!(has(&new), (true, true));
 }
 
@@ -1341,19 +1328,26 @@ fn writing_goes_on_after_a_restart() {
     }
 }
 
-/// With a real speech model, which is not in the repository. Run by hand:
-/// `UTTERED_TEST_MODEL=<folder of parakeet-v2> cargo test -p uttered-core --test meeting -- --ignored real_model`
-#[test]
-#[ignore]
-fn a_real_model_writes_down_both_sides() {
+/// A folder whose data has the model of `UTTERED_TEST_MODEL`.
+fn with_real_model() -> tempfile::TempDir {
     let model = PathBuf::from(std::env::var_os("UTTERED_TEST_MODEL").expect("UTTERED_TEST_MODEL"));
     let dir = tempfile::tempdir().unwrap();
     let models = dir.path().join("data/models/parakeet-v2");
     std::fs::create_dir_all(&models).unwrap();
     for file in std::fs::read_dir(model).unwrap().flatten().filter(|f| f.path().is_file()) {
-        std::fs::hard_link(file.path(), models.join(file.file_name())).or_else(|_| std::fs::copy(file.path(), models.join(file.file_name())).map(drop)).unwrap();
+        let to = models.join(file.file_name());
+        std::fs::hard_link(file.path(), &to).or_else(|_| std::fs::copy(file.path(), &to).map(drop)).unwrap();
     }
     uttered_core::keychain::use_memory_only();
+    dir
+}
+
+/// With a real speech model, which is not in the repository. Run by hand:
+/// `UTTERED_TEST_MODEL=<folder of parakeet-v2> cargo test -p uttered-core --test meeting -- --ignored real_model`
+#[test]
+#[ignore]
+fn a_real_model_writes_down_both_sides() {
+    let dir = with_real_model();
     let (you, them) = (dir.path().join("a.wav"), dir.path().join("b.wav"));
     track(&you, &[2.0, 12.0], 20.0, 0.0);
     track(&them, &[7.0], 20.0, 0.0);
@@ -1390,16 +1384,9 @@ fn a_real_model_writes_down_both_sides() {
 #[test]
 #[ignore]
 fn a_long_meeting_ends_at_its_limit_with_every_word() {
-    let model = PathBuf::from(std::env::var_os("UTTERED_TEST_MODEL").expect("UTTERED_TEST_MODEL"));
     let sound = PathBuf::from(std::env::var_os("UTTERED_LONG_MEETING").expect("UTTERED_LONG_MEETING"));
     let speed: f64 = std::env::var("UTTERED_LONG_SPEED").ok().and_then(|s| s.parse().ok()).unwrap_or(4.0);
-    let dir = tempfile::tempdir().unwrap();
-    let models = dir.path().join("data/models/parakeet-v2");
-    std::fs::create_dir_all(&models).unwrap();
-    for file in std::fs::read_dir(model).unwrap().flatten().filter(|f| f.path().is_file()) {
-        std::fs::hard_link(file.path(), models.join(file.file_name())).or_else(|_| std::fs::copy(file.path(), models.join(file.file_name())).map(drop)).unwrap();
-    }
-    uttered_core::keychain::use_memory_only();
+    let dir = with_real_model();
     let options = Options { desktop: Arc::<Room>::default(), fake_audio: Arc::new(|| None), keyboard: false };
     let core = Core::start(Paths::in_folder(&dir.path().join("data")), Arc::<Seen>::default(), options).unwrap();
     core.update_settings(&serde_json::json!({ "sounds": false, "modelId": "parakeet-v2" })).unwrap();
