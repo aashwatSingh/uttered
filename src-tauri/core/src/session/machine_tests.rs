@@ -522,6 +522,41 @@ fn notices_are_shown_one_after_the_other_and_a_dictation_does_not_swallow_them()
     assert!(w.m.is_idle(), "each once: {}", w.kind());
 }
 
+/// What a delivery has to say while nobody is there waits for them.
+#[test]
+fn notices_from_a_locked_screen_wait_until_the_person_is_back() {
+    for back_first in [false, true] {
+        let mut w = World::new();
+        w.send(Event::Press(Slot::HandsFree));
+        w.send(Event::MicOpen { id: 1 });
+        w.wait(5_000);
+        w.send(Event::Away);
+        if back_first {
+            w.send(Event::Back);
+        }
+        w.finish_work(1);
+        w.send(Event::Delivered { tag: tag(1), outcome: Outcome::Kept, after: vec![notice(NoticeCode::Internal)] });
+        if !back_first {
+            w.wait(60_000);
+            assert!(w.m.is_idle(), "{}", w.kind());
+            w.send(Event::Back);
+        }
+        assert_eq!(w.kind(), "notice Internal", "back first: {back_first}");
+    }
+}
+
+/// Not every system says when the person is back.
+#[test]
+fn a_key_press_says_that_the_person_is_back_too() {
+    let mut w = World::new();
+    w.send(Event::Away);
+    w.send(Event::Say(notice(NoticeCode::Internal)));
+    w.wait(60_000);
+    assert_eq!(w.kind(), "idle");
+    w.send(Event::Press(Slot::PasteLast));
+    assert_eq!(w.kind(), "notice Internal");
+}
+
 #[test]
 fn locking_the_screen_saves_and_inserts_nothing() {
     let mut w = World::new();
@@ -684,6 +719,7 @@ enum Act {
     Sound,
     Lost,
     Away,
+    Back,
     Wait(u32),
 }
 
@@ -703,6 +739,7 @@ fn act() -> impl Strategy<Value = Act> {
         1 => Just(Act::Sound),
         1 => Just(Act::Lost),
         1 => Just(Act::Away),
+        1 => Just(Act::Back),
         8 => prop_oneof![0u32..700, 0u32..5_000, Just(70_000u32), Just(1_300_000u32)].prop_map(Act::Wait),
     ]
 }
@@ -790,7 +827,8 @@ impl Sim {
                     } else {
                         Outcome::Inserted { words: 1, entry_id: String::new() }
                     };
-                    self.answer(Event::Delivered { tag, outcome, after: vec![] });
+                    let after = if self.answers % 7 == 2 { vec![notice(NoticeCode::Internal)] } else { vec![] };
+                    self.answer(Event::Delivered { tag, outcome, after });
                 }
                 Effect::Forget { id } => *self.ended.entry(id).or_default() += 1,
                 Effect::Show(s) => {
@@ -902,6 +940,7 @@ impl Sim {
             Act::Sound => self.send(Event::MicSound { id }),
             Act::Lost => self.send(Event::MicLost { id }),
             Act::Away => self.send(Event::Away),
+            Act::Back => self.send(Event::Back),
             Act::Wait(ms) => self.run(u64::from(ms)),
             _ => {}
         }

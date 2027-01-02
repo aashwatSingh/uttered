@@ -242,7 +242,10 @@ impl Core {
                         }
                         core.session().send(e);
                     }
-                    KeyNews::Back => core.mic.back(),
+                    KeyNews::Back => {
+                        core.mic.back();
+                        core.session().send(Event::Back);
+                    }
                     KeyNews::Captured(s) => core.ui.shortcut_captured(&s),
                     KeyNews::Unavailable(why) => {
                         log::warn!("keys: not available");

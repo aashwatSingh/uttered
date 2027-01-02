@@ -120,6 +120,8 @@ pub enum Event {
     SayCopied(Copy),
     /// Lock screen, sleep or another user (S18).
     Away,
+    /// The person is at the screen again.
+    Back,
     /// Time passed.
     Tick,
 }
@@ -280,6 +282,8 @@ pub struct Machine {
     /// Those of [`Event::Say`]. Unlike the others they are not dropped when a
     /// session starts: each waits for its turn and a quiet moment.
     said: VecDeque<Notice>,
+    /// Nobody is at the screen, so there is no use in saying anything.
+    away: bool,
     /// `busy` is shown on top of a running job for a moment.
     busy_until: Option<u64>,
     hold_down: bool,
@@ -368,6 +372,10 @@ impl Machine {
     /// Takes one event and says what has to be done.
     pub fn step(&mut self, now: Now, event: Event) -> Vec<Effect> {
         let mut fx = Vec::new();
+        // Not every system says when the person is back, so a key press does too.
+        if matches!(event, Event::Back | Event::Press(_) | Event::Start(_)) {
+            self.away = false;
+        }
         match event {
             Event::Press(slot) => self.press(now, slot, &mut fx),
             Event::Release(slot) => self.release(now, slot, &mut fx),
@@ -456,7 +464,8 @@ impl Machine {
                     self.show_banner(now, copied(copy), None, &mut fx);
                 }
             }
-            Event::Away => self.away(now, &mut fx),
+            Event::Away => self.go_away(now, &mut fx),
+            Event::Back => {}
             Event::Tick => {}
         }
         self.timers(now, &mut fx);
@@ -701,7 +710,8 @@ impl Machine {
     }
 
     /// S18: the screen is locked or the computer sleeps. Save everything, insert nothing.
-    fn away(&mut self, now: Now, fx: &mut Vec<Effect>) {
+    fn go_away(&mut self, now: Now, fx: &mut Vec<Effect>) {
+        self.away = true;
         self.hold_down = false;
         self.spent = false;
         match self.capture.as_ref().map(|c| c.keys) {
@@ -760,7 +770,8 @@ impl Machine {
         self.take_job(tag);
         fx.push(Effect::Forget { id: tag.id });
         match outcome {
-            Outcome::Kept => return,
+            // Nothing to show. What went wrong is said when somebody is there.
+            Outcome::Kept => return after.into_iter().for_each(|n| self.must_see(n)),
             Outcome::Inserted { words, entry_id } => {
                 // Text still waiting to be copied by hand is not hidden by
                 // the good news about the next one.
@@ -887,7 +898,7 @@ impl Machine {
     }
 
     fn next_banner(&mut self, now: Now) {
-        let quiet = self.capture.is_none() && self.jobs.is_empty();
+        let quiet = !self.away && self.capture.is_none() && self.jobs.is_empty();
         let said = || quiet.then(|| self.said.pop_front()).flatten();
         self.banner = self.after.pop_front().or_else(said).map(|n| {
             let state = SessionState::Notice(n);

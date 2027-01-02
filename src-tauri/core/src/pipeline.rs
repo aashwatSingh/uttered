@@ -999,8 +999,8 @@ impl Core {
         }
         // The only copy of words that never became text is kept in any case.
         let keep_audio = settings.history.keep_audio || status == Status::Failed;
-        let audio = path.filter(|p| keep_audio && p.is_file());
-        match self.put(&mut entry, audio.as_deref()) {
+        let sound = path.filter(|p| p.is_file());
+        match self.put(&mut entry, sound.as_deref().filter(|_| keep_audio)) {
             Ok(kept) => {
                 self.records.with(id, |r| {
                     r.audio_kept = kept.is_some();
@@ -1012,10 +1012,14 @@ impl Core {
                 entry.id
             }
             Err(_) => {
-                // Words that never became text exist only as sound. It stays
-                // where recovery finds it at the next start.
-                self.records.with(id, |r| r.audio_kept = status != Status::Ok && audio.is_some());
-                let notice = Notice::new(NoticeCode::Internal, "This one could not be saved to History. Check that the disk is not full.");
+                // What could not be saved is not deleted: the sound stays where
+                // recovery finds it at the next start, whatever the settings say.
+                self.records.with(id, |r| r.audio_kept = sound.is_some());
+                let mut message = String::from("This one could not be saved to History. Check that the disk is not full.");
+                if sound.is_some() {
+                    message.push_str(" The recording is kept and will be in History when Uttered next starts.");
+                }
+                let notice = Notice::new(NoticeCode::Internal, message);
                 self.records.with(id, |r| r.after.push(notice));
                 String::new()
             }

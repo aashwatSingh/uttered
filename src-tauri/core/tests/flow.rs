@@ -1533,3 +1533,33 @@ fn an_attempt_that_was_given_up_cannot_spoil_the_one_brought_back() {
     assert_eq!(s.room.pasted.lock()[0].0, ANSWER);
     assert_eq!(*s.room.enters.lock(), 0);
 }
+
+/// The screen locks while the person talks and History cannot be written. No
+/// word of it may be deleted, and the person hears of it when they are back.
+#[test]
+fn what_cannot_be_saved_behind_a_locked_screen_is_kept_and_told() {
+    let s = stage();
+    // Kept also for somebody who does not keep recordings.
+    s.core.update_settings(&serde_json::json!({ "history": { "keepAudio": false } })).unwrap();
+    s.talk(Slot::Hold, "these words were said while the screen locked");
+    // Another program holds the database for longer than Uttered waits.
+    let other = rusqlite::Connection::open(s.dir.path().join("uttered.db")).unwrap();
+    other.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    s.send(Event::Away);
+    s.wait("working", |x| matches!(x, SessionState::Transcribing { .. }));
+    until("done", || s.core.session().state() == SessionState::Idle);
+    drop(other);
+    let sounds = s.sounds();
+    assert_eq!(sounds.len(), 1, "{sounds:?}");
+    assert!(!s.labels().iter().any(|l| l.starts_with("notice")), "nobody is there: {:?}", s.labels());
+    s.send(Event::Back);
+    let told = s.wait("told", |x| matches!(x, SessionState::Notice(_)));
+    assert!(matches!(&told, SessionState::Notice(n) if n.message.contains("recording is kept")), "{told:?}");
+    let bytes = std::fs::read(&sounds[0]).unwrap();
+    let next = stage_with(|dir| {
+        std::fs::create_dir_all(dir.join("recordings")).unwrap();
+        std::fs::write(dir.join("recordings").join(sounds[0].file_name().unwrap()), bytes).unwrap();
+    });
+    let history = next.history();
+    assert!(history.len() == 1 && history[0].has_audio, "{history:?}");
+}
