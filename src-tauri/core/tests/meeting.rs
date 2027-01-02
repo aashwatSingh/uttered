@@ -1286,6 +1286,16 @@ fn a_failed_attempt_keeps_the_last_good_notes() {
     until("stopped", || s.status(&id) == MeetingStatus::Ready);
     let m = s.core.get_meeting(&id).unwrap().unwrap();
     assert_eq!((m.written, m.error), (good, None));
+    // Deleting a line takes the summary, and it is written again, also after an
+    // attempt that failed (N26a).
+    desk.fails.store(true, SeqCst);
+    desk.steps.store(1, SeqCst);
+    s.core.write_meeting(&id).unwrap();
+    until("failed again", || s.status(&id) == MeetingStatus::Failed);
+    desk.fails.store(false, SeqCst);
+    let first = s.lines(&id).remove(0);
+    s.core.delete_meeting_lines(&id, first.n, Some(first.n)).unwrap();
+    until("written again", || s.core.get_meeting(&id).unwrap().unwrap().written.is_some());
 }
 
 /// N26a: what was deleted must not come back in the notes.

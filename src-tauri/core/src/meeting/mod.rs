@@ -430,9 +430,10 @@ impl Core {
         })?;
         // The summary went with them, so it is written again.
         if had && self.meeting_writer().is_some() {
+            // Also after an attempt to write it again that failed.
             self.change_meeting(note_id, |m| {
-                if m.written.is_none() && m.status == MeetingStatus::Ready {
-                    m.status = MeetingStatus::Waiting;
+                if m.written.is_none() && matches!(m.status, MeetingStatus::Ready | MeetingStatus::Failed) && !m.is_unfinished() {
+                    (m.status, m.error) = (MeetingStatus::Waiting, None);
                 }
             });
             self.meetings.scribe.look();
