@@ -9,6 +9,7 @@
 use crate::app::Core;
 use crate::model::{LineSide, MeetingStatus, Written, WrittenItem};
 use crate::store::{Store, Stored};
+pub use crate::writing::Pen;
 use crate::writing::{self, WriteError};
 use parking_lot::{Condvar, Mutex};
 use std::sync::{Arc, Weak};
@@ -18,31 +19,6 @@ use std::time::{Duration, Instant};
 const LATER: Duration = Duration::from_secs(5);
 /// How often to look whether a dictation or a recording has begun.
 const LOOK: Duration = Duration::from_millis(50);
-
-/// Notes that are being written. The real one is [`writing::Writing`].
-#[doc(hidden)]
-pub trait Pen: Send + Sync {
-    fn pause(&self);
-    fn resume(&self);
-    /// `wait` returns soon after.
-    fn cancel(&self);
-    fn wait(&self) -> Result<writing::Written, WriteError>;
-}
-
-impl Pen for writing::Writing {
-    fn pause(&self) {
-        self.pause();
-    }
-    fn resume(&self) {
-        self.resume();
-    }
-    fn cancel(&self) {
-        self.cancel();
-    }
-    fn wait(&self) -> Result<writing::Written, WriteError> {
-        self.wait()
-    }
-}
 
 /// Begins to write these lines, and hears how far it is.
 #[doc(hidden)]

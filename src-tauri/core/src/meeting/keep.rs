@@ -61,10 +61,15 @@ pub(super) fn is_discarded(folder: &Path) -> Option<bool> {
     std::fs::read_to_string(folder.join(DISCARDED)).ok().map(|text| text == "keep")
 }
 
+/// The two sound files of a meeting.
+pub(super) fn sound_files(folder: &Path) -> [PathBuf; 2] {
+    [Side::You, Side::Them].map(|side| file_of(folder, side))
+}
+
 /// Deletes the sound and leaves the marks, so that the next start goes on.
 pub(super) fn empty(folder: &Path) {
-    for side in [Side::You, Side::Them] {
-        let _ = std::fs::remove_file(file_of(folder, side));
+    for file in sound_files(folder) {
+        let _ = std::fs::remove_file(file);
     }
 }
 
@@ -157,7 +162,7 @@ pub(super) fn silence(file: &Path, from_ms: u64, to_ms: u64) {
 
 /// Whether there is any sound of this meeting.
 pub(super) fn has_sound(folder: &Path) -> bool {
-    [Side::You, Side::Them].iter().any(|s| file_of(folder, *s).is_file())
+    sound_files(folder).iter().any(|file| file.is_file())
 }
 
 /// Deletes what is left of sound that had to go, and folders that no meeting

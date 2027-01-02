@@ -30,7 +30,6 @@ pub struct Writer {
 /// A writing model that is there and can be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Installed {
-    pub id: String,
     pub name: String,
     pub file: PathBuf,
 }
@@ -82,7 +81,7 @@ impl Writers {
         let there = |w: &&Writer| w.state == ModelState::Ready;
         let w = all.iter().filter(there).find(|w| w.id == chosen).or_else(|| all.iter().find(there))?;
         let file = self.0.store.installed(&w.id).ok()?.dir.join(WRITER_FILE);
-        Some(Installed { id: w.id.clone(), name: w.name.clone(), file })
+        Some(Installed { name: w.name.clone(), file })
     }
 
     /// Starts a download. `progress` runs on its thread, `done` at the very end.
@@ -208,12 +207,23 @@ struct Shared {
     changed: Condvar,
 }
 
-/// Notes that are being written. Dropping it stops the work.
+/// Notes that are being written. The real one is [`Writing`], tests have others.
+#[doc(hidden)]
+pub trait Pen: Send + Sync {
+    /// Halts the work where it is. It uses no processor until [`Pen::resume`].
+    fn pause(&self);
+    fn resume(&self);
+    /// Ends the work. [`Pen::wait`] returns soon after.
+    fn cancel(&self);
+    /// The notes. Empty ones mean that too little was said.
+    fn wait(&self) -> std::result::Result<Written, WriteError>;
+}
+
+/// Notes that the program is writing. Dropping it stops the work.
 pub struct Writing(Arc<Shared>);
 
-impl Writing {
-    /// Halts the program where it is. It uses no processor until [`Writing::resume`].
-    pub fn pause(&self) {
+impl Pen for Writing {
+    fn pause(&self) {
         let mut s = self.0.state.lock();
         if !std::mem::replace(&mut s.paused, true) {
             if let Some(p) = &s.child {
@@ -222,7 +232,7 @@ impl Writing {
         }
     }
 
-    pub fn resume(&self) {
+    fn resume(&self) {
         let mut s = self.0.state.lock();
         if std::mem::replace(&mut s.paused, false) {
             if let Some(p) = &s.child {
@@ -231,8 +241,7 @@ impl Writing {
         }
     }
 
-    /// Ends the work. `wait` returns soon after.
-    pub fn cancel(&self) {
+    fn cancel(&self) {
         let mut s = self.0.state.lock();
         s.cancelled = true;
         s.input = None;
@@ -241,8 +250,7 @@ impl Writing {
         }
     }
 
-    /// The notes. Empty ones mean that too little was said.
-    pub fn wait(&self) -> std::result::Result<Written, WriteError> {
+    fn wait(&self) -> std::result::Result<Written, WriteError> {
         let mut s = self.0.state.lock();
         loop {
             if let Some(r) = &s.result {
@@ -259,7 +267,7 @@ impl Drop for Writing {
     }
 }
 
-/// Starts to write and returns at once. Whatever goes wrong comes from [`Writing::wait`].
+/// Starts to write and returns at once. Whatever goes wrong comes from [`Pen::wait`].
 /// `progress` hears 0 to 1, on another thread. `lines` are without marks and echoes.
 pub fn write(model: &Installed, lines: &[Line], progress: impl Fn(f32) + Send + 'static) -> Writing {
     start(program(), model, lines, progress)

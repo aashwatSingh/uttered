@@ -262,7 +262,7 @@ impl Core {
         // A file that cannot be opened may hold the whole meeting. Only one that
         // was opened says what is in it.
         let (mut length, mut closed) = (0, false);
-        for file in [Track::You, Track::Them].map(|side| file_of(&folder, side)) {
+        for file in keep::sound_files(&folder) {
             match file.try_exists().map(|there| there.then(|| repair_recording(&file))) {
                 Ok(None) => {}
                 Ok(Some(Ok(d))) => length = length.max(d.as_millis() as i64),
@@ -642,11 +642,11 @@ impl Core {
     /// Returns between which moments nothing at all is left, if that was asked for.
     fn silence_meeting(&self, note_id: &str, removed: &Removed) -> Option<(u64, u64)> {
         let folder = self.meeting_folder(note_id);
-        let file = |side| file_of(&folder, side);
         for (side, from, to) in &removed.stretches {
             let which = if *side == Side::You { Track::You } else { Track::Them };
-            keep::silence(&file(which), (*from).max(0) as u64, (*to).max(0) as u64);
+            keep::silence(&file_of(&folder, which), (*from).max(0) as u64, (*to).max(0) as u64);
         }
+        let both = keep::sound_files(&folder);
         let from = removed.from_ms?.max(0) as u64;
         let end = Instant::now() + PATIENCE;
         loop {
@@ -656,22 +656,22 @@ impl Core {
                 Place::At(now) => {
                     // The tracks write half a second after it was heard. Once
                     // now, and again when this moment has reached the files.
-                    let arrived = |side| WavFile::open(file(side)).map_or(true, |f| f.duration_ms() >= now);
-                    let both = [Track::You, Track::Them];
-                    both.iter().for_each(|s| keep::silence(&file(*s), from, now));
+                    let arrived = |file: &PathBuf| WavFile::open(file).map_or(true, |f| f.duration_ms() >= now);
+                    let silence = || both.iter().for_each(|file| keep::silence(file, from, now));
+                    silence();
                     let end = Instant::now() + PATIENCE;
-                    while !both.iter().all(|s| arrived(*s)) {
+                    while !both.iter().all(arrived) {
                         if Instant::now() > end {
                             log::error!("meeting: the sound took too long to reach the disk");
                             break;
                         }
                         std::thread::sleep(Duration::from_millis(50));
                     }
-                    both.iter().for_each(|s| keep::silence(&file(*s), from, now));
+                    silence();
                     return Some((from, now));
                 }
                 Place::Busy | Place::Over => {
-                    [Track::You, Track::Them].iter().for_each(|s| keep::cut_off(&file(*s), from));
+                    both.iter().for_each(|file| keep::cut_off(file, from));
                     let ms = from as i64;
                     self.change_meeting(note_id, |m| {
                         m.duration_ms = m.duration_ms.min(ms);

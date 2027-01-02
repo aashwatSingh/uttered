@@ -7,7 +7,7 @@ fn lines() -> Vec<Line> {
 }
 
 fn model() -> Installed {
-    Installed { id: "writer-x".into(), name: "X".into(), file: "/models/x y/model.gguf".into() }
+    Installed { name: "X".into(), file: "/models/x y/model.gguf".into() }
 }
 
 /// A program that does what `script` says, in place of the real one.

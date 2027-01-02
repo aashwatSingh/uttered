@@ -402,9 +402,7 @@ impl Control {
             // After a long sleep a moment from after waking may be in there.
             let cut = ended == Ended::Asleep && length > at;
             if cut {
-                for which in [Which::You, Which::Them] {
-                    keep::cut_off(&file_of(&folder, which), at);
-                }
+                keep::sound_files(&folder).iter().for_each(|file| keep::cut_off(file, at));
             }
             let duration = if cut { at } else { length };
             log::info!("meeting: ended after {duration} ms: {ended:?}");
