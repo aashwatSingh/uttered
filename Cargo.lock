@@ -5111,7 +5111,7 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "uttered"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "log",
  "parking_lot",
@@ -5131,7 +5131,7 @@ dependencies = [
 
 [[package]]
 name = "uttered-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "cpal",
  "keyring-core",
@@ -5157,7 +5157,7 @@ dependencies = [
 
 [[package]]
 name = "uttered-engine"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bzip2 0.6.1",
  "cc",
@@ -5179,7 +5179,7 @@ dependencies = [
 
 [[package]]
 name = "uttered-notes"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -5187,7 +5187,7 @@ dependencies = [
 
 [[package]]
 name = "uttered-text"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "proptest",
  "serde",
