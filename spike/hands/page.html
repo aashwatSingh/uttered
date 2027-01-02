@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><title>hands page</title>
+<body style="font:14px sans-serif">
+<h1>Test page</h1>
+<button id="press" onclick="t('pressed '+(++n))">Press me</button>
+<button onclick="document.getElementById('new').innerHTML='';document.getElementById('new').appendChild(mk('Fresh button'));t('rebuilt')">Rebuild</button>
+<label><input type="checkbox" onchange="t('check '+this.checked)">Agree terms</label>
+<label><input type="radio" name="r" onchange="t('radio A')">Choice A</label>
+<label><input type="radio" name="r" onchange="t('radio B')">Choice B</label>
+<select aria-label="Colour" onchange="t('colour '+this.value)"><option>Red</option><option>Green</option><option>Blue</option></select>
+<details ontoggle="t('details '+this.open)"><summary>More options</summary><button>Hidden one</button></details>
+<input aria-label="Search box" oninput="t('typed '+this.value)">
+<div id="new"></div><div id="many"></div><p>end</p>
+<script>
+let n=0; function t(s){document.title='hands page - '+s}
+function mk(text){const b=document.createElement('button');b.textContent=text;return b}
+for(let i=0;i<190;i++){const d=document.getElementById('many');
+ if(i%3==0){const a=document.createElement('a');a.href='#'+i;a.textContent='Link number '+i;d.appendChild(a)}
+ else if(i%3==1){d.appendChild(mk('Button number '+i))}
+ else{const x=document.createElement('input');x.placeholder='Field '+i;d.appendChild(x)}
+ d.appendChild(document.createTextNode(' some text ')); if(i%6==5)d.appendChild(document.createElement('br'))}
+addEventListener('scroll',()=>t('scrolled'));
+</script>

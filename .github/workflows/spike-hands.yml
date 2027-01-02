@@ -1,0 +1,38 @@
+# An experiment, branch spike/hands only: how fast UI Automation sees and presses on real Windows.
+name: Spike hands
+
+on:
+  push:
+    branches: [spike/hands]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-hands
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  measure:
+    name: Measure UI Automation
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Build
+        run: cargo build --release --manifest-path spike/hands/Cargo.toml
+
+      - name: Measure
+        timeout-minutes: 20
+        run: spike/hands/target/release/hands.exe all spike/hands
