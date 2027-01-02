@@ -38,7 +38,7 @@ jobs:
           cache-on-failure: true
           workspaces: |
             . -> target
-            crates/writer -> ../../target/writer
+            crates/writer -> target
       # The cache keeps cargo's note that the speech library's build script ran, but not
       # what the script unpacked into target/: it then takes the empty folder for unpacked.
       - name: Speech library unpacked again
