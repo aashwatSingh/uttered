@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { useId, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 import { useDelayed } from "../lib/store";
 import { keyLabels, spokenShortcut } from "../lib/keys";
 import type { Platform } from "../lib/types";
@@ -188,10 +188,4 @@ export function Ghosts({ rows = 5, what }: { rows?: number; what: string }) {
       ))}
     </div>
   );
-}
-
-export function useTitle(title: string) {
-  useEffect(() => {
-    document.title = title === "Home" ? "Uttered" : `${title}, Uttered`;
-  }, [title]);
 }

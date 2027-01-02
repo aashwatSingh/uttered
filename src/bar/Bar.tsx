@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, errorMessage } from "../lib/api";
 import { useCalm } from "../lib/calm";
 import { plural } from "../lib/format";
@@ -381,7 +381,6 @@ function Message({ state, platform, run, onClose }: { state: Told; platform: Pla
 
 function Copied({ state, platform, run, onClose }: { state: Extract<SessionState, { kind: "copied" }>; platform: Platform; run: (p: Promise<unknown>) => void; onClose: () => void }) {
   const [again, setAgain] = useState(false);
-  const text = useRef<HTMLParagraphElement>(null) as RefObject<HTMLParagraphElement>;
   const line = copiedLine(state.reason, platform);
   return (
     <div className="card" data-bare={!state.text || undefined}>
@@ -393,7 +392,7 @@ function Copied({ state, platform, run, onClose }: { state: Extract<SessionState
       </div>
       {state.text && (
         <>
-          <p className="card-text" ref={text} dir="auto" tabIndex={0} aria-label="The text">
+          <p className="card-text" dir="auto" tabIndex={0} aria-label="The text">
             {state.text}
           </p>
           <div className="card-foot">

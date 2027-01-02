@@ -215,7 +215,6 @@ h3 { font: 500 1.0625rem/1.35 var(--serif); }
 .tone + .tone { border-top: 1px solid var(--bg); }
 .tone[data-on] { background: var(--sheen), var(--written); }
 .tone:not([data-on]):hover { background-color: var(--written-mark); }
-.tone input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
 .tone:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: -4px; }
 .tone-name { display: flex; align-items: center; gap: 0.55rem; margin-bottom: 0.3rem; font-style: italic; color: var(--ink); }
 .tone-text { display: block; min-height: 3em; font-size: 1.125rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -274,7 +273,7 @@ input:checked ~ .radio::after, input:checked ~ * .radio::after { transform: none
 .section-about { margin-top: 0.3rem; max-width: 40em; }
 .setting-rows { margin-top: 1rem; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
 .setting { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: 0.6rem 1.6rem; align-items: center; padding: 0.95rem 1.4rem; }
-.setting-rows > * + .setting, .setting-rows > * + .about { border-top: 1px solid var(--line-soft); }
+.setting-rows > * + .setting { border-top: 1px solid var(--line-soft); }
 .setting-say h3 { line-height: 1.4; }
 .wrong-language { animation: appear 0.4s var(--ease); }
 .setting-say .hint { max-width: 34em; }
@@ -363,7 +362,6 @@ code { font: 400 0.8125rem/1.5 var(--mono); overflow-wrap: anywhere; }
 .choices { max-width: 40rem; margin: 1.6rem 0 0.9rem; padding: 0.4rem 0; }
 .choice { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; min-height: 3.2rem; padding: 0.55rem 1.4rem; cursor: pointer; }
 .choice + .choice { border-top: 1px solid var(--line-soft); }
-.choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .choice:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: -3px; border-radius: 12px; }
 .choice-own { justify-content: space-between; cursor: default; }
 .choice-ok { display: inline-flex; align-items: center; gap: 0.35rem; margin-left: auto; font: 500 0.8125rem var(--mono); animation: appear 0.5s var(--ease); }

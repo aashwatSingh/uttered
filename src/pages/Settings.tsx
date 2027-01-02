@@ -773,10 +773,9 @@ function About() {
     );
   }, []);
   const disk = (models ?? []).filter((m) => m.state === "ready").reduce((sum, m) => sum + m.diskBytes, 0);
-  const box = useRef<HTMLDivElement>(null);
   return (
     <Section id="about" title="About">
-      <div className="about" ref={box}>
+      <div className="about">
         <p>
           Uttered {info.version}. Free, open source, MIT licence.{" "}
           <a href={REPO} onClick={open(REPO)}>
