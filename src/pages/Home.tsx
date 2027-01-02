@@ -48,6 +48,8 @@ export function Home() {
 
 function useHistory(query: string) {
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
+  // The search that the rows on screen answer. It lags behind the one that was typed.
+  const [answered, setAnswered] = useState("");
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -67,6 +69,7 @@ function useHistory(query: string) {
           if (mine !== turn.current) return;
           const next = fresh ? { entries: head.entries, more: head.more } : mergeHead(list.current, head);
           setEntries(next.entries);
+          setAnswered(query);
           if (next.more !== null) setMore(next.more);
           setError(null);
           setPageError(null);
@@ -113,7 +116,7 @@ function useHistory(query: string) {
     );
   }, [query]);
 
-  return { entries, more, error, loading, paging, pageError, loadMore, reload: () => refresh(true) };
+  return { entries, answered, more, error, loading, paging, pageError, loadMore, reload: () => refresh(true) };
 }
 
 function History({ platform, hold, keep }: { platform: Platform; hold: string; keep: string }) {
@@ -142,13 +145,15 @@ function History({ platform, hold, keep }: { platform: Platform; hold: string; k
   }, [history.entries]);
 
   const { loadMore, more, paging, pageError } = history;
+  // This search was not answered, so whatever is there belongs to another one.
+  const failed = history.error !== null && (!history.entries || history.answered !== query.trim());
   useEffect(() => {
     const el = sentinel.current;
     if (!el || !more || paging || pageError) return;
     const near = new IntersectionObserver((seen) => seen.some((s) => s.isIntersecting) && loadMore(), { rootMargin: "600px" });
     near.observe(el);
     return () => near.disconnect();
-  }, [more, paging, pageError, loadMore, visible.length]);
+  }, [more, paging, pageError, loadMore, visible.length, failed]);
 
   const toggle = useCallback((id: string) => {
     setOpen((set) => {
@@ -178,7 +183,8 @@ function History({ platform, hold, keep }: { platform: Platform; hold: string; k
   const chosen = visible.filter((e) => picked.has(e.id)).map((e) => e.id);
 
   const nothing = history.entries !== null && visible.length === 0 && !history.more;
-  const untouched = nothing && !query.trim();
+  // Nothing was ever dictated: no search is typed, and none is left on the screen either.
+  const untouched = nothing && !query.trim() && !history.answered;
 
   return (
     <section className="panel history" aria-label="History" onKeyDown={(ev) => moveBetweenRows(ev)}>
@@ -223,7 +229,7 @@ function History({ platform, hold, keep }: { platform: Platform; hold: string; k
                   }}
                 />
               </div>
-              <Button small look="quiet" disabled={!visible.length} onClick={() => setPicking(true)}>
+              <Button small look="quiet" disabled={!visible.length || failed} onClick={() => setPicking(true)}>
                 Select
               </Button>
             </div>
@@ -231,18 +237,18 @@ function History({ platform, hold, keep }: { platform: Platform; hold: string; k
         )}
       </div>
       <p className="sr" role="status">
-        {query.trim() && !history.loading && history.entries ? (visible.length ? `${count(visible.length)}${history.more ? " or more" : ""} found` : "Nothing found") : ""}
+        {query.trim() && !history.loading && !failed && history.entries ? (visible.length ? `${count(visible.length)}${history.more ? " or more" : ""} found` : "Nothing found") : ""}
       </p>
 
-      {history.error && !history.entries ? (
-        <Problem title="Your history did not load" message={history.error} onRetry={history.reload} />
+      {failed ? (
+        <Problem title="Your history did not load" message={history.error!} onRetry={history.reload} />
       ) : !history.entries ? (
         <Ghosts rows={6} what="your history" />
       ) : untouched ? (
         <FirstTry platform={platform} hold={hold} keep={keep} />
       ) : nothing ? (
         <p className="none">
-          Nothing matches “{query.trim()}”. Search looks at what you said, what was written and the app.
+          Nothing matches “{query.trim() || history.answered}”. Search looks at what you said, what was written and the app.
         </p>
       ) : (
         <div data-stale={(history.loading && query) || undefined} className="days">
