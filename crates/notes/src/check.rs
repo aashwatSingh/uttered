@@ -32,8 +32,6 @@ pub struct Found {
     decisions: Vec<Kept>,
     actions: Vec<Kept>,
     questions: Vec<Kept>,
-    /// Why points were left out. For tests.
-    pub dropped: Vec<String>,
 }
 
 /// Lower case words with a blank on both sides of each, apostrophes kept.
@@ -96,13 +94,57 @@ const TENS: &[(&str, &str)] = &[
     ("seventy", "seventieth"), ("eighty", "eightieth"), ("ninety", "ninetieth"),
 ];
 
+/// The number a text begins with, in one way of writing, and its length: "2,500" is "2500"
+/// and "12,50" is "12.5". The comma and the dot are both used for both.
+fn figure(text: &str) -> Option<(String, usize)> {
+    let digits = |t: &str| t.bytes().take_while(u8::is_ascii_digit).count();
+    let mut len = digits(text);
+    let mut parts = vec![text.get(..len).filter(|d| !d.is_empty())?];
+    let mut marks = vec![];
+    while let Some(mark) = text[len..].chars().next().filter(|c| matches!(c, '.' | ',')) {
+        let more = digits(&text[len + 1..]);
+        if more == 0 {
+            break;
+        }
+        parts.push(&text[len + 1..][..more]);
+        marks.push(mark);
+        len += 1 + more;
+    }
+    // Groups of three are thousands, whatever is between them. Another mark after them, or
+    // another length, begins what is behind the point.
+    let thousands = |upto: usize| parts[0].len() <= 3 && parts[0] != "0" && parts[1..upto].iter().all(|p| p.len() == 3) && marks[..upto - 1].iter().all(|m| *m == marks[0]);
+    let n = parts.len();
+    let whole = match n {
+        1 => parts[0].to_string(),
+        _ if thousands(n) => parts.concat(),
+        _ if n == 2 || thousands(n - 1) && marks[n - 2] != marks[0] => {
+            let behind = parts[n - 1].trim_end_matches('0');
+            parts[..n - 1].concat() + if behind.is_empty() { "" } else { "." } + behind
+        }
+        // "1.2.3" is a version or a date.
+        _ => parts.join("."),
+    };
+    Some((whole, len))
+}
+
 /// Every number in a text, however it is written. Words are read in English only;
 /// in other languages a number spelt in another way ends in a quote, which is fine.
-fn numbers(text: &str) -> HashSet<u64> {
-    let text = plain(text).replace('-', " ");
-    let (mut out, mut tens) = (HashSet::new(), None::<u64>);
-    for w in text.split_whitespace() {
-        let digits: String = w.chars().take_while(char::is_ascii_digit).collect();
+fn numbers(text: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let mut words = String::new();
+    let (mut rest, mut in_word) = (text, false);
+    while let Some(c) = rest.chars().next() {
+        let found = if in_word { None } else { figure(rest) };
+        let len = found.as_ref().map_or(c.len_utf8(), |f| f.1);
+        words.push_str(&rest[..len]);
+        out.extend(found.map(|f| f.0));
+        in_word = c.is_alphanumeric();
+        rest = &rest[len..];
+    }
+    let mut tens = None::<u64>;
+    let mut before = None::<String>;
+    let mut point = false;
+    for w in plain(&words).split_whitespace() {
         let small = SMALL.iter().chain(ORDINAL).position(|s| *s == w).map(|i| (i % SMALL.len()) as u64);
         let ten = TENS.iter().position(|(a, b)| *a == w || *b == w).map(|i| (i as u64 + 2) * 10);
         let big = match w {
@@ -111,23 +153,38 @@ fn numbers(text: &str) -> HashSet<u64> {
             "million" | "millions" => Some(1_000_000),
             _ => None,
         };
-        if let (Some(t), Some(s @ 1..=9)) = (tens, small) {
-            out.remove(&t);
-            out.insert(t + s);
-        } else if let Some(n) = digits.parse().ok().or(small).or(ten).or(big) {
-            out.insert(n);
-        }
-        tens = ten;
+        let now = match (tens, small) {
+            (Some(t), Some(s @ 1..=9)) => {
+                out.remove(&t.to_string());
+                Some((t + s).to_string())
+            }
+            _ => small.or(ten).or(big).map(|n| n.to_string()),
+        };
+        // "three point five"
+        let now = match (now, before.take()) {
+            (Some(n), Some(whole)) if point => {
+                out.remove(&whole);
+                Some(format!("{whole}{}{n}", if whole.contains('.') { "" } else { "." }))
+            }
+            (None, Some(whole)) if w == "point" => {
+                (before, point, tens) = (Some(whole), true, None);
+                continue;
+            }
+            (now, _) => now,
+        };
+        point = point && now.is_some();
+        out.extend(now.clone());
+        (before, tens) = (now, ten);
     }
     // "one" and "first" are hardly ever numbers.
-    out.remove(&1);
+    out.remove("1");
     out
 }
 
 /// Numbers, dates and names in `text` that `said` does not have.
 fn made_up(text: &str, said: &str, lang: Lang) -> Vec<String> {
     let cues = lang.cues();
-    let mut bad: Vec<String> = numbers(text).difference(&numbers(said)).map(u64::to_string).collect();
+    let mut bad: Vec<String> = numbers(text).difference(&numbers(said)).cloned().collect();
     bad.extend(cues.dates.iter().filter(|d| has(text, &[d]) && !has(said, &[d])).map(|d| d.to_string()));
     if lang != Lang::German {
         // A capital inside a sentence is a name. (In German it is any noun.)
@@ -162,15 +219,40 @@ fn spelt_out(text: &str) -> String {
     out
 }
 
-fn sentences(text: &str) -> impl Iterator<Item = &str> {
-    text.split_inclusive(['.', '?', '!', '。', '？', '！']).map(str::trim).filter(|s| !s.is_empty())
+/// A dot does not end a sentence inside a number, after a title or a single letter, or, where
+/// that is how "19th" is written, after a small number.
+fn sentences(text: &str, lang: Lang) -> impl Iterator<Item = &str> {
+    const SHORT: &[&str] = &["dr", "mr", "mrs", "ms", "prof", "st", "vs", "approx", "bzw", "ca", "nr", "hr", "fr", "sra", "sr", "mme"];
+    let ordinal = matches!(lang, Lang::German | Lang::Other);
+    let (mut out, mut from) = (vec![], 0);
+    for (i, c) in text.char_indices() {
+        let end = i + c.len_utf8();
+        let ends = match c {
+            '?' | '!' | '。' | '？' | '！' => true,
+            '.' if end == text.len() => true,
+            '.' if text[end..].starts_with(char::is_whitespace) => {
+                let word = text[..i].rsplit(|c: char| !c.is_alphanumeric()).next().unwrap_or_default().to_lowercase();
+                let letter = word.chars().count() == 1 && word.chars().all(char::is_alphabetic) && word != "i";
+                let small = ordinal && word.len() <= 2 && word.parse::<u8>().is_ok();
+                !letter && !small && !SHORT.contains(&word.as_str())
+            }
+            _ => false,
+        };
+        if ends {
+            out.push(&text[from..end]);
+            from = end;
+        }
+    }
+    out.push(&text[from..]);
+    out.into_iter().map(str::trim).filter(|s| !s.is_empty())
 }
 
 /// The sentence nearest to the point, and how many of its words it has.
-fn nearest<'a>(text: &str, at: &[usize], turns: &'a [Turn], cues: &Cues) -> (&'a str, usize) {
+fn nearest<'a>(text: &str, at: &[usize], turns: &'a [Turn], lang: Lang) -> (&'a str, usize) {
+    let cues = lang.cues();
     let want = gist(text, cues);
     let mut best = ("", 0);
-    for s in at.iter().flat_map(|i| sentences(&turns[*i].text)) {
+    for s in at.iter().flat_map(|i| sentences(&turns[*i].text, lang)) {
         let n = gist(s, cues).intersection(&want).count();
         if n > best.1 || best.0.is_empty() {
             best = (s, n);
@@ -210,47 +292,40 @@ impl Found {
                 self.about.push(answer.about.trim().to_string());
             }
         }
+        // Each of these says why it refuses a point, for whoever reads the code.
         for p in answer.actions {
-            match task(&p, turns, &part, lang) {
-                Ok(k) if self.actions.iter().any(|o| alike(&o.text, &k.text, cues)) => self.dropped.push(format!("twice: {}", k.text)),
-                Ok(k) if !sure(Kind::Task, &claim(&k), &k.at) => self.dropped.push(format!("not sure: {}", k.text)),
-                Ok(k) => self.actions.push(k),
-                Err(why) => self.dropped.push(format!("{why}: {}", p.text)),
+            let Ok(k) = task(&p, turns, &part, lang) else { continue };
+            let twice = self.actions.iter().any(|o| alike(&o.text, &k.text, cues));
+            if !twice && sure(Kind::Task, &claim(&k), &k.at) {
+                self.actions.push(k);
             }
         }
         let mut questions = answer.questions;
         for p in answer.decisions {
             match decision(&p, turns, &part, lang) {
-                Ok(k) if self.actions.iter().any(|o| near(&o.at, &k.at) && alike(&o.text, &k.text, cues)) => {
-                    self.dropped.push(format!("a task: {}", k.text));
-                }
-                Ok(k) if !sure(Kind::Decision, &k.text, &k.at) => self.dropped.push(format!("not sure: {}", k.text)),
                 Ok(k) => {
-                    // The same thing settled again in other numbers: the later word counts.
-                    self.decisions.retain(|o| !alike(&o.text, &k.text, cues));
-                    self.decisions.push(k);
+                    let a_task = self.actions.iter().any(|o| near(&o.at, &k.at) && alike(&o.text, &k.text, cues));
+                    if !a_task && sure(Kind::Decision, &k.text, &k.at) {
+                        // The same thing settled again in other numbers: the later word counts.
+                        self.decisions.retain(|o| !alike(&o.text, &k.text, cues));
+                        self.decisions.push(k);
+                    }
                 }
-                Err("put off") => {
-                    self.dropped.push(format!("put off: {}", p.text));
-                    questions.push(p);
-                }
-                Err(why) => self.dropped.push(format!("{why}: {}", p.text)),
+                Err("put off") => questions.push(p),
+                Err(_) => {}
             }
         }
         for p in questions {
-            match question(&p, turns, &part, lang) {
-                Ok(k) if self.questions.iter().any(|o| near(&o.at, &k.at) || alike(&o.text, &k.text, cues)) => {
-                    self.dropped.push(format!("twice: {}", k.text));
-                }
-                Ok(k) if !sure(Kind::Question, &k.text, &k.at) => self.dropped.push(format!("not sure: {}", k.text)),
-                Ok(k) => self.questions.push(k),
-                Err(why) => self.dropped.push(format!("{why}: {}", p.text)),
+            let Ok(k) = question(&p, turns, &part, lang) else { continue };
+            let twice = self.questions.iter().any(|o| near(&o.at, &k.at) || alike(&o.text, &k.text, cues));
+            if !twice && sure(Kind::Question, &k.text, &k.at) {
+                self.questions.push(k);
             }
         }
     }
 
     /// The points the summary may use, and nothing else.
-    pub fn points(&self, _lang: Lang) -> Vec<String> {
+    pub fn points(&self) -> Vec<String> {
         let mut out: Vec<String> = self.decisions.iter().map(|k| format!("- decided: {}", k.text)).collect();
         out.extend(self.actions.iter().map(|k| {
             let due = k.due.as_deref().map(|d| format!(" ({d})")).unwrap_or_default();
@@ -267,16 +342,16 @@ impl Found {
         out
     }
 
-    pub fn written(self, summary: Vec<String>, turns: &[Turn]) -> Written {
+    pub fn written(self, summary: Vec<String>, turns: &[Turn], lang: Lang) -> Written {
+        let cues = lang.cues();
         let item = |k: Kept| {
-            let want = gist(&k.text, &Cues::default());
+            let want = gist(&k.text, cues);
             let all: Vec<&(i64, String)> = k.at.iter().flat_map(|i| &turns[*i].lines).collect();
-            let hits: Vec<i64> = all.iter().filter(|l| share(&gist(&l.1, &Cues::default()), &want) > 0.0 && !gist(&l.1, &Cues::default()).is_empty()).map(|l| l.0).collect();
+            let hits: Vec<i64> = all.iter().filter(|l| !gist(&l.1, cues).is_disjoint(&want)).map(|l| l.0).collect();
             let from = if hits.is_empty() { all.iter().map(|l| l.0).collect() } else { hits };
             Item { text: k.text, owner: k.owner, due: k.due, from }
         };
-        let list = |v: Vec<Kept>| {
-            let mut v = v;
+        let list = |mut v: Vec<Kept>| {
             v.sort_by_key(|k| k.at[0]);
             v.into_iter().map(item).collect()
         };
@@ -302,7 +377,7 @@ fn stands(p: &Point, turns: &[Turn], part: &Range<usize>, lang: Lang) -> Result<
     if gist(text, cues).is_empty() || share(&gist(text, cues), &gist(&around, cues)) < 0.34 {
         return Err("not what the lines say");
     }
-    let (quote, hits) = nearest(text, &at, turns, cues);
+    let (quote, hits) = nearest(text, &at, turns, lang);
     if hits == 0 {
         return Err("not what the lines say");
     }
@@ -404,7 +479,7 @@ pub fn summary(text: &str, points: &[String], lang: Lang) -> Vec<String> {
     let cues = lang.cues();
     let all = points.join(" ");
     let known = gist(&all, cues);
-    sentences(text)
+    sentences(text, lang)
         .filter(|s| {
             let g = gist(s, cues);
             g.len() >= 2 && made_up(s, &all, lang).is_empty() && share(&g, &known) >= 0.6

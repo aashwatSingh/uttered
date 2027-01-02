@@ -143,7 +143,7 @@ pub fn write(lines: &[Line], model: &mut dyn Model, progress: &mut dyn FnMut(f32
     if lost * 4 > turns.len() {
         return Err(Failure::Unreadable);
     }
-    let points = found.points(lang);
+    let points = found.points();
     let summary = if points.is_empty() {
         vec![]
     } else {
@@ -154,17 +154,5 @@ pub fn write(lines: &[Line], model: &mut dyn Model, progress: &mut dyn FnMut(f32
         }
     };
     progress(1.0);
-    Ok(found.written(summary, &turns))
-}
-
-/// What the checks make of one answer about all of the lines, and why the rest was left out.
-/// For a person who tunes the rules. Not for the app.
-#[doc(hidden)]
-pub fn judge(lines: &[Line], answer: &str) -> (Written, Vec<String>) {
-    let turns = turns::join(lines);
-    let lang = lang::of(&turns);
-    let mut found = check::Found::default();
-    found.take(serde_json::from_str(answer).unwrap_or_default(), &turns, 0..turns.len(), lang, &mut |_, _, _| true);
-    let dropped = std::mem::take(&mut found.dropped);
-    (found.written(vec![], &turns), dropped)
+    Ok(found.written(summary, &turns, lang))
 }
