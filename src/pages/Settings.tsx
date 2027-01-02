@@ -702,7 +702,6 @@ function AppSection() {
         <Pick label="Appearance" value={settings.theme} options={THEMES} onChange={(theme) => void change({ theme })} />
       </Row>
       <Toggle title="Open when I sign in" about={permissions.platform === "windows" ? "Uttered starts quietly in the tray, next to the clock." : "Uttered starts quietly, ready for your shortcut."} on={settings.launchAtLogin} onChange={(launchAtLogin) => void change({ launchAtLogin })} />
-      {permissions.platform === "macos" && <Toggle title="Show in the Dock" on={settings.showInDock} onChange={(showInDock) => void change({ showInDock })} />}
       <Updates />
       <Row title="Set up again" about="Go through the first steps once more. Nothing is deleted.">
         <Button small onClick={() => void change({ onboarded: false })}>

@@ -55,7 +55,6 @@ export const tauriApi: Api = {
   clearHistory: () => call("clear_history"),
   retryHistory: (id) => call("retry_history", { id }),
   copyText: (text) => call("copy_text", { text }),
-  pasteLast: () => call("paste_last"),
   getStats: () => call("get_stats"),
 
   listDictionary: () => call("list_dictionary"),

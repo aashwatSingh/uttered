@@ -30,7 +30,6 @@ export function mockSettings(platform: Platform): Settings {
     pauseMedia: false,
     quietInCalls: true,
     launchAtLogin: true,
-    showInDock: true,
     theme: "system",
     cleanup: { level: "light", removeFillers: true, backtrack: true, lists: true, spokenPunctuation: true, numbers: true, pressEnterCommand: false },
     polish: { enabled: false, provider: "ollama", baseUrl: "http://localhost:11434", model: "llama3.2", hasKey: false, timeoutMs: 8000 },

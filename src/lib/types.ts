@@ -78,7 +78,6 @@ export interface Settings {
   pauseMedia: boolean;
   quietInCalls: boolean;
   launchAtLogin: boolean;
-  showInDock: boolean;
   theme: Theme;
   cleanup: {
     level: CleanupLevel;
@@ -377,7 +376,6 @@ export type DeepPartial<T> = T extends (infer U)[]
 export interface Events {
   session: SessionState;
   level: Level;
-  partial: { text: string };
   modelProgress: ModelProgress;
   historyChanged: null;
   dictionaryChanged: null;

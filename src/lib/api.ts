@@ -70,7 +70,6 @@ export interface Api {
   clearHistory(): Promise<void>;
   retryHistory(id: string): Promise<HistoryEntry>;
   copyText(text: string): Promise<void>;
-  pasteLast(): Promise<void>;
   getStats(): Promise<Stats>;
 
   listDictionary(): Promise<DictionaryEntry[]>;

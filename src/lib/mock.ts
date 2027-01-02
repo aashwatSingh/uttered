@@ -682,11 +682,6 @@ export class MockApi implements Api {
     }
   };
 
-  pasteLast = async () => {
-    const last = this.history.find((e) => e.status === "ok");
-    if (last) typeInto(last.text);
-  };
-
   getStats = () => this.read(() => this.stats, "your numbers");
 
   // Words, snippets and notes
