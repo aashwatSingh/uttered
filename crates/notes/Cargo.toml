@@ -1,6 +1,7 @@
 [package]
 name = "uttered-notes"
-version.workspace = true
+# Not the version of the app: the writer is built with --locked, and its lock file names this one.
+version = "0.0.0"
 edition.workspace = true
 license.workspace = true
 description = "Turns the transcript of a meeting into notes that can be shown to be true. No I/O; the language model is passed in."
