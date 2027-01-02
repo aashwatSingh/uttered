@@ -53,6 +53,20 @@ jobs:
           rustup default stable
           rustc -V
 
+      # The release takes its tag from package.json, and the app takes its version from
+      # Cargo.toml. A release holding another version than its tag says would offer itself as an
+      # update for ever. (tauri.conf.json names none; one written there must agree as well.)
+      - name: One version everywhere
+        if: runner.os == 'Linux'
+        run: |
+          app=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "uttered") | .version')
+          page=$(jq -r .version package.json)
+          conf=$(jq -r '.version // empty' src-tauri/tauri.conf.json)
+          if [ "$app" != "$page" ] || [ "${conf:-$app}" != "$app" ]; then
+            echo "::error title=version::Cargo.toml says $app, package.json says $page, tauri.conf.json says ${conf:-nothing}"
+            exit 1
+          fi
+
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
