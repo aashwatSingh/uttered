@@ -397,7 +397,8 @@ impl Core {
     pub fn delete_note(&self, id: &str) -> Result<Vec<Note>> {
         let store = self.store_or_error()?;
         if store.meeting(id)?.is_some() {
-            self.discard(id, false)?;
+            // What the next start finishes keeps a note that was written in.
+            self.discard(id, false).map_err(|e| AppError::new(e.code, "The sound is deleted, but the note could not be deleted now. Check that the disk is not full, then delete it again. If you do not, the next start still deletes what was said in the meeting, and keeps what you typed."))?;
         }
         store.delete_note(id)
     }

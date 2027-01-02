@@ -635,7 +635,10 @@ fn a_deletion_that_fails_says_so_and_is_finished_later() {
     std::fs::create_dir_all(s.folder(&id)).unwrap();
     std::fs::write(s.folder(&id).join("you.wav"), b"sound").unwrap();
     assert!(s.core.discard_meeting(&id).is_err());
-    assert!(s.core.delete_note(&id).is_err());
+    // The next start deletes the meeting, but no note that was written in, so it
+    // may not be promised that the note goes.
+    let e = s.core.delete_note(&id).unwrap_err();
+    assert!(e.message.contains("keeps what you typed"), "{e}");
     assert_eq!(s.lines(&id).len(), 2);
     assert!(!s.folder(&id).join("you.wav").exists() && s.folder(&id).join("discard").exists());
     s.core.shut_down();
