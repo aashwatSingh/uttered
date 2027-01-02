@@ -40,12 +40,6 @@ const KEEP_LOUDNESS: f32 = 0.16;
 /// Speech shorter than this is a click or a cough.
 const MIN_SPEECH: usize = windows(130);
 
-/// A stretch of speech, in samples from the start of the clip.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpeechSpan {
-    pub range: Range<usize>,
-}
-
 /// Tells speech from silence and noise. Quiet and whispered speech passes.
 pub struct SpeechGate {
     vad: NativeVad,
@@ -84,17 +78,16 @@ impl SpeechGate {
         speech && peak(window) > DEAD
     }
 
-    /// Finds the speech in a whole clip. An empty list means there is none.
-    pub fn spans(&mut self, pcm16k: &[f32]) -> Vec<SpeechSpan> {
+    /// Finds the speech in a whole clip, as stretches in samples. An empty list
+    /// means there is none.
+    pub fn spans(&mut self, pcm16k: &[f32]) -> Vec<Range<usize>> {
         self.reset();
         let windows = pcm16k.chunks_exact(VAD_WINDOW);
         let voiced: Vec<bool> = windows.clone().map(|window| self.is_speech(window)).collect();
         let loudness: Vec<f32> = windows.map(rms).collect();
         spans_of(&voiced, &loudness)
             .into_iter()
-            .map(|r| SpeechSpan {
-                range: r.start * VAD_WINDOW..(r.end * VAD_WINDOW).min(pcm16k.len()),
-            })
+            .map(|r| r.start * VAD_WINDOW..(r.end * VAD_WINDOW).min(pcm16k.len()))
             .collect()
     }
 }

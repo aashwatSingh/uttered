@@ -160,7 +160,6 @@ enum Command {
     Close,
     Start(Option<AudioTap>, Sender<Result<()>>),
     Stop { tail: Duration, reply: Sender<Result<Recording>> },
-    Select(Option<String>),
 }
 
 #[derive(Default)]
@@ -277,14 +276,6 @@ impl Recorder {
     /// Length of the current or last recording.
     pub fn elapsed(&self) -> Duration {
         samples_to_time(self.shared.samples.load(Ordering::Relaxed))
-    }
-
-    /// Switches microphone. Takes effect at the next `open` or `start`.
-    pub fn set_device(&mut self, device_id: Option<String>) {
-        self.config.device_id = device_id.clone();
-        if let Some(worker) = &self.worker {
-            let _ = worker.send(Command::Select(device_id));
-        }
     }
 
     /// Sends a command and waits for its answer. `None` when none came in time.
@@ -451,10 +442,6 @@ impl Worker {
             Command::Close => {
                 self.hold = false;
                 self.close_if_idle();
-            }
-            Command::Select(device) => {
-                self.config.device_id = device.clone();
-                self.source.select(device);
             }
             Command::Start(tap, reply) => {
                 let result = self.start(tap);

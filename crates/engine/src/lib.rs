@@ -29,8 +29,7 @@
 //! }));
 //!
 //! // On key press. Audio is decoded in the background while the person talks.
-//! let hints = Hints { words: vec!["Uttered".into()], language: None };
-//! let live = transcriber.begin(hints);
+//! let live = transcriber.begin(Hints::default());
 //! recorder.start(Some(live.tap()))?;
 //!
 //! // On key release.
@@ -95,7 +94,7 @@ mod writers;
 pub use store::test_model;
 pub use devices::{list_microphones, Microphone};
 pub use error::{EngineError, ErrorKind, Result};
-pub use gate::{SpeechGate, SpeechSpan};
+pub use gate::SpeechGate;
 pub use meeting::{
     cut_off_recording, cut_recording, free_space, is_echo, lowest_priority, repair_recording,
     silence_recording, Blanker, EchoCheck, LineMaker, MeetingClock, Piece, Side, Sleep, SpokenLine,

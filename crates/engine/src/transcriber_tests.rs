@@ -176,7 +176,7 @@ fn a_pause_before_release_leaves_nothing_to_wait_for() {
     feed(&live, &speech());
     feed(&live, &hush(SECOND * 4 / 10));
     std::thread::sleep(Duration::from_millis(1_500)); // the person hesitates
-    assert_eq!(live.partial(), "piece 1");
+    assert_eq!(log.lock().unwrap().len(), 1, "decoded before the keys are let go");
     let released = Instant::now();
     assert_eq!(live.finish().unwrap().text, "piece 1");
     assert!(released.elapsed() < Duration::from_millis(100), "{:?}", released.elapsed());

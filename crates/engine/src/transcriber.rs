@@ -85,10 +85,6 @@ impl Answer {
             value = self.ready.wait(value).unwrap_or_else(|poisoned| poisoned.into_inner());
         }
     }
-
-    fn peek(&self) -> Option<Result<Transcript>> {
-        lock(&self.value).clone()
-    }
 }
 
 /// Answers even when the decoder thread dies, so that nobody waits for ever.
@@ -332,21 +328,6 @@ impl Live {
     pub fn tap(&self) -> AudioTap {
         let inner = self.inner.clone();
         Box::new(move |pcm| lock(&inner).take_in(pcm, true))
-    }
-
-    /// Text decoded so far, for a live preview. Grows in steps at pauses.
-    pub fn partial(&self) -> String {
-        let inner = lock(&self.inner);
-        let mut text = String::new();
-        for part in &inner.pieces {
-            if let Some(Ok(transcript)) = part.answer.peek() {
-                append(&mut text, &transcript.text, part.overlaps_previous);
-            }
-        }
-        if let Some(Ok(transcript)) = inner.guess.as_ref().and_then(|g| g.peek()) {
-            append(&mut text, &transcript.text, false);
-        }
-        text
     }
 
     /// Decodes what is left and returns the whole text. Call it after
