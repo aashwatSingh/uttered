@@ -345,6 +345,19 @@ impl Stage {
     fn notes(&self) -> Vec<Note> {
         self.core.store().unwrap().notes().unwrap()
     }
+
+    /// So that the note stays when its meeting is deleted.
+    fn type_into(&self, id: &str) {
+        let note = self.notes().into_iter().find(|n| n.id == id).unwrap();
+        self.core.store().unwrap().save_note(Note { body: "mine".into(), ..note }).unwrap();
+    }
+
+    /// A file for a side that says these things, or nothing.
+    fn says_at(&self, name: &str, at: &[f64]) -> PathBuf {
+        let file = self.dir.path().join("sound").join(name);
+        track(&file, at, 10.0, 0.0);
+        file
+    }
 }
 
 impl Stage {
@@ -853,6 +866,68 @@ fn a_second_meeting_starts_while_the_first_is_being_finished() {
     s.check(&first, LineSide::You, &YOU);
     // A busy computer presses Stop late, and then there is more of it.
     s.check(&second, LineSide::You, &YOU[..s.said(&second, LineSide::You).len()]);
+}
+
+/// What is being recognised when a meeting is deleted belongs to nothing, also
+/// when the next recording into the same note has begun by then.
+#[test]
+fn nothing_of_a_deleted_recording_turns_up_in_the_next_one() {
+    let s = stage_until(1);
+    s.model.slow.store(1_500, SeqCst);
+    let id = s.start();
+    s.type_into(&id);
+    until("one is being recognised", || s.model.begun.load(SeqCst) > 0);
+    s.core.discard_meeting(&id).unwrap();
+    // Nobody says anything in the second one.
+    let silent = s.says_at("silent.wav", &[]);
+    s.core.pretend_meetings(Some(Pretend { you: silent.clone(), them: silent, speed: 8.0 }));
+    s.core.start_meeting(Some(&id)).unwrap();
+    s.started(&id);
+    std::thread::sleep(Duration::from_millis(2_000));
+    s.finish(&id);
+    assert_eq!(s.lines(&id), []);
+}
+
+/// Here a piece that was put aside, which the next one would list as its own.
+#[test]
+fn the_next_recording_into_a_note_knows_nothing_of_the_one_before() {
+    let (s, id) = left_behind(&[1.0], &[6.1], 12.0, |m| {
+        m.bad.store(1, SeqCst);
+        m.slow.store(1_000, SeqCst);
+    });
+    s.type_into(&id);
+    until("the next one is being recognised", || s.model.begun.load(SeqCst) >= 4);
+    s.core.discard_meeting(&id).unwrap();
+    s.model.bad.store(0, SeqCst);
+    s.core.start_meeting(Some(&id)).unwrap();
+    s.started(&id);
+    s.record(9_000);
+    let m = s.finish(&id);
+    assert_eq!((m.status, m.missing.as_slice()), (MeetingStatus::Ready, &[][..]), "{m:?}");
+}
+
+#[test]
+fn a_meeting_deleted_while_it_is_completed_leaves_the_next_one_alone() {
+    // The last piece is bad, so another is tried to see whether the model still works.
+    let (s, id) = left_behind(&[1.0, 11.3], &[6.1], 20.0, |m| {
+        m.bad.store(3, SeqCst);
+        m.slow.store(300, SeqCst);
+    });
+    s.type_into(&id);
+    until("the last try of the bad one", || s.model.begun.load(SeqCst) == 5);
+    s.model.slow.store(1_500, SeqCst);
+    until("another is tried", || s.model.begun.load(SeqCst) == 6);
+    s.core.discard_meeting(&id).unwrap();
+    s.model.bad.store(0, SeqCst);
+    s.core.start_meeting(Some(&id)).unwrap();
+    s.started(&id);
+    std::thread::sleep(Duration::from_millis(2_500));
+    assert_eq!(s.status(&id), MeetingStatus::Recording);
+    assert!(s.folder(&id).join("you.wav").is_file(), "its sound is gone while it records");
+    s.model.slow.store(0, SeqCst);
+    s.record(9_000);
+    assert_eq!(s.finish(&id).status, MeetingStatus::Ready);
+    assert!(!s.lines(&id).is_empty());
 }
 
 /// N27 and N27a.

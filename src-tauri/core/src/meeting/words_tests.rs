@@ -36,7 +36,7 @@ fn next(w: &Words, open: &HashMap<String, u64>) -> String {
         Task::Piece(t) => format!("{} {:?} {}", t.note, t.side, t.piece.from_ms),
         Task::Cut { note, .. } => format!("cut {note}"),
         Task::Judge { note } => format!("judge {note}"),
-        Task::Complete { note } => format!("complete {note}"),
+        Task::Complete { note, .. } => format!("complete {note}"),
         Task::Failed { note, .. } => format!("failed {note}"),
         Task::Rest => "rest".into(),
         Task::Quit => "quit".into(),

@@ -60,8 +60,9 @@ struct Job {
     live: bool,
     ended: Option<Ended>,
     plan: Plan,
-    /// Goes up when something is deleted. Work that began before is void then.
-    epoch: u32,
+    /// Goes up when something is deleted, and no two jobs share one. Work that
+    /// began before a deletion is void, also where the note records again.
+    epoch: u64,
     /// The oldest first, whoever said it.
     waiting: VecDeque<(Track, Piece)>,
     current: Option<(Track, Piece)>,
@@ -165,7 +166,7 @@ impl Job {
                 self.current = Some((side, piece.clone()));
                 Task::Piece(PieceTask { note, folder: self.folder.clone(), side, piece, epoch: self.epoch, live: self.live })
             }
-            None => Task::Complete { note },
+            None => Task::Complete { note, epoch: self.epoch },
         }
     }
 }
@@ -173,11 +174,11 @@ impl Job {
 /// What to do next.
 #[derive(Debug)]
 enum Task {
-    Cut { note: String, folder: PathBuf, epoch: u32 },
+    Cut { note: String, folder: PathBuf, epoch: u64 },
     Piece(PieceTask),
     /// "Them" is far enough to tell echoes from words.
     Judge { note: String },
-    Complete { note: String },
+    Complete { note: String, epoch: u64 },
     Failed { note: String, error: EngineError },
     /// Nothing is left to do, so nobody needs the model.
     Rest,
@@ -190,7 +191,7 @@ struct PieceTask {
     folder: PathBuf,
     side: Track,
     piece: Piece,
-    epoch: u32,
+    epoch: u64,
     /// It was begun while the meeting was still being recorded.
     live: bool,
 }
@@ -201,6 +202,10 @@ struct Inner {
     /// Somebody has been told that nothing is left to do.
     rests: bool,
     quit: bool,
+    /// How many jobs there have been.
+    jobs_made: u64,
+    /// Notes with a job that the thread has not heard of yet.
+    new: Vec<String>,
 }
 
 impl Inner {
@@ -237,10 +242,13 @@ impl Words {
         self.change(|i| i.job(note).map(f));
     }
 
-    fn add(&self, job: Job) {
+    fn add(&self, mut job: Job) {
         self.change(|i| {
             if i.job(&job.note).is_none() {
                 i.rests = false;
+                job.epoch = i.jobs_made << 32;
+                i.jobs_made += 1;
+                i.new.push(job.note.clone());
                 i.jobs.push(job);
             }
         });
@@ -415,7 +423,7 @@ impl Words {
 
     /// The pieces that were cut from the files. Void if something was deleted
     /// meanwhile.
-    fn planned(&self, note: &str, epoch: u32, pieces: Result<Vec<(Track, Piece)>, EngineError>) {
+    fn planned(&self, note: &str, epoch: u64, pieces: Result<Vec<(Track, Piece)>, EngineError>) {
         self.change_job(note, |j| {
             if j.epoch != epoch || j.plan != Plan::Cutting {
                 return;
@@ -429,7 +437,13 @@ impl Words {
     }
 
     fn is_current(&self, t: &PieceTask) -> bool {
-        self.inner.lock().job(&t.note).is_some_and(|j| j.epoch == t.epoch)
+        self.is_at(&t.note, t.epoch)
+    }
+
+    /// The job of this note is still the one that work began on, with nothing
+    /// deleted from it.
+    fn is_at(&self, note: &str, epoch: u64) -> bool {
+        self.inner.lock().job(note).is_some_and(|j| j.epoch == epoch)
     }
 
     /// The piece is dealt with.
@@ -526,14 +540,26 @@ enum Trouble {
 
 impl Worker {
     fn work(&mut self, core: &Core, task: Task) {
+        // A new recording into a note knows nothing of the one before it.
+        let new = std::mem::take(&mut self.words.inner.lock().new);
+        for note in new {
+            self.memory.remove(&note);
+            self.last = self.last.take().filter(|last| *last != note);
+        }
         match task {
             Task::Cut { note, folder, epoch } => self.cut(core, &note, &folder, epoch),
             Task::Piece(t) => self.piece(core, &t),
             Task::Judge { note } => self.judge(core, &note),
-            Task::Complete { note } => {
+            Task::Complete { note, epoch } => {
                 // Nothing came after it that could show whose fault it was.
                 if let Some(bad) = self.memory.get(&note).and_then(|m| m.aside.clone()) {
-                    if !self.works(core, &bad) {
+                    let works = self.works(core, &bad);
+                    // That took a while. The meeting may be gone, and another one
+                    // in its note by now.
+                    if !self.words.is_at(&note, epoch) {
+                        return;
+                    }
+                    if !works {
                         return self.words.broken(&note, false, model_stopped());
                     }
                     self.blame_the_piece(core, &note);
@@ -560,7 +586,7 @@ impl Worker {
         self.words.forget(note);
     }
 
-    fn cut(&mut self, core: &Core, note: &str, folder: &Path, epoch: u32) {
+    fn cut(&mut self, core: &Core, note: &str, folder: &Path, epoch: u64) {
         let stored = core.store().and_then(|s| {
             let _ = s.judge_the_rest(note);
             s.meeting(note).ok().flatten()
