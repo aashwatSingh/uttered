@@ -100,31 +100,12 @@ function save(now) {
   writeFileSync(join(out, "app.log"), appLog.slice(-400_000));
 }
 
-// A runner that dies takes its logs with it, so in CI the text results are also pushed
-// to the ci-results-live branch as they happen.
-const liveToken = process.env.E2E_PUBLISH_TOKEN;
-async function publish(now) {
-  save(now);
-  if (!liveToken || !args.app) return;
-  const dir = join(out, "..", "live");
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
-  for (const file of ["results.txt", "app.log"]) copyFileSync(join(out, file), join(dir, file));
-  const remote = `https://x-access-token:${liveToken}@github.com/${process.env.GITHUB_REPOSITORY}.git`;
-  const git = (...a) =>
-    new Promise((done) => execFile("git", ["-C", dir, "-c", "user.name=ci", "-c", "user.email=ci@users.noreply.github.com", ...a], { timeout: 20_000 }, done));
-  await git("init", "-q", "-b", "live");
-  await git("add", "-A");
-  await git("commit", "-qm", `run ${process.env.GITHUB_RUN_ID} ${process.env.GITHUB_SHA?.slice(0, 7)}: ${now ?? "done"}`);
-  await git("push", "-qf", remote, "live:ci-results-live");
-}
-
 let current = "";
 async function test(name, body, { lostKeysExpected = false, limit = 60 } = {}) {
   const started = Date.now();
   const logged = appLog.length;
   current = name;
-  await publish(name);
+  save(name);
   const context = { dead: false };
   let timer;
   let result;
@@ -161,7 +142,7 @@ async function test(name, body, { lostKeysExpected = false, limit = 60 } = {}) {
   }
   console.log(line(result));
   console.log(`::${result.status === "pass" ? "notice" : "error"} title=e2e check::${escape(`${line(result)}, ${Math.round(freemem() / 1e6)} MB free`)}`);
-  await publish();
+  save();
 }
 
 const words = (s) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(Boolean);
@@ -280,7 +261,6 @@ async function appTests() {
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
     RUST_BACKTRACE: "1",
   };
-  delete env.E2E_PUBLISH_TOKEN;
   let app;
   let browser;
   let main;
@@ -1092,7 +1072,7 @@ const watchdog = setTimeout(async () => {
   setTimeout(() => process.exit(1), 30_000);
   await releaseKeys();
   stopApp();
-  await publish().catch(() => {});
+  save();
   process.exit(1);
 }, DRIVER_MINUTES * 60_000);
 
@@ -1108,7 +1088,7 @@ await releaseKeys();
 helper.stdin.end();
 
 const failed = results.filter((r) => r.status === "fail");
-await publish();
+save();
 console.log(`::${failed.length ? "error" : "notice"} title=end to end::${escape(report())}`);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\`\`\`\n${report()}\n\`\`\`\n`);
 process.exit(failed.length ? 1 : 0);

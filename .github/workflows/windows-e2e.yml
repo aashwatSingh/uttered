@@ -92,7 +92,6 @@ jobs:
         timeout-minutes: ${{ github.ref == 'refs/heads/e2e/writer' && 60 || 20 }}
         env:
           E2E_WRITER: ${{ github.ref == 'refs/heads/e2e/writer' && '1' || '' }}
-          E2E_PUBLISH_TOKEN: ${{ github.token }}
         run: node scripts/e2e/run.mjs --helper e2e-helper/Helper.exe --out e2e-results/app --app target/release/uttered.exe
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -116,7 +115,6 @@ jobs:
           mkdir -p e2e-results && cd e2e-results
           rm -rf .git
           rm -f app/*.wav harness/*.wav
-          rm -rf live
           printf 'run %s\ncommit %s\n%s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" "$(date -u)" > run.txt
           git init -q -b ci-results
           git add -A
