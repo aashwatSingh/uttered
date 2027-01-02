@@ -117,12 +117,17 @@ export function Editor({ way, note, listed, onSaved, onMade, onRecord }: EditorP
   }, [listening]);
 
   const remove = () => {
-    const noteId = saver.note.id;
-    if (noteId) {
-      void saver.flush();
+    const throwAway = () => {
+      const noteId = saver.note.id;
+      // It never got as far as being saved: it is empty, or saving fails. It must not be saved later.
+      if (!noteId) return saver.discard();
       // Of a meeting, a part can be gone when the rest could not be deleted. The reason says which.
       deleteWithUndo("notes", [noteId], `“${noteName(saver.note)}” is deleted${has ? ", with your notes, the summary and the transcript" : ""}.`, () => api.deleteNote(noteId), has ? "" : undefined);
-    }
+    };
+    const saving = saver.flush();
+    // One that was only just typed is saved first, so that it is deleted like any other, with its Undo.
+    if (saver.note.id) throwAway();
+    else void saving.then(throwAway);
     go("notes");
   };
 

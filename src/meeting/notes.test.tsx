@@ -328,3 +328,41 @@ describe("afterwards", () => {
     expect(list).not.toContain("from here");
   });
 });
+
+describe("a note that has just been started", () => {
+  const address = () => act(() => void window.dispatchEvent(new Event("hashchange")));
+  const type = (text: string) => fireEvent.change(screen.getByLabelText("Note", { selector: "textarea" }), { target: { value: text } });
+  const notesWith = (text: string) => inside.notes.filter((n) => n.body === text).length;
+
+  it("is deleted when Delete is pressed before it was ever saved", async () => {
+    await show("#/notes/new");
+    type("thrown away at once");
+    press("Delete");
+    address();
+    await pass(10_000);
+    expect(notesWith("thrown away at once")).toBe(0);
+  });
+
+  it("comes back with Undo, like any other note", async () => {
+    await show("#/notes/new");
+    type("kept after all");
+    press("Delete");
+    address();
+    await pass(200);
+    press("Undo");
+    await pass(10_000);
+    expect(notesWith("kept after all")).toBe(1);
+  });
+
+  it("is not saved later when it is deleted while saving fails", async () => {
+    await show("#/notes/new");
+    mock.flags.add("failSave");
+    type("thrown away for good");
+    press("Delete");
+    address();
+    await pass(500);
+    mock.flags.clear();
+    await pass(10_000);
+    expect(notesWith("thrown away for good")).toBe(0);
+  });
+});

@@ -27,6 +27,12 @@ export class NoteSaver {
     this.timer = setTimeout(() => void this.flush(), this.delay);
   }
 
+  /** Thrown away before it ever had an id: nothing is tried again. */
+  discard() {
+    clearTimeout(this.timer);
+    this.dirty = false;
+  }
+
   /** Saves whatever is waiting now. Resolves when nothing is left to save. */
   flush(): Promise<void> {
     clearTimeout(this.timer);
