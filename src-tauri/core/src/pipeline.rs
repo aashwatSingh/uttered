@@ -261,7 +261,13 @@ impl Ports for Pipeline {
                     core.session().send(Event::Release(Slot::Hold));
                 }
             }
-            Effect::Show(state) => drop(self.shown.send(state)),
+            Effect::Show(state) => {
+                // Once is enough until the choice changes, but only once it was shown.
+                if matches!(&state, SessionState::Notice(n) if n.code == NoticeCode::MicFallback) {
+                    core.told_fallback.store(true, SeqCst);
+                }
+                drop(self.shown.send(state));
+            }
         }
     }
 }
@@ -435,8 +441,7 @@ impl Core {
                         format!("Your chosen microphone is not connected, so Uttered used {using}."),
                     )
                     .action(NoticeAction::OpenSettings);
-                    // Once is enough until the choice changes.
-                    if !self.told_fallback.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    if !self.told_fallback.load(SeqCst) {
                         self.records.with(id, |r| r.after.push(notice));
                     }
                 }

@@ -144,6 +144,8 @@ struct Stage {
     sticky: Arc<AtomicU32>,
     /// How long the microphone needs to open, in milliseconds.
     wakes: Arc<AtomicU32>,
+    /// The chosen microphone is not connected.
+    unplugged: Arc<AtomicBool>,
     dir: tempfile::TempDir,
 }
 
@@ -170,9 +172,14 @@ fn stage_with(prepare: impl FnOnce(&Path)) -> Stage {
     let slow_close = sticky.clone();
     let wakes = Arc::<AtomicU32>::default();
     let slow_open = wakes.clone();
+    let unplugged = Arc::<AtomicBool>::default();
+    let gone = unplugged.clone();
     let options = Options {
         desktop: room.clone(),
-        fake_audio: Arc::new(move || Some(Box::new(Sticky(WavSource::new(speech(), 6.0).unwrap(), slow_close.clone(), slow_open.clone())) as _)),
+        fake_audio: Arc::new(move || {
+            let source = WavSource::new(speech(), 6.0).unwrap();
+            Some(Box::new(Sticky(source, slow_close.clone(), slow_open.clone(), gone.clone())) as _)
+        }),
         keyboard: false,
     };
     let core = Core::start(Paths::in_folder(dir.path()), seen.clone(), options).unwrap();
@@ -180,7 +187,7 @@ fn stage_with(prepare: impl FnOnce(&Path)) -> Stage {
     let _ = room.session.set(core.session().clone());
     core.models.preload(Transcriber::new(Box::new(Says(says.clone(), slow.clone()))).unwrap());
     core.update_settings(&serde_json::json!({ "sounds": false })).unwrap();
-    Stage { core, room, seen, says, slow, sticky, wakes, dir }
+    Stage { core, room, seen, says, slow, sticky, wakes, unplugged, dir }
 }
 
 fn until(what: &str, f: impl Fn() -> bool) {
@@ -692,7 +699,7 @@ fn a_recording_that_cannot_get_its_last_name_keeps_its_one_entry() {
 }
 
 /// A microphone whose driver takes its time to let go, or to wake up.
-struct Sticky(WavSource, Arc<AtomicU32>, Arc<AtomicU32>);
+struct Sticky(WavSource, Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicBool>);
 
 impl uttered_engine::AudioSource for Sticky {
     fn open(
@@ -701,7 +708,9 @@ impl uttered_engine::AudioSource for Sticky {
         reporter: uttered_engine::SourceReporter,
     ) -> uttered_engine::Result<uttered_engine::Opened> {
         std::thread::sleep(Duration::from_millis(self.2.load(SeqCst).into()));
-        self.0.open(sink, reporter)
+        let mut opened = self.0.open(sink, reporter)?;
+        opened.fallback = self.3.load(SeqCst);
+        Ok(opened)
     }
     fn close(&mut self) {
         std::thread::sleep(Duration::from_millis(self.1.load(SeqCst).into()));
@@ -1441,4 +1450,33 @@ fn a_microphone_test_cut_short_by_the_end_of_the_program_is_not_kept() {
     // A test that ends in the ordinary way leaves nothing behind either.
     s.core.test_microphone(false);
     until("gone", || files().is_empty());
+}
+
+/// The notice that the chosen microphone is missing is given once. A tap that
+/// records nothing, or a recording that fails, must not use that up.
+#[test]
+fn the_missing_microphone_is_mentioned_until_it_has_been_seen() {
+    let s = stage();
+    s.unplugged.store(true, SeqCst);
+    let mentioned = || {
+        let states = s.seen.states.lock();
+        states.iter().filter(|x| matches!(x, SessionState::Notice(n) if n.code == NoticeCode::MicFallback)).count()
+    };
+    // A tap: the microphone opens, and the recording is thrown away.
+    s.send(Event::Press(Slot::Hold));
+    s.wait("listening", |x| matches!(x, SessionState::Listening { .. }));
+    s.send(Event::Release(Slot::Hold));
+    s.wait("too short", |x| matches!(x, SessionState::Notice(n) if n.code == NoticeCode::TooShort));
+    s.send(Event::Dismiss);
+    // Nothing is heard.
+    let end = s.dictate("");
+    assert!(matches!(&end, SessionState::Notice(n) if n.code == NoticeCode::NothingHeard), "{end:?}");
+    assert_eq!(mentioned(), 0);
+    s.send(Event::Dismiss);
+    s.dictate("hello there my friend how are you");
+    until("told", || mentioned() == 1);
+    until("quiet", || s.core.session().state() == SessionState::Idle);
+    s.dictate("and once more for good measure");
+    until("quiet", || s.core.session().state() == SessionState::Idle);
+    assert_eq!(mentioned(), 0, "once is enough: {:?}", s.labels());
 }
