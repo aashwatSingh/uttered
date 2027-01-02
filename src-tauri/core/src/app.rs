@@ -65,7 +65,6 @@ impl Paths {
 pub trait Ui: Send + Sync {
     fn session(&self, state: &SessionState);
     fn level(&self, level: &uttered_engine::Level);
-    fn partial(&self, text: &str);
     fn history_changed(&self);
     fn settings_changed(&self, settings: &Settings);
     fn shortcut_captured(&self, shortcut: &str);
@@ -124,7 +123,6 @@ pub struct Core {
     /// Held while an entry and its recording are put into history.
     pub(crate) saving: Mutex<()>,
     pub(crate) last_text: Mutex<Option<String>>,
-    pub(crate) levels: AtomicU32,
     pub(crate) keys_in_use: KeysInUse,
     /// Held while Enter is still to be pressed after a text.
     pub(crate) inserting: Mutex<()>,
@@ -205,7 +203,6 @@ impl Core {
             records: Records::default(),
             saving: Mutex::new(()),
             last_text: Mutex::default(),
-            levels: AtomicU32::new(0),
             keys_in_use,
             inserting: Mutex::new(()),
             told_fallback: AtomicBool::new(false),

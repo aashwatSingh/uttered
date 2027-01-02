@@ -256,7 +256,6 @@ pub struct Settings {
     pub pause_media: bool,
     pub quiet_in_calls: bool,
     pub launch_at_login: bool,
-    pub show_in_dock: bool,
     pub theme: Theme,
     pub cleanup: Cleanup,
     pub polish: PolishSettings,
@@ -285,7 +284,6 @@ impl Default for Settings {
             pause_media: false,
             quiet_in_calls: true,
             launch_at_login: false,
-            show_in_dock: true,
             theme: Theme::System,
             cleanup: Cleanup {
                 level: CleanupLevel::Light,
@@ -573,11 +571,6 @@ pub struct ImportResult {
 pub struct CleanupPreview {
     pub text: String,
     pub edits: Vec<Edit>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Partial {
-    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

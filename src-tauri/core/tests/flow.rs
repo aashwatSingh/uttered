@@ -124,7 +124,6 @@ impl Ui for Seen {
         self.states.lock().push(s.clone());
     }
     fn level(&self, _: &uttered_engine::Level) {}
-    fn partial(&self, _: &str) {}
     fn history_changed(&self) {
         let pasted = self.room.get().map_or(0, |r| r.pasted.lock().len());
         self.told.lock().push(pasted);

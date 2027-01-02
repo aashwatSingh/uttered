@@ -402,6 +402,18 @@ mod tests {
         assert!(!s.sound_paused(), "a new one has nothing to lose");
     }
 
+    /// Older versions wrote `showInDock`, which is gone.
+    #[test]
+    fn a_setting_that_no_longer_exists_does_not_stop_the_file_from_loading() {
+        let (_d, path) = file(r#"{"theme":"dark","showInDock":false,"sounds":false,"history":{"keep":"24h"}}"#);
+        let (mut s, l) = SettingsFile::open(&path);
+        assert_eq!((l, s.get().theme, s.get().sounds, s.get().history.keep), (Loaded::Fine, Theme::Dark, false, Keep::Hours24));
+        assert!(!s.history_paused() && !s.sound_paused());
+        s.patch(&json!({ "theme": "light" })).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("showInDock"));
+        assert_eq!(SettingsFile::open(&path).0.get(), s.get());
+    }
+
     #[test]
     fn a_damaged_file_is_set_aside() {
         let (dir, path) = file(r#"{"theme":"da"#);

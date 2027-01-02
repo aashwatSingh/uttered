@@ -148,7 +148,6 @@ impl Ui for Seen {
         self.dictation.lock().push(s.clone());
     }
     fn level(&self, _: &uttered_engine::Level) {}
-    fn partial(&self, _: &str) {}
     fn history_changed(&self) {}
     fn settings_changed(&self, _: &Settings) {}
     fn shortcut_captured(&self, _: &str) {}

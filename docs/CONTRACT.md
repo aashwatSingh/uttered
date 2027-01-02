@@ -31,7 +31,6 @@ Rules: exactly one session at a time. Every path returns to `idle`. A press whil
 | Event | Payload |
 |---|---|
 | `level` | `{ rms: number, bands: number[] }`: 0..1, 16 bands, about 30 per second, only while listening |
-| `partial` | `{ text: string }`: optional live preview |
 | `modelProgress` | `{ id, receivedBytes, totalBytes, phase: "downloading" \| "verifying" \| "unpacking" \| "done" \| "failed" \| "cancelled", error?: string }` |
 | `historyChanged`, `dictionaryChanged`, `snippetsChanged`, `notesChanged`, `meetingsChanged` | `null` |
 | `meeting` | `MeetingState`: on every change, and once a second while recording |
@@ -55,7 +54,7 @@ interface Settings {
   sounds: boolean; soundVolume: number;           // 0..1
   pauseMedia: boolean;
   quietInCalls: boolean;      // default true
-  launchAtLogin: boolean; showInDock: boolean;
+  launchAtLogin: boolean;
   theme: "system" | "light" | "dark";
   cleanup: { level: "none" | "light" | "medium" | "high"; removeFillers: boolean; backtrack: boolean; lists: boolean; spokenPunctuation: boolean; numbers: boolean; pressEnterCommand: boolean };
   polish: { enabled: boolean; provider: "ollama" | "openai" | "anthropic" | "custom"; baseUrl: string; model: string; hasKey: boolean; timeoutMs: number };

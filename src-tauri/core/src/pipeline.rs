@@ -419,19 +419,7 @@ impl Core {
     pub(crate) fn mic_news(self: &Arc<Self>, id: u64, news: MicNews) {
         let session = self.session();
         match news {
-            MicNews::Event(RecorderEvent::Level(level)) => {
-                self.ui.level(&level);
-                let n = self.levels.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if id != 0 && n % 12 == 0 {
-                    let text = self
-                        .records
-                        .with(id, |r| r.live.as_ref().filter(|_| r.asked && !r.secret).map(Live::partial))
-                        .flatten();
-                    if let Some(text) = text.filter(|t| !t.is_empty()) {
-                        self.ui.partial(&text);
-                    }
-                }
-            }
+            MicNews::Event(RecorderEvent::Level(level)) => self.ui.level(&level),
             _ if id == 0 => {}
             MicNews::Event(e) => match e {
                 RecorderEvent::Started => session.send(Event::MicOpen { id }),

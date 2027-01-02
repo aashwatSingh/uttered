@@ -104,9 +104,6 @@ impl Ui for Windows {
     fn level(&self, level: &uttered_engine::Level) {
         emit(&self.app, "level", level);
     }
-    fn partial(&self, text: &str) {
-        emit(&self.app, "partial", Partial { text: text.into() });
-    }
     fn meeting(&self, state: &MeetingState) {
         emit(&self.app, "meeting", state);
         if let Some(shell) = self.shell.get() {
