@@ -361,7 +361,7 @@ impl Words {
 
     /// Runs `f` if nothing is being recorded or written down, and nothing of
     /// the kind can begin until it is done.
-    fn if_idle(&self, f: impl FnOnce()) {
+    pub fn if_idle(&self, f: impl FnOnce()) {
         let i = self.inner.lock();
         if i.jobs.is_empty() {
             f();

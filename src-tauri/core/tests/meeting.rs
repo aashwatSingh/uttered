@@ -552,6 +552,19 @@ fn a_recording_that_cannot_be_opened_is_kept_for_the_next_start() {
     assert_eq!(s.lines(&id).len(), 1);
 }
 
+/// Trying again keeps the speech model only if there is something to do with it.
+#[test]
+fn trying_again_in_vain_lets_go_of_the_model() {
+    let (s, id) = left_behind_with(&[1.0], &[6.1], 12.0, |folder| {
+        std::fs::remove_file(folder.join("you.wav")).unwrap();
+        std::fs::create_dir(folder.join("you.wav")).unwrap();
+    }, |_| {});
+    assert_eq!(s.status(&id), MeetingStatus::Failed);
+    s.core.write_meeting(&id).unwrap();
+    assert_eq!(s.status(&id), MeetingStatus::Failed);
+    assert_ne!(s.core.models.delete("test").map_err(|e| e.code), Err("meetingBusy".into()));
+}
+
 /// A crash inside the speech library would otherwise come back at every start.
 #[test]
 fn two_attempts_that_crash_are_enough() {

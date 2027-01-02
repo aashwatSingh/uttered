@@ -456,8 +456,11 @@ impl Core {
             })?;
             // The person asked for it, so it counts anew.
             keep::set_tries(&folder, 0);
-            self.recover_meeting(self.store_or_error()?, &m);
             self.models.hold(&model);
+            self.recover_meeting(self.store_or_error()?, &m);
+            // Only the end of a job lets go again, and a file that cannot be
+            // opened gets none.
+            self.meetings.words.if_idle(|| self.models.let_go());
             return Ok(());
         }
         if self.meeting_writer().is_none() {
