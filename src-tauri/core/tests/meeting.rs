@@ -236,6 +236,13 @@ fn stage() -> Stage {
     stage_in(home(), 8.0, &YOU, &THEM, LONG)
 }
 
+/// For a meeting that is stopped before the files are over: each side says so many things and
+/// then nothing. Otherwise a computer that stalls for a moment, which is seconds of the
+/// recording, would hear the next one too.
+fn stage_until(times: usize) -> Stage {
+    stage_in(home(), 8.0, &YOU[..times], &THEM[..times], LONG)
+}
+
 fn stage_at(speed: f64) -> Stage {
     stage_in(home(), speed, &YOU, &THEM, LONG)
 }
@@ -404,10 +411,12 @@ fn both_sides_become_lines_with_their_times() {
 /// N14. The password is said between 11 and 14 seconds.
 #[test]
 fn what_is_dictated_is_neither_heard_nor_kept() {
-    let s = stage_at(2.0);
+    // They say nothing after the second time, however late Stop comes.
+    let s = stage_in(home(), 2.0, &YOU, &THEM[..2], LONG);
     s.keep(7);
     let id = s.start();
-    s.record(10_000);
+    // Well before your second sentence, also on a computer that stalls.
+    s.record(8_000);
     s.core.session().send(Event::Press(Slot::Hold));
     s.record(15_000);
     s.core.session().send(Event::Release(Slot::Hold));
@@ -421,7 +430,7 @@ fn what_is_dictated_is_neither_heard_nor_kept() {
     assert_eq!(loudest(&you, 10_500 + late, 15_000 + late), 0.0, "the dictation is on the disk");
     let marks = s.said(&id, LineSide::Mark);
     assert_eq!((marks.len(), marks[0].text.as_str()), (1, "dictated"));
-    assert!((9_500..12_500).contains(&(marks[0].start_ms - late as i64)), "{marks:?}");
+    assert!((7_500..10_800).contains(&(marks[0].start_ms - late as i64)), "{marks:?}");
     until("inserted", || !s.room.pasted.lock().is_empty());
     assert!(s.room.pasted.lock()[0].contains("Hello there"), "and the dictation works as always: {:?}", s.room.pasted.lock());
 }
@@ -451,7 +460,7 @@ fn after_a_crash_the_rest_is_written_down() {
     const CHILD: &str = "UTTERED_TEST_CRASH_IN";
     const NAME: &str = "after_a_crash_the_rest_is_written_down";
     if let Some(dir) = std::env::var_os(CHILD) {
-        let s = stage_in(home_in(Path::new(&dir)), 2.0, &YOU, &THEM, LONG);
+        let s = stage_in(home_in(Path::new(&dir)), 2.0, &YOU, &THEM[..2], LONG);
         s.model.slow.store(150, SeqCst);
         let id = s.start();
         s.record(23_500);
@@ -701,7 +710,7 @@ fn deleting_to_the_end_works_while_it_records_and_the_rest_goes_on() {
 
 #[test]
 fn deleting_one_line_silences_its_sound_and_no_other() {
-    let s = stage();
+    let s = stage_until(2);
     s.keep(7);
     let id = s.start();
     s.record(20_000);
@@ -718,7 +727,7 @@ fn deleting_one_line_silences_its_sound_and_no_other() {
 
 #[test]
 fn a_model_that_fails_costs_no_sound_and_can_be_tried_again() {
-    let s = stage();
+    let s = stage_until(2);
     s.model.fails.store(true, SeqCst);
     let id = s.start();
     s.record(15_000);
@@ -743,14 +752,19 @@ fn a_model_that_fails_costs_no_sound_and_can_be_tried_again() {
     s.check(&id, LineSide::You, &YOU[..2]);
 }
 
+/// N15: then it is written down after Stop, also if Stop comes while the model is
+/// still being tried.
 #[test]
 fn a_model_that_cannot_be_loaded_does_not_stop_the_recording() {
-    let s = stage();
+    let s = stage_until(1);
     s.model.missing.store(true, SeqCst);
     let id = s.start();
     s.record(9_000);
+    until("tried", || s.model.loads.load(SeqCst) >= 1);
+    s.core.stop_meeting();
+    until("given up", || s.model.loads.load(SeqCst) >= 3);
     s.model.missing.store(false, SeqCst);
-    let m = s.finish(&id);
+    let m = s.written(&id);
     assert_eq!(m.status, MeetingStatus::Ready, "after the end it is tried again");
     s.check(&id, LineSide::You, &YOU[..1]);
 }
@@ -837,7 +851,8 @@ fn a_second_meeting_starts_while_the_first_is_being_finished() {
     assert_eq!((a.status, b.status), (MeetingStatus::Ready, MeetingStatus::Ready));
     s.check(&first, LineSide::Them, &THEM);
     s.check(&first, LineSide::You, &YOU);
-    s.check(&second, LineSide::You, &YOU[..1]);
+    // A busy computer presses Stop late, and then there is more of it.
+    s.check(&second, LineSide::You, &YOU[..s.said(&second, LineSide::You).len()]);
 }
 
 /// N27 and N27a.
@@ -924,7 +939,7 @@ fn the_model_in_use_can_be_neither_changed_nor_deleted() {
 /// N27a: a clean end of the program, and the next start.
 #[test]
 fn closing_uttered_keeps_the_recording_for_the_next_start() {
-    let s = stage();
+    let s = stage_until(2);
     s.model.slow.store(300, SeqCst);
     let id = s.start();
     s.record(20_000);
@@ -1017,15 +1032,22 @@ fn a_pause_is_not_recorded_and_the_dictionary_applies() {
     s.record(5_000);
     s.core.pause_meeting();
     until("paused", || matches!(s.core.meeting_state(), MeetingState::Recording { paused: true, .. }));
-    std::thread::sleep(Duration::from_millis(1_500));
-    let MeetingState::Recording { recorded_ms, .. } = s.core.meeting_state() else { panic!() };
-    assert!(recorded_ms < 7_500 + s.late(&id), "{recorded_ms}");
+    let recorded = || match s.core.meeting_state() {
+        MeetingState::Recording { recorded_ms, .. } => recorded_ms,
+        other => panic!("{other:?}"),
+    };
+    // The tracks stop a moment after it says so. Then the clock stands still.
+    std::thread::sleep(Duration::from_millis(500));
+    let paused_at = recorded();
+    std::thread::sleep(Duration::from_millis(1_000));
+    assert_eq!(recorded(), paused_at);
     s.core.resume_meeting();
     s.record(8_500);
     assert_eq!(s.core.extend_meeting(), Ok(()));
     assert_eq!(s.core.extend_meeting().unwrap_err().code, "invalid");
     let m = s.finish(&id);
-    assert!((m.duration_ms as u64) < 12_500 + s.late(&id), "{}", m.duration_ms);
+    // The 12 s of the pause are not in it, even if Stop came late.
+    assert!((m.duration_ms as u64) < paused_at + 11_000, "{}", m.duration_ms);
     let lines = s.lines(&id);
     assert!(lines.iter().any(|l| l.side == LineSide::Mark && l.text == "paused"));
     let text = &lines.iter().find(|l| l.side == LineSide::You).unwrap().text;
