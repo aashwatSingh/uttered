@@ -479,6 +479,10 @@ fn merge(text: &mut String, next: &str) {
 }
 
 #[cfg(test)]
+#[path = "transcriber_random_tests.rs"]
+mod random;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
