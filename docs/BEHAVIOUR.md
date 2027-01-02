@@ -38,7 +38,7 @@ Words used here: **tap** = key released less than 300 ms after it went down. **S
 - F5 [0.1] `listening` shows a live waveform driven by `level` (about 30 updates per second) that visibly moves within 100 ms of speech and rests flat in silence. Hands-free also shows Stop and Cancel.
 - F6 [0.1] `transcribing` and `polishing` show progress within 50 ms of release and keep Cancel.
 - F7 [0.1] `inserted` shows for 1.2 s. `copied` stays 8 s or until dismissed, with the text, a Copy button and why. `cancelled` shows 4 s with Undo.
-- F8 [0.1] Only one message shows at a time; a new session replaces any old message.
+- F8 [0.1] Only one message shows at a time; a new session replaces any old message, except what was said at the start and what could not be saved: those wait until they have been seen.
 - F9 [0.1] Transparent parts of the bar window pass clicks through to the app underneath.
 - F10 [0.1] Reduced-motion and high-contrast settings are honoured; state is never shown by colour alone.
 - F11 [later] The bar can be dragged and remembers its place per screen.
