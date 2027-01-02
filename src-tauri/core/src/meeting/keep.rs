@@ -35,15 +35,15 @@ pub(super) fn folder(root: &Path, note: &str) -> PathBuf {
 
 /// Says that this folder has to go, whatever happens next.
 pub(super) fn condemn(folder: &Path) {
-    if folder.is_dir() {
-        if let Err(e) = std::fs::write(folder.join(CONDEMNED), b"") {
-            log::warn!("meeting: a folder could not be marked: {e}");
-        }
-    }
+    mark(folder, CONDEMNED, "");
 }
 
-/// The same for the meeting with everything in it.
+/// The same for the meeting with everything in it. Also where there is no sound
+/// left: the marks are how the next start knows, if the database does not let go.
 pub(super) fn condemn_all(folder: &Path, keep_note: bool) {
+    if let Err(e) = crate::files::private_dir(folder) {
+        log::warn!("meeting: a folder could not be marked: {e}");
+    }
     condemn(folder);
     mark(folder, DISCARDED, if keep_note { "keep" } else { "" });
 }

@@ -593,6 +593,10 @@ fn a_deletion_that_fails_says_so_and_is_finished_later() {
     s.keep(7);
     let db = rusqlite::Connection::open(s.dir.path().join("data/uttered.db")).unwrap();
     db.execute_batch("CREATE TRIGGER no BEFORE DELETE ON meetings BEGIN SELECT raise(ABORT,'full'); END").unwrap();
+    // Usually the sound is long gone, and the next start still has to know.
+    assert!(!s.folder(&id).exists());
+    assert!(s.core.discard_meeting(&id).is_err());
+    assert!(s.folder(&id).join("discard").exists());
     // As a recording that is still there.
     std::fs::create_dir_all(s.folder(&id)).unwrap();
     std::fs::write(s.folder(&id).join("you.wav"), b"sound").unwrap();
