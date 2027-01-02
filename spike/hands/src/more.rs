@@ -454,7 +454,7 @@ unsafe fn key(vk: VIRTUAL_KEY) {
 
 /// A button that opens a modal dialog, pressed in three ways: does UI Automation still answer?
 unsafe fn dialog(u: &Uia, dir: &str) -> Result<()> {
-    for way in ["Invoke, waiting for it", "Invoke on a thread of its own", "SendInput click"] {
+    for way in ["Invoke, waiting for it", "Invoke on a thread of its own", "LegacyIAccessible default action", "posted BM_CLICK", "SendInput click"] {
         let (mut child, w) = powershell_form(dir)?;
         let h = w.hwnd;
         force(h);
@@ -476,6 +476,15 @@ unsafe fn dialog(u: &Uia, dir: &str) -> Result<()> {
                     }
                 });
             }
+            "LegacyIAccessible default action" => {
+                let r = act(&open, "Default");
+                println!("| dialog | {way} | returned after {:.0} ms {:?} |", ms(t), r.map_err(|e| e.code()));
+            }
+            "posted BM_CLICK" => {
+                let button = open.CurrentNativeWindowHandle()?;
+                let r = PostMessageW(Some(button), BM_CLICK, WPARAM(0), LPARAM(0));
+                println!("| dialog | {way} | returned after {:.1} ms {:?} |", ms(t), r.map_err(|e| e.code()));
+            }
             _ => {
                 click_at((r.left + r.right) / 2, (r.top + r.bottom) / 2);
             }
@@ -485,6 +494,8 @@ unsafe fn dialog(u: &Uia, dir: &str) -> Result<()> {
             Ok(d) => {
                 println!("| dialog | {way} | dialog window seen after {:.0} ms more |", ms(t));
                 sleep(300);
+                // Somebody who has not pressed anything: a process of its own.
+                let _ = Command::new(std::env::current_exe().unwrap()).args(["peek", dir, &(d.hwnd.0 as isize).to_string()]).status();
                 let t = Instant::now();
                 let n = u.onscreen(d.hwnd).map(|v| v.len());
                 println!("| dialog | {way} | read the dialog: {:?} nodes in {:.0} ms |", n.map_err(|e| e.code()), ms(t));
@@ -596,6 +607,11 @@ unsafe fn form(u: &Uia, dir: &str) -> Result<()> {
     u.press(h, Some(UIA_ListItemControlTypeId), "Blue", "Select", &|e| {
         pattern::<IUIAutomationSelectionItemPattern>(e, UIA_SelectionItemPatternId).and_then(|p| p.CurrentIsSelected()).map(|b| b.as_bool()).unwrap_or(true)
     });
+    let t = Instant::now();
+    let seen = u.onscreen(h).map(|v| v.len());
+    println!("| combo | drop-down still open after Select: window reads {:?} controls in {:.0} ms |", seen.map_err(|e| e.code()), ms(t));
+    key(VK_ESCAPE);
+    sleep(500);
     u.press(h, None, "Search box", "Value=hello there", &titled(h, "typed hello there"));
     u.press(h, Some(UIA_ListItemControlTypeId), "Item 5", "Select", &titled(h, "list Item 5"));
     sleep(300);
@@ -728,7 +744,18 @@ unsafe fn settings(u: &Uia) -> Result<()> {
         let kind = Some(UIA_ListItemControlTypeId);
         let how = u.find(h, kind, name).ok().map(|e| if pattern::<IUIAutomationInvokePattern>(&e, UIA_InvokePatternId).is_ok() { "Invoke" } else { "Select" });
         u.press(h, kind, name, how.unwrap_or("Select"), &|_| u.signature(h) != before);
-        sleep(1500);
+        let t = Instant::now();
+        let (mut last, mut still, mut seen) = (String::new(), 0.0, Vec::new());
+        while ms(t) < 8000.0 {
+            let now = u.signature(h);
+            if now != last {
+                still = ms(t);
+                seen.push(format!("{} at {:.0} ms", u.onscreen(h).map(|v| v.len()).unwrap_or(0), still));
+                last = now;
+            }
+            sleep(200);
+        }
+        println!("| settle | after '{name}' the window was still after about {still:.0} ms; controls seen: {} |", seen.join(", "));
     }
     u.measure("Settings (a page)", h);
     scroll_test(u, h);
@@ -796,7 +823,7 @@ unsafe fn apps(u: &Uia, dir: &str) -> Result<()> {
         let t = Instant::now();
         let r = ShellExecuteW(None, None, &HSTRING::from(format!("shell:AppsFolder\\{}", app.1)), None, None, SW_SHOWNORMAL);
         let call = ms(t);
-        let w = wait_window(20, |w| w.class == class || w.title == want);
+        let w = wait_window(20, |w| w.title == want || (w.class == class && want == "Notepad"));
         println!("| start | {want} ({}) | call {call:.0} ms (code {}) | window after {} | foreground: {} |", app.1, r.0 as isize, w.as_ref().map(|_| format!("{:.0} ms", ms(t))).unwrap_or("never".into()), w.as_ref().map(|w| GetForegroundWindow() == w.hwnd).unwrap_or(false));
         if let Ok(w) = w {
             if want == "Character Map" {
@@ -887,6 +914,8 @@ unsafe fn edge(u: &Uia, url: &str, expect: &str, label: &str, local: bool) -> Re
     u.measure(label, h);
     u.sample(h, 30);
     if local {
+        u.press(h, Some(UIA_ButtonControlTypeId), "Ask me", "Invoke", &|_| u.find(h, Some(UIA_ButtonControlTypeId), "OK").is_ok());
+        u.press(h, Some(UIA_ButtonControlTypeId), "OK", "Invoke", &titled(h, "asked"));
         u.press(h, Some(UIA_ButtonControlTypeId), "Press me", "Invoke", &titled(h, "pressed 1"));
         u.press(h, Some(UIA_ButtonControlTypeId), "Press me", "Invoke", &titled(h, "pressed 2"));
         u.press(h, Some(UIA_CheckBoxControlTypeId), "Agree terms", "Toggle", &|e| {
@@ -920,6 +949,15 @@ unsafe fn edge(u: &Uia, url: &str, expect: &str, label: &str, local: bool) -> Re
         // Follow a link of the page by name.
         let link = u.onscreen(h)?.into_iter().filter(|i| i.kind == UIA_HyperlinkControlTypeId.0 && i.name.len() > 12 && !i.name.to_lowercase().contains("skip") && i.el.CurrentBoundingRectangle().map(|r| r.top > 250).unwrap_or(false)).map(|i| i.name).next();
         if let Some(name) = link {
+            for (what, n) in [("a link on screen", name.as_str()), ("a name that is not there", "No such thing")] {
+                let mut v = Vec::new();
+                for _ in 0..5 {
+                    let t = Instant::now();
+                    let _ = u.find(h, Some(UIA_HyperlinkControlTypeId), n);
+                    v.push(ms(t));
+                }
+                println!("| find again by kind+name | {label}: {what} | median {:.1} ms |", median(&v));
+            }
             let was = title(h);
             u.press(h, Some(UIA_HyperlinkControlTypeId), &name, "Invoke", &|_| title(h) != was);
         }
@@ -1121,6 +1159,12 @@ pub unsafe fn run(section: &str, dir: &str, args: &[String]) -> Result<()> {
         "elevated" => elevated(&u, dir),
         "probe" => probe(&u, HWND(args[2].parse::<isize>().unwrap_or(0) as _), args[3].parse().unwrap_or(0), args[4].parse().unwrap_or(0)),
         "dialog" => dialog(&u, dir),
+        "peek" => {
+            let t = Instant::now();
+            let n = u.onscreen(HWND(args[2].parse::<isize>().unwrap_or(0) as _)).map(|v| v.len());
+            println!("| dialog | another process reads the dialog: {:?} nodes in {:.0} ms |", n.map_err(|e| e.code()), ms(t));
+            Ok(())
+        }
         "hang" => hang(&u, dir),
         _ => Ok(()),
     }
