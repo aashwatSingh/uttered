@@ -8,9 +8,6 @@ use std::time::Instant;
 /// Things the recogniser should know about the speaker.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Hints {
-    /// Names and jargon the person wants written their way. No model is asked
-    /// to listen for them: the clean-up of the text applies the dictionary.
-    pub words: Vec<String>,
     /// BCP-47 code such as `en` or `de`, or `None` to detect it.
     pub language: Option<String>,
 }

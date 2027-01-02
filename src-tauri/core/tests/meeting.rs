@@ -197,7 +197,7 @@ fn track(path: &Path, at: &[f64], seconds: f64, offset: f32) {
 }
 
 /// Where a test has its files. Gone afterwards, if it is the test's own.
-struct Home(PathBuf, Option<tempfile::TempDir>);
+struct Home(PathBuf, #[allow(dead_code)] Option<tempfile::TempDir>); // kept until the end, then it deletes the folder
 
 impl Home {
     fn path(&self) -> &Path {

@@ -291,7 +291,7 @@ impl Core {
             );
         }
         self.models.load(&settings.model_id);
-        let live = self.models.now().map(|t| t.begin(self.hints(&settings)));
+        let live = self.models.now().map(|t| t.begin(Self::hints(&settings)));
         let tap = live.as_ref().map(Live::tap);
         self.records.0.lock().insert(
             id,
@@ -407,12 +407,8 @@ impl Core {
         }
     }
 
-    pub(crate) fn hints(&self, settings: &Settings) -> Hints {
-        let words = self.store().and_then(|s| s.dictionary().ok()).unwrap_or_default();
-        Hints {
-            words: words.into_iter().map(|w| w.word).take(200).collect(),
-            language: (settings.language != "auto").then(|| settings.language.clone()),
-        }
+    pub(crate) fn hints(settings: &Settings) -> Hints {
+        Hints { language: (settings.language != "auto").then(|| settings.language.clone()) }
     }
 
     /// News from the microphone thread. Must return quickly.
@@ -523,7 +519,7 @@ impl Core {
                 .models
                 .get(MODEL_WAIT)
                 .and_then(|t| match &clip.path {
-                    Some(path) => t.transcribe_file(path, &self.hints(&settings)),
+                    Some(path) => t.transcribe_file(path, &Self::hints(&settings)),
                     None => Err(EngineError::new(ErrorKind::Io, "The recording could not be saved. Check that the disk is not full.")),
                 }),
         };
@@ -1141,7 +1137,7 @@ impl Core {
         let settings = self.settings();
         self.models.load(&settings.model_id);
         let t = self.models.get(MODEL_WAIT)?;
-        let raw = t.transcribe_file(&audio, &self.hints(&settings))?.text;
+        let raw = t.transcribe_file(&audio, &Self::hints(&settings))?.text;
         let options = self.clean_options(&settings, entry.category, false);
         let clean = uttered_text::clean(&raw, &options);
         if clean.text.is_empty() {

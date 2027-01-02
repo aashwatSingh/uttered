@@ -619,7 +619,7 @@ impl Worker {
         }
         // Not what it will say next, so nothing of this is remembered.
         self.last = None;
-        let hints = core.hints(&core.settings());
+        let hints = Core::hints(&core.settings());
         let known = self.memory.get(&bad.note).and_then(|m| m.good.clone()).map(|t| vec![(t.side, t.piece)]);
         // After a new start nobody knows one that worked. Look from the beginning.
         let others = known.or_else(|| self.hands.cut(&bad.folder, [0, 0]).ok()).unwrap_or_default();
@@ -651,7 +651,7 @@ impl Worker {
             return Err(Trouble::Void);
         }
         let settings = core.settings();
-        let heard = self.hands.lines(&t.folder, t.side, &t.piece, core.hints(&settings)).map_err(Trouble::Failed)?;
+        let heard = self.hands.lines(&t.folder, t.side, &t.piece, Core::hints(&settings)).map_err(Trouble::Failed)?;
         let heard = heard.into_iter().filter_map(|l| core.meeting_text(&l.text, &settings).map(|text| (l, text))).collect();
         self.save(core, t, heard)
     }

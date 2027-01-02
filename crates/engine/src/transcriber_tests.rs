@@ -264,8 +264,8 @@ fn a_failing_model_is_an_error_and_the_next_try_works() {
 #[test]
 fn two_dictations_at_once_do_not_mix() {
     let (transcriber, log) = pretend(|m| m.pace = Duration::from_millis(30));
-    let hints = |word: &str| Hints { words: vec![word.into()], language: None };
-    let (first, second) = (transcriber.begin(hints("first")), transcriber.begin(hints("second")));
+    let hints = |language: &str| Hints { language: Some(language.into()) };
+    let (first, second) = (transcriber.begin(hints("en")), transcriber.begin(hints("de")));
     for block in speech().chunks(SECOND / 10) {
         feed(&first, block);
         feed(&second, block);
@@ -275,9 +275,9 @@ fn two_dictations_at_once_do_not_mix() {
     let one = one.join().unwrap();
     assert_ne!(one, two);
     let log = log.lock().unwrap();
-    for (text, word) in [(one, "first"), (two, "second")] {
+    for (text, language) in [(one, "en"), (two, "de")] {
         let number: usize = text.strip_prefix("piece ").unwrap().parse().unwrap();
-        assert_eq!(log[number - 1].1.words, [word]);
+        assert_eq!(log[number - 1].1.language.as_deref(), Some(language));
     }
 }
 
