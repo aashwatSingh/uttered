@@ -323,11 +323,22 @@ fn login_change(before: Option<bool>, wanted: bool, registered: bool) -> Option<
 /// in another folder. To get rid of it any entry counts.
 #[cfg(windows)]
 fn opens_at_login(app: &AppHandle, wanted: bool) -> bool {
+    let here = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    listed(&app.package_info().name, &here, wanted)
+}
+
+/// Where Windows keeps the programs that open at sign-in, for one account or for everybody.
+#[cfg(windows)]
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// [`opens_at_login`] for the program in the file `program`, listed as `name`.
+#[cfg(windows)]
+fn listed(name: &str, program: &str, wanted: bool) -> bool {
     use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
-    let here = std::env::current_exe().map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let program = program.to_lowercase();
     [CURRENT_USER, LOCAL_MACHINE].iter().any(|root| {
-        let entry = root.open(r"Software\Microsoft\Windows\CurrentVersion\Run").and_then(|l| l.get_string(&app.package_info().name));
-        entry.is_ok_and(|e| !wanted || !here.is_empty() && e.to_lowercase().contains(&here))
+        let entry = root.open(RUN).and_then(|list| list.get_string(name));
+        entry.is_ok_and(|e| !wanted || !program.is_empty() && e.to_lowercase().contains(&program))
     })
 }
 #[cfg(not(windows))]
@@ -384,5 +395,52 @@ mod tests {
         ] {
             assert_eq!(login_change(before, wanted, registered), what, "{before:?} {wanted} {registered}");
         }
+    }
+
+    /// On the real registry of the account that runs the tests, under a name of its own.
+    #[cfg(windows)]
+    #[test]
+    fn the_list_of_windows_for_sign_in_is_read_as_it_is() {
+        use windows_registry::{Type, CURRENT_USER};
+        /// Where Task Manager notes which of the listed programs are switched off.
+        const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+        /// Takes the entries of the test away again, also when it fails.
+        struct Entries(String);
+        impl Drop for Entries {
+            fn drop(&mut self) {
+                for key in [RUN, APPROVED] {
+                    if let Ok(key) = CURRENT_USER.create(key) {
+                        let _ = key.remove_value(&self.0);
+                    }
+                }
+            }
+        }
+        let entries = Entries(format!("uttered-test-{}", std::process::id()));
+        let name = entries.0.as_str();
+        let program = r"C:\Users\Somebody\AppData\Local\Uttered\uttered.exe";
+        let run = CURRENT_USER.create(RUN).unwrap();
+        // The way the autostart plugin writes it.
+        let list = |file: &str| run.set_string(name, format!("\"{file}\" {HIDDEN}")).unwrap();
+
+        assert!(!listed(name, program, true) && !listed(name, program, false), "not listed");
+
+        // Windows does not tell capitals apart in the names of files.
+        list(&program.to_uppercase());
+        assert!(listed(name, program, true) && listed(name, program, false), "listed");
+
+        // A copy in another folder is there to be taken out, but not to be left alone.
+        list(r"C:\Program Files\Uttered\uttered.exe");
+        assert!(!listed(name, program, true) && listed(name, program, false), "another folder");
+
+        // Switched off in Task Manager, and then Uttered starts with the setting on.
+        list(program);
+        let approved = CURRENT_USER.create(APPROVED).unwrap();
+        let off = [3u8, 0, 0, 0, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x01];
+        approved.set_bytes(name, Type::Bytes, &off).unwrap();
+        // What `follow_settings` decides at a start. Enabling would write the mark for "on", as here.
+        if login_change(None, true, listed(name, program, true)) == Some(true) {
+            approved.set_bytes(name, Type::Bytes, &[2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+        }
+        assert_eq!(*approved.get_value(name).unwrap(), off, "still off");
     }
 }
