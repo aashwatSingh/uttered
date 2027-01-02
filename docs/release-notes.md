@@ -9,6 +9,7 @@ The installer is not signed, so Windows may say "Windows protected your PC". Cli
 Please update: this fixes a fault that could lose words.
 
 - **No more missing words at the end of a dictation.** If you took a breath, went on talking for a while and then paused just before letting go of the keys, the words after the breath could be missing. Slower computers were hit sooner. This fault was in every earlier version.
+- Words said on a bad line or far from the microphone right after a pause are no longer left out at the end.
 - Rarely, in very long stretches of talk without a pause, a few words were dropped or a part of a word came twice where two pieces were joined.
 - A recording no longer asks "Call over?" and stops because of a call that ended before it began.
 - Summaries keep numbers such as 3.5 whole, and no longer accept a part of a number as the number that was said.
