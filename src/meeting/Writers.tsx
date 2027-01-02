@@ -1,8 +1,8 @@
 import { useCallback, useState } from "react";
-import { api, errorMessage } from "../lib/api";
+import { api } from "../lib/api";
 import { bytes } from "../lib/format";
 import { useApp, useEvent, useResource } from "../lib/store";
-import { toast } from "../lib/toast";
+import { tell } from "../lib/toast";
 import type { MeetingSettings, Writer } from "../lib/types";
 import { Button, Ghosts, Problem, Progress } from "../ui/controls";
 import { Confirm } from "../ui/Dialog";
@@ -27,7 +27,7 @@ export function useWriters() {
       try {
         set(await action(id));
       } catch (error) {
-        toast({ text: errorMessage(error), tone: "problem" });
+        tell(error);
         reload();
       } finally {
         setBusy(null);

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { api, errorMessage } from "../lib/api";
+import { api } from "../lib/api";
 import { spokenDuration } from "../lib/format";
 import { useApp } from "../lib/store";
-import { toast } from "../lib/toast";
+import { tell, toast } from "../lib/toast";
 import type { Meeting, MeetingWarning, Recording } from "../lib/types";
 import { Button } from "../ui/controls";
 import { PauseIcon, StopIcon } from "../ui/Icons";
@@ -11,7 +11,6 @@ import { Meter } from "./Meter";
 import { Transcript } from "./Transcript";
 import { NOTICE, WARNINGS } from "./words";
 
-const tell = (error: unknown) => toast({ text: errorMessage(error), tone: "problem" });
 const NOBODY = { you: false, them: false };
 
 export function RecordedClock({ paused, named }: { paused?: boolean; named?: boolean }) {

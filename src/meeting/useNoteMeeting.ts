@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { api, errorMessage } from "../lib/api";
+import { api } from "../lib/api";
 import { useApp } from "../lib/store";
-import { toast } from "../lib/toast";
+import { tell, toast } from "../lib/toast";
 import type { Meeting } from "../lib/types";
 import { useWay } from "../ui/Glide";
 import { writeMeeting } from "./actions";
@@ -77,7 +77,7 @@ export function useNoteMeeting(noteId: string, listed: Meeting | undefined, reco
   const [little, setLittle] = useState(false);
   const stop = useCallback(() => {
     stopped.current = true;
-    api.cancelWriting(noteId).catch((error) => toast({ text: errorMessage(error), tone: "problem" }));
+    api.cancelWriting(noteId).catch(tell);
   }, [noteId]);
   useEffect(() => {
     const old = last.current;

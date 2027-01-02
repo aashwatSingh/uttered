@@ -4,7 +4,7 @@ import { useApp, useDelayed, useEvent, useResource } from "../lib/store";
 import { clock, count, dayHeading, fromDayKey, greeting, plural, spokenDuration } from "../lib/format";
 import { appendPage, groupByDay, mergeHead, oneLine } from "../lib/history";
 import { deleteWithUndo, useHidden } from "../lib/undo";
-import { toast } from "../lib/toast";
+import { tell, toast } from "../lib/toast";
 import { hrefFor } from "../lib/route";
 import type { HistoryEntry, ModelInfo, Platform } from "../lib/types";
 import { Button, Fold, Ghosts, Keys, Problem } from "../ui/controls";
@@ -379,7 +379,7 @@ function EntryBody({ entry: e, models, onDelete, quiet }: { entry: HistoryEntry;
       clearTimeout(timer.current);
       timer.current = setTimeout(() => setCopied(false), 1600);
     } catch (error) {
-      toast({ text: errorMessage(error), tone: "problem" });
+      tell(error);
     }
   };
   const retry = async () => {
@@ -388,7 +388,7 @@ function EntryBody({ entry: e, models, onDelete, quiet }: { entry: HistoryEntry;
       const again = await api.retryHistory(e.id);
       toast(again.status === "ok" ? { text: `Done, ${plural(again.words, "word")}. Copy it from here.` } : { text: again.error || "It did not work this time either.", tone: "problem" });
     } catch (error) {
-      toast({ text: errorMessage(error), tone: "problem" });
+      tell(error);
     } finally {
       setBusy(false);
     }

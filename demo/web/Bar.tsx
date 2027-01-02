@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { clip, clockText, isLive, LINE, REST, sessionLook, STAGE, type Live, type Size } from "../../src/bar/layout";
+import { useCalm } from "../../src/lib/calm";
 import { VoiceLine } from "../../src/lib/voice";
 import type { SessionState } from "../../src/lib/types";
 import { CheckIcon, CloseIcon, MicIcon, StopIcon } from "../../src/ui/Icons";
@@ -186,18 +187,6 @@ function useLast(text: string): string {
   const last = useRef(text);
   if (text) last.current = text;
   return last.current;
-}
-
-function useCalm(): boolean {
-  const query = "(prefers-reduced-motion: reduce)";
-  const [calm, setCalm] = useState(() => window.matchMedia(query).matches);
-  useEffect(() => {
-    const media = window.matchMedia(query);
-    const read = () => setCalm(media.matches);
-    media.addEventListener("change", read);
-    return () => media.removeEventListener("change", read);
-  }, []);
-  return calm;
 }
 
 function useClock(startedAt: number): string {

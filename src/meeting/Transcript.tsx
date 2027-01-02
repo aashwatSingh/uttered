@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { api, errorMessage } from "../lib/api";
 import { clockTime, plural } from "../lib/format";
-import { toast } from "../lib/toast";
+import { tell, toast } from "../lib/toast";
 import { deleteWithUndo, useHidden } from "../lib/undo";
 import type { Line, Meeting, Side } from "../lib/types";
 import { Button, Ghosts, Problem } from "../ui/controls";
@@ -91,7 +91,7 @@ export function Transcript({ noteId, meeting, said, marked = null, able = false,
   const tools = useCallback(
     (line: Line) => (
       <div className="word-tools">
-        <Button small onClick={() => api.copyText(line.text).then(() => toast({ text: "Line copied." }), (error) => toast({ text: errorMessage(error), tone: "problem" }))}>
+        <Button small onClick={() => api.copyText(line.text).then(() => toast({ text: "Line copied." }), tell)}>
           Copy
         </Button>
         <Button

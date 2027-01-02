@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { api, errorMessage } from "../lib/api";
+import { api } from "../lib/api";
 import { useApp, type DownloadProgress } from "../lib/store";
 import { bytes, languageName } from "../lib/format";
 import { mismatch } from "../lib/language";
-import { toast } from "../lib/toast";
+import { tell } from "../lib/toast";
 import type { ModelInfo } from "../lib/types";
 import { Button, Ghosts, Problem, Progress } from "./controls";
 import { Confirm } from "./Dialog";
@@ -51,7 +51,7 @@ export function useModelActions() {
       setModels(await action());
       return true;
     } catch (error) {
-      toast({ text: errorMessage(error), tone: "problem" });
+      tell(error);
       reloadModels();
       return false;
     } finally {

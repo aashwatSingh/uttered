@@ -7,6 +7,7 @@
 import type { Api } from "./api";
 import { codeToPart, joinParts, parts } from "./keys";
 import { addressProblem, hostOf } from "./address";
+import { overlay } from "./overlay";
 import { mockClean } from "./mockClean";
 import { MEETING_FLAGS, MockMeetings } from "./mockMeeting";
 import {
@@ -122,15 +123,6 @@ const AFTER_INSERTING: NoticeCode[] = ["polishFailed", "micFallback"];
 const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 const fail = (code: string, message: string): AppError => ({ code, message });
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-
-function merge<T>(base: T, patch: DeepPartial<T>): T {
-  if (patch === null || typeof patch !== "object" || Array.isArray(patch) || base === null || typeof base !== "object") return patch as T;
-  const out = { ...base } as Record<string, unknown>;
-  for (const [key, value] of Object.entries(patch as object)) {
-    if (value !== undefined) out[key] = merge(out[key], value as never);
-  }
-  return out as T;
-}
 
 /** Syllables, vowels and breaths, so the bar has something to draw. */
 export function speech(): (t: number) => Level {
@@ -313,7 +305,7 @@ export class MockApi implements Api {
   updateSettings = (patch: DeepPartial<Settings>) =>
     this.write(() => {
       const before = this.settings.polish;
-      this.settings = merge(this.settings, patch);
+      this.settings = overlay(this.settings, patch);
       const after = this.settings.polish;
       // As the backend does: a key stays with its host, and polish starts again from off.
       if (after.provider !== before.provider || hostOf(after.baseUrl) !== hostOf(before.baseUrl)) {

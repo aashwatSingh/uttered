@@ -5,7 +5,7 @@ import { languageName, bytes } from "../lib/format";
 import { allLanguages } from "../lib/language";
 import { hrefFor, useRoute } from "../lib/route";
 import { addressProblem, hostOf, isLocal } from "../lib/address";
-import { toast } from "../lib/toast";
+import { tell, toast } from "../lib/toast";
 import { flushDeletes } from "../lib/undo";
 import type { CleanupLevel, HistoryKeep, Platform, PolishProvider, PolishTest, Settings, Theme } from "../lib/types";
 import { MeetingsSection } from "../meeting/MeetingsSection";
@@ -622,7 +622,7 @@ function Privacy() {
       toast({ text: "History cleared, with its recordings." });
       setAsking(null);
     } catch (error) {
-      toast({ text: errorMessage(error), tone: "problem" });
+      tell(error);
     } finally {
       setBusy(false);
     }
@@ -634,7 +634,7 @@ function Privacy() {
       const path = await api.exportData();
       if (path) toast({ text: `Saved to ${path}`, ms: 7000 });
     } catch (error) {
-      toast({ text: errorMessage(error), tone: "problem" });
+      tell(error);
     } finally {
       setExporting(false);
     }
@@ -730,7 +730,7 @@ function Updates() {
               href={info.url}
               onClick={(ev) => {
                 ev.preventDefault();
-                api.openExternal(info.url).catch((error) => toast({ text: errorMessage(error), tone: "problem" }));
+                api.openExternal(info.url).catch(tell);
               }}
             >
               See what is new
@@ -764,12 +764,12 @@ function About() {
   const { info, models } = useApp();
   const open = (url: string) => (ev: React.MouseEvent) => {
     ev.preventDefault();
-    api.openExternal(url).catch((error) => toast({ text: errorMessage(error), tone: "problem" }));
+    api.openExternal(url).catch(tell);
   };
   const copy = useCallback((text: string, what: string) => {
     api.copyText(text).then(
       () => toast({ text: `${what} copied.` }),
-      (error) => toast({ text: errorMessage(error), tone: "problem" }),
+      tell,
     );
   }, []);
   const disk = (models ?? []).filter((m) => m.state === "ready").reduce((sum, m) => sum + m.diskBytes, 0);

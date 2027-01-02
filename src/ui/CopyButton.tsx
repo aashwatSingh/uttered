@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { errorMessage } from "../lib/api";
-import { toast } from "../lib/toast";
+import { tell } from "../lib/toast";
 import { Button } from "./controls";
 
 /** Says "Copied" in its own place for a moment, without changing its size. */
@@ -15,7 +14,7 @@ export function CopyButton({ copy, look, children }: { copy: () => Promise<unkno
       clearTimeout(timer.current);
       timer.current = setTimeout(() => setDone(false), 2200);
     } catch (error) {
-      toast({ text: errorMessage(error), tone: "problem" });
+      tell(error);
     }
   };
   return (

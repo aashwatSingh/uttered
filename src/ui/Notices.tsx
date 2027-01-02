@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
-import { api, errorMessage } from "../lib/api";
+import { api } from "../lib/api";
 import { useApp } from "../lib/store";
 import { bytes, languageName } from "../lib/format";
 import { mismatch } from "../lib/language";
 import { go } from "../lib/route";
-import { toast } from "../lib/toast";
+import { tell } from "../lib/toast";
 import { Button, Progress } from "./controls";
 import { CloseIcon } from "./Icons";
 
@@ -72,7 +72,7 @@ export function Notices() {
         key="update"
         action={
           <>
-            <Button small onClick={() => api.openExternal(update.url).catch((error) => toast({ text: errorMessage(error), tone: "problem" }))}>
+            <Button small onClick={() => api.openExternal(update.url).catch(tell)}>
               See what is new
             </Button>
             <button type="button" className="icon-btn" aria-label="Dismiss" onClick={dismissUpdate}>

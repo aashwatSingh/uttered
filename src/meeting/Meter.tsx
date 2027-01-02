@@ -1,22 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { api } from "../lib/api";
+import { useCalm } from "../lib/calm";
 import type { Side } from "../lib/types";
 import { SIDES } from "./words";
 
 const BARS = 26;
 const WIDTH = BARS * 4 - 2;
 const HEIGHT = 20;
-
-export function useCalm(): boolean {
-  const [calm, setCalm] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-  useEffect(() => {
-    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const read = () => setCalm(media.matches);
-    media.addEventListener("change", read);
-    return () => media.removeEventListener("change", read);
-  }, []);
-  return calm;
-}
 
 /**
  * The last few seconds of one side. It is drawn when a level arrives, ten times a second, and

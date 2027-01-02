@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { api, errorMessage } from "../lib/api";
+import { api } from "../lib/api";
 import { useApp, useDelayed } from "../lib/store";
 import { plural, wordCount } from "../lib/format";
 import { NoteSaver, noteName, type SaveState } from "../lib/noteSaver";
 import { go } from "../lib/route";
-import { toast } from "../lib/toast";
+import { tell } from "../lib/toast";
 import { deleteWithUndo } from "../lib/undo";
 import type { Meeting, Note } from "../lib/types";
 import { Button } from "../ui/controls";
@@ -113,7 +113,7 @@ export function Editor({ way, note, listed, onSaved, onMade, onRecord }: EditorP
       el.focus({ preventScroll: true });
       if (!listening) el.setSelectionRange(el.value.length, el.value.length);
     }
-    (listening ? api.finishSession() : api.startSession("handsFree")).catch((error) => toast({ text: errorMessage(error), tone: "problem" }));
+    (listening ? api.finishSession() : api.startSession("handsFree")).catch(tell);
   }, [listening]);
 
   const remove = () => {

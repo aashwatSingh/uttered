@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { api, errorMessage } from "../lib/api";
+import { useCalm } from "../lib/calm";
 import { plural } from "../lib/format";
 import { VoiceLine } from "../lib/voice";
 import type { Platform, SessionState, Settings } from "../lib/types";
@@ -310,18 +311,6 @@ function useLast(text: string): string {
   const last = useRef(text);
   if (text) last.current = text;
   return last.current;
-}
-
-function useCalm(): boolean {
-  const query = "(prefers-reduced-motion: reduce)";
-  const [calm, setCalm] = useState(() => window.matchMedia(query).matches);
-  useEffect(() => {
-    const media = window.matchMedia(query);
-    const read = () => setCalm(media.matches);
-    media.addEventListener("change", read);
-    return () => media.removeEventListener("change", read);
-  }, []);
-  return calm;
 }
 
 function useClock(startedAt: number, warn: boolean): string {

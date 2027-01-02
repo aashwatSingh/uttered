@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, errorMessage } from "./api";
+import { overlay } from "./overlay";
 import { toast } from "./toast";
 import type { AppInfo, DeepPartial, EventName, Events, ModelInfo, ModelProgress, Permissions, SessionState, Settings, UpdateInfo } from "./types";
 
@@ -7,16 +8,6 @@ export function useEvent<E extends EventName>(event: E, fn: (payload: Events[E])
   const latest = useRef(fn);
   latest.current = fn;
   useEffect(() => api.on(event, (payload) => latest.current(payload)), [event]);
-}
-
-/** Lays a partial change over a full object without touching the original. */
-export function overlay<T>(base: T, patch: DeepPartial<T>): T {
-  if (patch === null || typeof patch !== "object" || Array.isArray(patch) || base === null || typeof base !== "object") return patch as T;
-  const out = { ...base } as Record<string, unknown>;
-  for (const [key, value] of Object.entries(patch as object)) {
-    if (value !== undefined) out[key] = overlay(out[key], value as never);
-  }
-  return out as T;
 }
 
 export type Loaded<T> = { state: "loading" } | { state: "failed"; message: string } | { state: "ready"; value: T };

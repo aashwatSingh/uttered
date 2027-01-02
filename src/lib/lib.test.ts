@@ -6,7 +6,7 @@ import { appendPage, groupByDay, mergeHead, oneLine } from "./history";
 import { codeToPart, DEFAULT_SHORTCUTS, HOLD_CHOICES, joinParts, keyLabels, spokenShortcut } from "./keys";
 import { mockHistory } from "./mockData";
 import { go, parseRoute } from "./route";
-import { overlay } from "./store";
+import { overlay } from "./overlay";
 
 const joined = (list: { text: string }[]) => list.map((s) => s.text).join("");
 const changed = (list: { text: string; changed: boolean }[]) => list.filter((s) => s.changed).map((s) => s.text);

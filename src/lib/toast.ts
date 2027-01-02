@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { errorMessage } from "./api";
 
 export interface Toast {
   id: number;
@@ -26,6 +27,9 @@ export function toast(options: { text: string; tone?: Toast["tone"]; action?: To
   publish(list.filter((t) => t === item || t.action || over-- <= 0));
   return id;
 }
+
+/** Says why something did not work. */
+export const tell = (error: unknown): void => void toast({ text: errorMessage(error), tone: "problem" });
 
 export const closeToast = (id: number) => publish(toasts.filter((t) => t.id !== id));
 export const clearToasts = () => publish([]);
