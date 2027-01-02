@@ -58,6 +58,8 @@ struct Now {
     done: f32,
     /// The person has stopped it.
     stopped: bool,
+    /// The model is done with. What is left is to save what it wrote.
+    written: bool,
 }
 
 impl Now {
@@ -118,11 +120,12 @@ impl Scribe {
         }
     }
 
-    /// Runs `f` while nothing is being written, and stops what is. That comes
-    /// back to the queue.
+    /// Runs `f` while no model is at work, and stops the one that is. Its
+    /// meeting comes back to the queue. Notes that wait to be saved are not
+    /// waited for: on a full disk, deleting a model is what makes room.
     pub fn let_go<T>(&self, f: impl FnOnce() -> T) -> T {
         let mut i = self.inner.lock();
-        while let Some(now) = &i.now {
+        while let Some(now) = i.now.as_ref().filter(|n| !n.written) {
             now.cancel();
             self.changed.wait_for(&mut i, LOOK);
         }
@@ -222,7 +225,7 @@ fn write(core: &Arc<Core>, m: &Stored) -> bool {
         };
         return core.try_to_change(note, ready).is_ok();
     };
-    scribe.inner.lock().now = Some(Now { note: note.into(), pen: None, done: 0.0, stopped: false });
+    scribe.inner.lock().now = Some(Now { note: note.into(), pen: None, done: 0.0, stopped: false, written: false });
     // First of all it has to be saved that it begins. A model takes gigabytes
     // and is not started for nothing.
     let begun = core.try_to_change(note, |m| {
@@ -257,6 +260,9 @@ fn write(core: &Arc<Core>, m: &Stored) -> bool {
         }
     }
     let result = wait(core, &*pen);
+    if let Some(now) = &mut scribe.inner.lock().now {
+        now.written = true;
+    }
     let stopped = || scribe.inner.lock().now.as_ref().is_some_and(|n| n.stopped);
     let saved = loop {
         {

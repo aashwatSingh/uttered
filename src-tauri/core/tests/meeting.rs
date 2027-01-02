@@ -1510,3 +1510,18 @@ fn notes_wait_for_a_database_that_cannot_save() {
     until("saved", || s.core.get_meeting(&id).unwrap().unwrap().written.is_some());
     assert_eq!(desk.given.lock().len(), 1, "written once");
 }
+
+/// On a full disk deleting a writing model, which is gigabytes, makes room.
+#[test]
+fn a_writing_model_can_be_deleted_while_notes_wait_to_be_saved() {
+    let s = stage();
+    let desk = s.writes(20);
+    let id = s.short();
+    let db = refuse(&s, "UPDATE ON meetings");
+    until("finished writing", || desk.done.load(SeqCst) == 20);
+    let core = s.core.clone();
+    let deleting = std::thread::spawn(move || drop(core.delete_writer("writer-small")));
+    until("deleted", || deleting.is_finished());
+    db.execute_batch("DROP TRIGGER no").unwrap();
+    until("saved", || s.core.get_meeting(&id).unwrap().unwrap().written.is_some());
+}
