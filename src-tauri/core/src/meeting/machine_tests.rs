@@ -313,13 +313,11 @@ fn the_time_shown_is_that_of_the_first_reason() {
 }
 
 /// A call that runs before the recording starts counts too: nobody presses the
-/// button before the call.
+/// button before the call. The first question is asked as soon as it records.
 #[test]
 fn a_call_from_before_is_known() {
-    let mut r = Room::new();
+    let mut r = Room::recording(2);
     r.send(Event::OthersRecord(true));
-    r.send(Event::Start { note: "n".into(), max_hours: 2 });
-    r.send(Event::Opened);
     r.send(Event::OthersRecord(false));
     r.pass(CALL_GONE);
     assert_eq!(r.warning(), Some(W::CallOver));
@@ -583,4 +581,22 @@ fn any_order_of_events_closes_what_it_opened() {
         prop_assert_eq!(opened, closed);
         prop_assert!(!awake);
     });
+}
+
+/// Stop is often pressed while the call program is still open. The next
+/// recording, maybe in a room and without any call, knows nothing of that.
+#[test]
+fn the_last_meetings_call_is_not_this_ones() {
+    let mut r = Room::recording(2);
+    r.send(Event::OthersRecord(true));
+    r.pass(MINUTE);
+    r.send(Event::Stop);
+    r.send(Event::Closed);
+    r.fx.clear();
+    r.now.at = 0;
+    r.send(Event::Start { note: "m".into(), max_hours: 2 });
+    r.send(Event::Opened);
+    r.send(Event::OthersRecord(false));
+    r.pass(CALL_GONE + CALL_STOP);
+    assert!(r.warning().is_none() && r.ended().is_none(), "{:?}", r.ended());
 }
