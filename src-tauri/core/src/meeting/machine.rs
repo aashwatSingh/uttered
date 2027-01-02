@@ -177,7 +177,6 @@ pub struct Machine {
     phase: Phase,
     /// A dictation is being recorded, meeting or not.
     dictating: bool,
-    others: bool,
     finishing: Option<Rest>,
     awake: bool,
     shown: Option<MeetingState>,
@@ -388,8 +387,9 @@ impl Machine {
                     }
                 }
             }
+            // Only a running recording asks. What one has heard says nothing about
+            // the next one.
             Event::OthersRecord(on) => {
-                self.others = on;
                 if let Phase::Recording(run) = &mut self.phase {
                     run.other = match (on, run.other) {
                         // Back again: the question has answered itself.
@@ -441,7 +441,7 @@ impl Machine {
                 limit: u64::from(max_hours.clamp(1, 3)) * HOUR,
                 extended: false,
                 kept: 0,
-                other: if self.others { Other::Recording } else { Other::Unknown },
+                other: Other::Unknown,
                 free: None,
                 lost: [None; 2],
                 missing: Vec::new(),
