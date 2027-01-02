@@ -97,10 +97,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: node scripts/ci/run.mjs "cargo test uttered-core" cargo test -p uttered-core
 
-      - name: App compile check
-        if: ${{ !cancelled() }}
-        run: node scripts/ci/run.mjs "cargo check uttered" cargo check -p uttered --all-targets
-
       # If the test binary does not start on Windows, it lacks an application manifest (build.rs).
       - name: App unit tests
         if: ${{ !cancelled() }}
