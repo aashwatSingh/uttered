@@ -77,12 +77,9 @@ fn span(v: View, i: usize, cased: bool) -> Option<Span> {
         let len = if v.flows(i) && (unit_word(v.w(i + 1)) && !sign || matches!(v.w(i + 1), "million" | "billion" | "thousand")) { 2 } else { 1 };
         return Some(Span { kind: Kind::Number, from: i, core: 1, len });
     }
-    if let Some(m) = month(w) {
-        if !(matches!(w, "may" | "march") && cased && !v.0[i].first_upper()) {
-            let _ = m;
-            let day = if v.flows(i) { ordinal(v, i + 1).map(|o| o.len).or_else(|| cardinal(v, i + 1).filter(|c| c.val <= 31).map(|c| c.len)) } else { None };
-            return Some(Span { kind: Kind::Month, from: i, core: 1, len: 1 + day.unwrap_or(0) });
-        }
+    if month(w).is_some() && !(matches!(w, "may" | "march") && cased && !v.0[i].first_upper()) {
+        let day = if v.flows(i) { ordinal(v, i + 1).map(|o| o.len).or_else(|| cardinal(v, i + 1).filter(|c| c.val <= 31).map(|c| c.len)) } else { None };
+        return Some(Span { kind: Kind::Month, from: i, core: 1, len: 1 + day.unwrap_or(0) });
     }
     if let Some(n) = cardinal(v, i) {
         let mut core = n.len;
@@ -131,10 +128,6 @@ fn span(v: View, i: usize, cased: bool) -> Option<Span> {
 fn span_ending(v: View, j: usize, floor: usize, cased: bool) -> Option<Span> {
     let lo = floor.max(j.saturating_sub(4));
     (lo..=j).filter_map(|k| span(v, k, cased)).find(|s| s.from + s.len == j + 1)
-}
-
-fn agree(a: Kind, b: Kind) -> bool {
-    a == b
 }
 
 /// How sure we can be that a cue announces a correction.
@@ -309,7 +302,6 @@ fn command(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, n: usize, cased
     for t in &v.0[i..after] {
         doc.cut(t, Backtrack);
     }
-    let start_fresh = |next: usize| next;
     // The words before end in a full stop of their own: that whole sentence is what "that" means.
     let closed = out.last().is_some_and(Tok::ends_sentence);
     if closed {
@@ -335,7 +327,7 @@ fn command(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, n: usize, cased
             let k = k.min(out.len());
             drop_from(doc, out, k);
         }
-        return Some(start_fresh(after));
+        return Some(after);
     }
     let s = sentence_start(out);
     if !delete {
@@ -405,7 +397,10 @@ fn replace(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, n: usize, force
     // With a full stop in between, only a bare fragment is a correction: "At 2. Actually, 3."
     let fragment = !closed || (after..v.0.len()).take(6).any(|k| v.ends(k) && (v.0[k].ends_sentence() || k + 1 == v.0.len()));
     if fragment {
-        if let Some(next) = typed_checked(doc, out, v, i, after, force, cased, s, closed) {
+        if let Some(next) = typed(doc, out, v, i, after, force, cased, s) {
+            for t in &v.0[i..after] {
+                doc.cut(t, Backtrack);
+            }
             return Some(next);
         }
         // Across a full stop, or after a plain "no", only "the blue folder" for "the green folder".
@@ -435,21 +430,6 @@ fn replace(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, n: usize, force
         p.post.push_str(&mark);
     }
     None
-}
-
-#[allow(clippy::too_many_arguments)]
-fn typed_checked(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, after: usize, force: Force, cased: bool, s: usize, closed: bool) -> Option<usize> {
-    let before = out.len();
-    let cuts = doc.cuts.len();
-    let next = typed(doc, out, v, i, after, force, cased, s)?;
-    if closed {
-        // Undo is not possible here, so `typed` itself refuses anything but a whole fragment.
-        debug_assert!(out.len() <= before + 8 && doc.cuts.len() >= cuts);
-    }
-    for t in &v.0[i..after] {
-        doc.cut(t, Backtrack);
-    }
-    Some(next)
 }
 
 /// Same-kind replacement. Returns the next input token to read.
@@ -493,7 +473,7 @@ fn typed(doc: &mut Doc, out: &mut Vec<Tok>, v: View, i: usize, mut after: usize,
     let mut steps = 0;
     loop {
         if let Some(x) = span_ending(o, j, s, cased) {
-            if agree(x.kind, y.kind) {
+            if x.kind == y.kind {
                 old = Some(x);
                 break;
             }

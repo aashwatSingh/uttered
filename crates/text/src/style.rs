@@ -3,7 +3,6 @@
 use crate::lang::Lang;
 use crate::lexicon::*;
 use crate::token::*;
-use crate::EditKind::Style;
 use crate::Tone;
 
 pub struct Look {
@@ -222,5 +221,4 @@ fn finish(doc: &mut Doc, look: &Look) {
     if drop {
         t.post.clear();
     }
-    let _ = Style;
 }

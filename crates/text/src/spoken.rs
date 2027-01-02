@@ -116,7 +116,6 @@ fn is_noun(v: View, i: usize, n: usize, cmd: Cmd, active: bool) -> bool {
         }
         // Brackets and quotes are checked in pairs.
         Cmd::Open(_) | Cmd::Close(_) => false,
-        Cmd::Symbol("&") => i == 0 || i + n >= v.0.len() || names_it(prev),
         Cmd::Symbol(_) => i == 0 || i + n >= v.0.len() || names_it(prev),
         Cmd::Bullet => {
             let noun = det(prev) && !v.at_break(i)
@@ -413,13 +412,6 @@ pub fn apply(doc: &mut Doc, code: bool) {
                 e.flags |= SYM;
                 // "thumbs up emoji." needs no full stop of its own.
                 e.post.retain(|c| !matches!(c, '.' | ','));
-                if t.post.contains('.') {
-                    if let Some(p) = out.last_mut() {
-                        if !p.has(SYM) && p.post.is_empty() && !n_is_all(&out) {
-                            e.flags |= CUT;
-                        }
-                    }
-                }
                 out.push(e);
                 i += 1;
                 continue;
@@ -481,11 +473,6 @@ pub fn apply(doc: &mut Doc, code: bool) {
         i += used;
     }
     doc.tail = gap.unwrap_or(Gap::None);
-    if out.is_empty() && doc.tail.is_break() {
-        // Only "new line" was said.
-        doc.toks = out;
-        return;
-    }
     doc.toks = out;
 }
 
@@ -493,10 +480,6 @@ pub fn apply(doc: &mut Doc, code: bool) {
 fn joins(plan: &[Option<(Cmd, usize)>], toks: &[Tok], next: usize, out: &[Tok]) -> bool {
     let word = |t: &Tok| !t.has(SYM | ITEM | SNIP);
     out.last().is_some_and(|p| word(p) && p.post.is_empty()) && toks.get(next).is_some_and(|t| word(t) && t.pre.is_empty() && plan[next].is_none())
-}
-
-fn n_is_all(out: &[Tok]) -> bool {
-    out.is_empty()
 }
 
 /// Closing quotes or brackets stuck to a command word move to the word before it.

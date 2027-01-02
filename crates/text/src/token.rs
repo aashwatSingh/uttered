@@ -207,8 +207,6 @@ impl<'a> Doc<'a> {
                 gap = Gap::None;
             }
         }
-        // An abbreviation that ends the text or comes before a new sentence is left as it is:
-        // "3 p.m." needs no second full stop.
         Doc { raw, toks, cuts: Vec::new(), tail: Gap::None }
     }
 
@@ -270,9 +268,8 @@ impl<'a> Doc<'a> {
             edits.push((s, e, k, to.to_string()));
         };
         for t in &self.toks {
-            let gap = if out.is_empty() { t.gap.max(Gap::None) } else { t.gap };
             // A leading break only exists when it was asked for ("new line" as the first words).
-            let gap = if out.is_empty() && !gap.is_break() { Gap::None } else { brk(gap) };
+            let gap = if out.is_empty() && !t.gap.is_break() { Gap::None } else { brk(t.gap) };
             let raw_gap_has_break = self.raw.get(pos..t.start).is_some_and(|g| g.contains('\n'));
             let mut owed = if gap.is_break() && !raw_gap_has_break { gap.as_str() } else { "" };
             // Cuts before this token.
