@@ -1411,19 +1411,25 @@ fn a_command_let_go_at_once_ends_with_a_reason() {
     assert!(s.room.pasted.lock().is_empty());
 }
 
-/// Said alone it only presses Return. Where that cannot be done, the person's
-/// clipboard must not be emptied for it.
+/// Said alone it only presses Return. Where that cannot be done the bar says
+/// why, and the person's clipboard must not be emptied for it.
 #[test]
-fn press_enter_with_nowhere_to_press_it_leaves_the_clipboard_alone() {
-    let s = stage();
-    s.core.update_settings(&serde_json::json!({ "cleanup": { "pressEnterCommand": true } })).unwrap();
-    s.room.field.lock().kind = FieldKind::NotEditable;
-    s.talk(Slot::Hold, "press enter");
-    s.send(Event::Release(Slot::Hold));
-    until("over", || s.core.session().state() == SessionState::Idle && !s.history().is_empty());
-    assert!(s.room.copied.lock().is_empty(), "{:?}", s.room.copied.lock());
-    assert!(s.room.pasted.lock().is_empty() && *s.room.enters.lock() == 0);
-    assert!(!s.labels().iter().any(|l| l.starts_with("copied")), "{:?}", s.labels());
+fn press_enter_with_nowhere_to_press_it_says_why_and_leaves_the_clipboard_alone() {
+    for (kind, elevated, why) in [
+        (FieldKind::NotEditable, false, CopiedReason::NoTextField),
+        (FieldKind::Editable, true, CopiedReason::ElevatedWindow),
+    ] {
+        let s = stage();
+        s.core.update_settings(&serde_json::json!({ "cleanup": { "pressEnterCommand": true } })).unwrap();
+        s.room.field.lock().kind = kind;
+        s.room.front.lock().elevated = elevated;
+        s.talk(Slot::Hold, "press enter");
+        s.send(Event::Release(Slot::Hold));
+        let SessionState::Copied { text, reason, .. } = s.ended() else { panic!("{:?}", s.labels()) };
+        assert_eq!((text.as_str(), reason), ("", why));
+        assert!(s.room.copied.lock().is_empty(), "{:?}", s.room.copied.lock());
+        assert!(s.room.pasted.lock().is_empty() && *s.room.enters.lock() == 0);
+    }
 }
 
 /// Quitting while the microphone is being tried out must not put what it heard
