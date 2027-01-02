@@ -1,0 +1,56 @@
+ok    a folder nobody may write to is set up
+ok    the folder offered is C:\Users\runneradmin\AppData\Local\Uttered, was C:\Users\runneradmin\AppData\Local\Uttered
+ok    the space needed is shown and is between 30 and 80 MB: Space required: 51.2 MB
+ok    a drive that is not there: Install is greyed out
+ok    a folder that cannot be written to: Install is greyed out
+ok    and the page says why: You are not allowed to write to that folder. Choose one inside your user folder, or another drive.
+ok    a folder of one's own: Install is ready again
+ok    the button says Install
+ok    the last page has 'Start Uttered', ticked
+      Finish closed setup at try 1
+ok    after Finish, Uttered's window comes up in front, after 6.4 s (front is uttered)
+ok    installed in the folder chosen: C:\Users\runneradmin\AppData\Local\My Apps é\Uttered
+ok    nothing registered for all users
+ok    uttered.exe is there
+ok    uttered-writer.exe is beside it
+ok    Start menu entry
+ok    version info: Uttered 0.2.1
+ok    no runtime missing on a clean Windows
+ok    licences are installed with the app
+ok    --self-test from a folder with a space and an accent exits 0
+ok    an upgrade installs over the old copy unless asked not to
+ok    the folder chosen before is offered again: C:\Users\runneradmin\AppData\Local\My Apps é\Uttered
+      asked: OK Cancel Uttered is running.
+Click OK to close it.
+      Finish closed setup at try 1
+ok    uttered.exe still there
+ok    still one entry in Installed apps
+ok    the upgrade kept the folder
+ok    and the new version is registered
+ok    and the history is untouched
+ok    setup puts a removed uttered.exe back
+ok    silent upgrade over a running copy exits 0
+ok    silent upgrade keeps the folder
+ok    silent install into a folder that cannot be written to fails
+ok    and leaves the installed copy alone
+ok    install into another folder
+ok    it is there
+ok    the old copy is gone
+ok    the person's file in the old folder is still there
+ok    and back again
+ok    the other folder is gone
+ok    the app has written its data
+ok    our files are gone
+ok    only the person's own file is left: my notes.txt
+ok    entry removed from Installed apps
+ok    Start menu entry removed
+ok    no open-at-login entry left
+ok    no process left
+ok    history and models are kept when not asked to delete them
+ok    saved key kept when not asked to delete
+ok    install again
+ok    after an uninstall the usual folder is used again: C:\Users\runneradmin\AppData\Local\Uttered
+ok    ticked: install folder removed
+ok    ticked: C:\Users\runneradmin\AppData\Local\app.uttered.desktop removed
+ok    ticked: C:\Users\runneradmin\AppData\Roaming\app.uttered.desktop removed
+ok    ticked: saved key removed
