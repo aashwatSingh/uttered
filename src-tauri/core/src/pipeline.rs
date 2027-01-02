@@ -196,9 +196,9 @@ impl Ports for Pipeline {
                 core.records.with(id, |r| r.mode = Some(mode));
                 if mode == Mode::Command {
                     spawn("command check", move || {
+                        // The session throws the recording away, if there still is one:
+                        // the keys may have been let go meanwhile.
                         if let Some(notice) = core.command_problem() {
-                            core.mic.discard(id);
-                            core.records.0.lock().remove(&id);
                             core.session().send(Event::MicFailed { id, notice });
                         }
                     });
@@ -302,10 +302,7 @@ impl Core {
             // M3: said before recording, not after. The check may take a moment.
             let core = self.clone();
             spawn("command check", move || match core.command_problem() {
-                Some(notice) => {
-                    core.records.0.lock().remove(&id);
-                    core.session().send(Event::MicFailed { id, notice });
-                }
+                Some(notice) => core.session().send(Event::MicFailed { id, notice }),
                 // Not if the keys were let go meanwhile.
                 None => drop(core.records.with(id, |_| core.mic.start(id, tap))),
             });

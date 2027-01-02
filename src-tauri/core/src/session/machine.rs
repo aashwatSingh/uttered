@@ -388,8 +388,9 @@ impl Machine {
                 }
             }
             Event::MicFailed { id, notice } => {
+                // Only while it is recorded. Later the job says itself what is wrong.
                 if self.capture.as_ref().is_some_and(|c| c.id == id) {
-                    self.capture = None;
+                    self.throw_away(&mut fx);
                     self.spent = self.hold_down;
                     self.say(now, notice, &mut fx);
                 }

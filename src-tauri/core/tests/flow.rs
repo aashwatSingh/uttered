@@ -1352,3 +1352,53 @@ fn recordings_that_no_entry_names_go_after_two_weeks() {
     until("swept", || !audio.join("old.wav").exists());
     assert!(audio.join("recent.wav").exists());
 }
+
+/// An address on this computer that neither answers nor refuses, as a provider
+/// that is not running looks like for a moment on Windows.
+struct Deaf(std::net::TcpListener, #[allow(dead_code)] Vec<std::net::TcpStream>);
+
+fn deaf() -> Deaf {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        extern "C" {
+            fn listen(socket: std::ffi::c_int, backlog: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        // No queue to speak of, so that it is full at once.
+        assert_eq!(unsafe { listen(listener.as_raw_fd(), 0) }, 0);
+    }
+    let at = listener.local_addr().unwrap();
+    let mut held = vec![];
+    if cfg!(target_os = "linux") {
+        while let Ok(c) = std::net::TcpStream::connect_timeout(&at, Duration::from_millis(100)) {
+            held.push(c);
+            assert!(held.len() < 8, "the queue never fills");
+        }
+    }
+    Deaf(listener, held)
+}
+
+/// The keys of a command let go while Uttered still looks whether there is an
+/// AI provider. That once left the bar working for a minute and a half.
+#[test]
+fn a_command_let_go_at_once_ends_with_a_reason() {
+    let deaf = deaf();
+    let s = stage();
+    let url = format!("http://{}", deaf.0.local_addr().unwrap());
+    let polish = serde_json::json!({ "provider": "ollama", "baseUrl": url, "model": "m", "timeoutMs": 1000 });
+    s.core.update_settings(&serde_json::json!({ "polish": polish })).unwrap();
+    // Still transcribing when the answer about the provider is there.
+    s.slow.store(600, SeqCst);
+    *s.says.lock() = "make this shorter".into();
+    s.send(Event::Press(Slot::Hold));
+    s.wait("listening", |x| matches!(x, SessionState::Listening { .. }));
+    std::thread::sleep(Duration::from_millis(400));
+    s.send(Event::Press(Slot::Command));
+    std::thread::sleep(Duration::from_millis(10));
+    s.send(Event::Release(Slot::Command));
+    s.send(Event::Release(Slot::Hold));
+    let end = s.ended();
+    assert!(matches!(end, SessionState::Notice(_)), "{end:?}");
+    assert!(s.room.pasted.lock().is_empty());
+}

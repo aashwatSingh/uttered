@@ -800,11 +800,7 @@ impl Sim {
             }
         }
         if let Some(id) = self.mic {
-            if !self.m.capture.as_ref().is_some_and(|c| c.id == id) {
-                // Only a failed microphone ends a capture without an effect.
-                self.mic = None;
-                *self.ended.entry(id).or_default() += 1;
-            }
+            assert!(self.m.capture.as_ref().is_some_and(|c| c.id == id), "a capture ended without an effect");
         }
         assert_eq!(self.shown, self.m.visible());
         assert_eq!(self.keys_in_use, self.m.capture.as_ref().is_some_and(Capture::holds_keys));
