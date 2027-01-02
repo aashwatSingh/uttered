@@ -18,7 +18,7 @@ fn main() {
     if section == "all" {
         // Every section is a process of its own, with a limit: one stuck window loses one section.
         let me = std::env::current_exe().unwrap();
-        for s in ["form", "notepad", "explorer", "settings", "start", "apps", "edge-local", "edge-wiki", "edge-issues", "capture", "elevated"] {
+        for s in ["form", "dialog", "hang", "notepad", "explorer", "settings", "start", "apps", "edge-local", "edge-wiki", "edge-issues", "capture", "elevated"] {
             println!("\n===== {s} =====");
             let t = std::time::Instant::now();
             let mut child = std::process::Command::new(&me).args([s, &dir]).spawn().unwrap();

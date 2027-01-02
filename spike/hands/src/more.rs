@@ -233,6 +233,16 @@ impl Uia {
         self.find_all(h, &cond)
     }
 
+    unsafe fn pressable(&self, h: HWND) -> Result<Vec<Item>> {
+        let yes = |p| self.a.CreatePropertyCondition(p, &VARIANT::from(true));
+        let mut any = yes(UIA_IsInvokePatternAvailablePropertyId)?;
+        for (p, _) in &PATTERNS[1..5] {
+            any = self.a.CreateOrCondition(&any, &yes(*p)?)?;
+        }
+        let off = self.a.CreatePropertyCondition(UIA_IsOffscreenPropertyId, &VARIANT::from(false))?;
+        self.find_all(h, &self.a.CreateAndCondition(&any, &off)?)
+    }
+
     /// Walks the control view; cached asks for everything of a node in the same step.
     unsafe fn walk(&self, h: HWND, cached: bool, limit: Duration) -> Result<(Vec<Item>, bool)> {
         let w = self.a.ControlViewWalker()?;
@@ -258,7 +268,7 @@ impl Uia {
         println!("[{label}] title={}", short(&title(h)));
         println!("| window | way | first ms | warm median ms | nodes | pressable | on screen | unnamed on screen |");
         // The first row pays for whatever the window does when first asked.
-        for way in ["findall-onscreen", "findall-all", "walk-cached", "walk-plain"] {
+        for way in ["findall-onscreen", "findall-pressable-onscreen", "findall-all", "walk-cached", "walk-plain"] {
             let mut times = Vec::new();
             let mut c = Count::default();
             let mut note = "";
@@ -268,6 +278,7 @@ impl Uia {
                 let got = match way {
                     "findall-onscreen" => self.onscreen(h).map(|v| (v, true)),
                     "findall-all" => self.all(h).map(|v| (v, true)),
+                    "findall-pressable-onscreen" => self.pressable(h).map(|v| (v, true)),
                     "walk-cached" => self.walk(h, true, Duration::from_secs(12)),
                     _ => self.walk(h, false, Duration::from_secs(12)),
                 };
@@ -363,6 +374,7 @@ impl Uia {
         let _ = GetCursorPos(&mut after);
         let result = match r {
             Ok(()) => "ok".to_string(),
+            Err(e) if e.code().0 == 0 => "PATTERN NOT OFFERED".to_string(),
             Err(e) => format!("error {:08x} {}", e.code().0, e.message()),
         };
         let seen = if seen { format!("changed after {effect:.1} ms") } else { "NO CHANGE SEEN".into() };
@@ -381,7 +393,11 @@ unsafe fn act(el: &IUIAutomationElement, how: &str) -> Result<()> {
         ("Select", _) => pattern::<IUIAutomationSelectionItemPattern>(el, UIA_SelectionItemPatternId)?.Select(),
         ("Expand", _) => pattern::<IUIAutomationExpandCollapsePattern>(el, UIA_ExpandCollapsePatternId)?.Expand(),
         ("Value", v) => pattern::<IUIAutomationValuePattern>(el, UIA_ValuePatternId)?.SetValue(&BSTR::from(v)),
-        ("Scroll", _) => pattern::<IUIAutomationScrollPattern>(el, UIA_ScrollPatternId)?.Scroll(ScrollAmount_NoAmount, ScrollAmount_LargeIncrement),
+        ("Scroll", _) => {
+            let p = pattern::<IUIAutomationScrollPattern>(el, UIA_ScrollPatternId)?;
+            let down = p.CurrentVerticalScrollPercent()? < 50.0;
+            p.Scroll(ScrollAmount_NoAmount, if down { ScrollAmount_LargeIncrement } else { ScrollAmount_LargeDecrement })
+        }
         ("IntoView", _) => pattern::<IUIAutomationScrollItemPattern>(el, UIA_ScrollItemPatternId)?.ScrollIntoView(),
         ("Default", _) => pattern::<IUIAutomationLegacyIAccessiblePattern>(el, UIA_LegacyIAccessiblePatternId)?.DoDefaultAction(),
         _ => Ok(()),
@@ -436,6 +452,65 @@ unsafe fn key(vk: VIRTUAL_KEY) {
     }
 }
 
+/// A button that opens a modal dialog, pressed in three ways: does UI Automation still answer?
+unsafe fn dialog(u: &Uia, dir: &str) -> Result<()> {
+    for way in ["Invoke, waiting for it", "Invoke on a thread of its own", "SendInput click"] {
+        let (mut child, w) = powershell_form(dir)?;
+        let h = w.hwnd;
+        force(h);
+        sleep(300);
+        let open = u.find(h, None, "Open dialog")?;
+        let r = open.CurrentBoundingRectangle()?;
+        let t = Instant::now();
+        match way {
+            "Invoke, waiting for it" => {
+                let r = act(&open, "Invoke");
+                println!("| dialog | {way} | Invoke returned after {:.0} ms {:?} |", ms(t), r.map_err(|e| e.code()));
+            }
+            "Invoke on a thread of its own" => {
+                let dir_h = h.0 as isize;
+                std::thread::spawn(move || {
+                    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                    if let Ok(u) = Uia::new() {
+                        let _ = u.find(HWND(dir_h as _), None, "Open dialog").and_then(|e| act(&e, "Invoke"));
+                    }
+                });
+            }
+            _ => {
+                click_at((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+            }
+        }
+        let t = Instant::now();
+        match wait_window(8, |w| w.title == "hands dialog") {
+            Ok(d) => {
+                println!("| dialog | {way} | dialog window seen after {:.0} ms more |", ms(t));
+                sleep(300);
+                let t = Instant::now();
+                let n = u.onscreen(d.hwnd).map(|v| v.len());
+                println!("| dialog | {way} | read the dialog: {:?} nodes in {:.0} ms |", n.map_err(|e| e.code()), ms(t));
+                let t = Instant::now();
+                let n = u.onscreen(h).map(|v| v.len());
+                println!("| dialog | {way} | read the window behind: {:?} nodes in {:.0} ms |", n.map_err(|e| e.code()), ms(t));
+                u.press(d.hwnd, Some(UIA_ButtonControlTypeId), "OK", "Invoke", &|_| !windows_list().iter().any(|w| w.title == "hands dialog"));
+                if windows_list().iter().any(|w| w.title == "hands dialog") {
+                    force(d.hwnd);
+                    let t = Instant::now();
+                    key(VK_RETURN);
+                    while windows_list().iter().any(|w| w.title == "hands dialog") && ms(t) < 3000.0 {
+                        sleep(5);
+                    }
+                    println!("| dialog | {way} | Enter key closed it: {} after {:.0} ms |", !windows_list().iter().any(|w| w.title == "hands dialog"), ms(t));
+                }
+            }
+            Err(e) => println!("| dialog | {way} | no dialog: {e} |"),
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        sleep(500);
+    }
+    Ok(())
+}
+
 /// A click and a wheel turn at a place, the pointer put back afterwards.
 unsafe fn input_test(u: &Uia, h: HWND) {
     force(h);
@@ -470,7 +545,7 @@ unsafe fn input_test(u: &Uia, h: HWND) {
     }
     // Put back at once, the click still lands where it was aimed: "effect" counts only real changes.
     println!("| SendInput click | call {:.2} ms | changed {}/5, median {:.1} ms | pointer back {back}/5 |", median(&calls), effects.len(), median(&effects));
-    if let Some((x, y)) = place("Item 3") {
+    if let Some((x, y)) = place("Things") {
         let list = first_scrollable(u, h);
         let pos = || list.as_ref().and_then(|l| pattern::<IUIAutomationScrollPattern>(l, UIA_ScrollPatternId).ok()).and_then(|p| p.CurrentVerticalScrollPercent().ok()).unwrap_or(-1.0);
         let before = pos();
@@ -515,12 +590,19 @@ unsafe fn form(u: &Uia, dir: &str) -> Result<()> {
     u.press(h, Some(UIA_ComboBoxControlTypeId), "Colour", "Expand", &|e| {
         pattern::<IUIAutomationExpandCollapsePattern>(e, UIA_ExpandCollapsePatternId).and_then(|p| p.CurrentExpandCollapseState()).map(|s| s == ExpandCollapseState_Expanded).unwrap_or(false)
     });
+    u.press(h, None, "Colour", "Value=Green", &|e| pattern::<IUIAutomationValuePattern>(e, UIA_ValuePatternId).and_then(|p| p.CurrentValue()).map(|v| v == "Green").unwrap_or(false));
+    u.press(h, None, "Open", "Invoke", &|_| u.find(h, Some(UIA_ListItemControlTypeId), "Blue").is_ok());
     sleep(200);
     u.press(h, Some(UIA_ListItemControlTypeId), "Blue", "Select", &|e| {
         pattern::<IUIAutomationSelectionItemPattern>(e, UIA_SelectionItemPatternId).and_then(|p| p.CurrentIsSelected()).map(|b| b.as_bool()).unwrap_or(true)
     });
     u.press(h, None, "Search box", "Value=hello there", &titled(h, "typed hello there"));
     u.press(h, Some(UIA_ListItemControlTypeId), "Item 5", "Select", &titled(h, "list Item 5"));
+    sleep(300);
+    let five = u.find(h, None, "Item 5")?;
+    let sel = pattern::<IUIAutomationSelectionItemPattern>(&five, UIA_SelectionItemPatternId).and_then(|p| p.CurrentIsSelected()).map(|b| b.as_bool());
+    println!("| list | after Select said ok: IsSelected = {sel:?}, title '{}' |", title(h));
+    u.press(h, Some(UIA_ListItemControlTypeId), "Item 6", "Default", &titled(h, "list Item 6"));
     u.press(h, Some(UIA_ListItemControlTypeId), "Item 60", "IntoView", &|e| e.CurrentIsOffscreen().map(|b| !b.as_bool()).unwrap_or(false));
     scroll_test(u, h);
 
@@ -543,13 +625,15 @@ unsafe fn form(u: &Uia, dir: &str) -> Result<()> {
 
     input_test(u, h);
 
-    // A button that opens a modal dialog, then one that hangs the app.
-    let was = windows_list().len();
-    u.press(h, None, "Open dialog", "Invoke", &|_| windows_list().iter().any(|w| w.title == "hands dialog"));
-    println!("| dialog | windows {was} -> {} |", windows_list().len());
-    if let Ok(d) = wait_window(3, |w| w.title == "hands dialog") {
-        u.press(d.hwnd, Some(UIA_ButtonControlTypeId), "OK", "Invoke", &|_| !windows_list().iter().any(|w| w.title == "hands dialog"));
-    }
+    let _ = child.kill();
+    Ok(())
+}
+
+unsafe fn hang(u: &Uia, dir: &str) -> Result<()> {
+    let (mut child, w) = powershell_form(dir)?;
+    let h = w.hwnd;
+    force(h);
+    let press = u.find(h, None, "Press me")?;
     u.press(h, None, "Hang a while", "Invoke", &titled(h, "hanging"));
     for (label, which) in [("FindAll on a hung app", 0), ("press on a hung app", 1)] {
         let t = Instant::now();
@@ -581,7 +665,15 @@ unsafe fn notepad(u: &Uia, dir: &str) -> Result<()> {
         println!("| press | Notepad text | Value | call {:.1} ms {:?} | title '{}' |", ms(t), r.map_err(|e| e.code()), title(h));
     }
     u.press(h, Some(UIA_MenuItemControlTypeId), "Edit", "Expand", &|_| u.find(h, Some(UIA_MenuItemControlTypeId), "Select All").is_ok() || u.find(h, None, "Paste").is_ok());
-    u.press(h, Some(UIA_MenuItemControlTypeId), "Format", "Invoke", &|_| u.find(h, None, "Word Wrap").is_ok());
+    key(VK_ESCAPE);
+    sleep(300);
+    u.press(h, Some(UIA_MenuItemControlTypeId), "Format", "Expand", &|_| u.find(h, None, "Word Wrap").is_ok() || windows_list().len() > 0 && u.find(h, None, "Font...").is_ok());
+    let fonts = || windows_list().into_iter().find(|w| w.title == "Font");
+    u.press(h, Some(UIA_MenuItemControlTypeId), "Font...", "Invoke", &|_| fonts().is_some());
+    if let Some(d) = fonts() {
+        u.measure("Font dialog (Win32)", d.hwnd);
+        u.press(d.hwnd, Some(UIA_ButtonControlTypeId), "Cancel", "Invoke", &|_| fonts().is_none());
+    }
     Ok(())
 }
 
@@ -650,7 +742,7 @@ unsafe fn start_menu(u: &Uia) -> Result<()> {
     while GetForegroundWindow() == before && ms(t) < 5000.0 {
         sleep(5);
     }
-    println!("start menu foreground changed after {:.0} ms", ms(t));
+    println!("start menu foreground changed after {:.0} ms, to '{}'", ms(t), title(GetForegroundWindow()));
     sleep(2500);
     let h = GetForegroundWindow();
     u.measure("Start menu", h);
@@ -704,7 +796,7 @@ unsafe fn apps(u: &Uia, dir: &str) -> Result<()> {
         let t = Instant::now();
         let r = ShellExecuteW(None, None, &HSTRING::from(format!("shell:AppsFolder\\{}", app.1)), None, None, SW_SHOWNORMAL);
         let call = ms(t);
-        let w = wait_window(20, |w| w.class == class);
+        let w = wait_window(20, |w| w.class == class || w.title == want);
         println!("| start | {want} ({}) | call {call:.0} ms (code {}) | window after {} | foreground: {} |", app.1, r.0 as isize, w.as_ref().map(|_| format!("{:.0} ms", ms(t))).unwrap_or("never".into()), w.as_ref().map(|w| GetForegroundWindow() == w.hwnd).unwrap_or(false));
         if let Ok(w) = w {
             if want == "Character Map" {
@@ -797,12 +889,15 @@ unsafe fn edge(u: &Uia, url: &str, expect: &str, label: &str, local: bool) -> Re
     if local {
         u.press(h, Some(UIA_ButtonControlTypeId), "Press me", "Invoke", &titled(h, "pressed 1"));
         u.press(h, Some(UIA_ButtonControlTypeId), "Press me", "Invoke", &titled(h, "pressed 2"));
-        u.press(h, Some(UIA_CheckBoxControlTypeId), "Agree terms", "Toggle", &titled(h, "check true"));
+        u.press(h, Some(UIA_CheckBoxControlTypeId), "Agree terms", "Toggle", &|e| {
+            pattern::<IUIAutomationTogglePattern>(e, UIA_TogglePatternId).and_then(|p| p.CurrentToggleState()).map(|s| s == ToggleState_On).unwrap_or(false)
+        });
+        u.press(h, Some(UIA_ButtonControlTypeId), "Counter 0", "Invoke", &|_| u.find(h, None, "Counter 1").is_ok());
         u.press(h, Some(UIA_RadioButtonControlTypeId), "Choice B", "Select", &titled(h, "radio B"));
         u.press(h, Some(UIA_ComboBoxControlTypeId), "Colour", "Value=Green", &titled(h, "colour Green"));
         u.press(h, Some(UIA_ComboBoxControlTypeId), "Colour", "Expand", &|_| u.find(h, Some(UIA_ListItemControlTypeId), "Blue").is_ok());
         u.press(h, Some(UIA_ListItemControlTypeId), "Blue", "Select", &titled(h, "colour Blue"));
-        u.press(h, None, "More options", "Invoke", &titled(h, "details true"));
+        u.press(h, None, "More options", "Expand", &titled(h, "details true"));
         u.press(h, Some(UIA_EditControlTypeId), "Search box", "Value=hello there", &titled(h, "typed hello there"));
         u.press(h, Some(UIA_HyperlinkControlTypeId), "Link number 150", "IntoView", &|e| e.CurrentIsOffscreen().map(|b| !b.as_bool()).unwrap_or(false));
         scroll_test(u, h);
@@ -975,14 +1070,14 @@ unsafe fn elevated(u: &Uia, dir: &str) -> Result<()> {
     let (mut child, w) = powershell_form(dir)?;
     force(w.hwnd);
     sleep(500);
-    let code = as_medium(&format!("probe \"{dir}\" {}", w.hwnd.0 as isize));
+    let r = u.find(w.hwnd, None, "Press me")?.CurrentBoundingRectangle()?;
+    let code = as_medium(&format!("probe \"{dir}\" {} {} {}", w.hwnd.0 as isize, (r.left + r.right) / 2, (r.top + r.bottom) / 2));
     println!("probe ended: {:?}; form title now '{}'", code, title(w.hwnd));
-    let _ = u;
     let _ = child.kill();
     Ok(())
 }
 
-unsafe fn probe(u: &Uia, h: HWND) -> Result<()> {
+unsafe fn probe(u: &Uia, h: HWND, x: i32, y: i32) -> Result<()> {
     println!("probe integrity level: {:#x}; foreground is the elevated form: {}", integrity(), GetForegroundWindow() == h);
     let t = Instant::now();
     let v = u.all(h);
@@ -991,13 +1086,19 @@ unsafe fn probe(u: &Uia, h: HWND) -> Result<()> {
     u.press(h, None, "Press me", "Invoke", &titled(h, "pressed"));
     u.press(h, None, "Search box", "Value=from below", &titled(h, "typed from below"));
     u.press(h, None, "Agree terms", "Toggle", &titled(h, "check True"));
-    if let Ok(r) = u.find(h, None, "Press me").and_then(|e| e.CurrentBoundingRectangle()) {
-        let was = title(h);
-        let sent = click_at((r.left + r.right) / 2, (r.top + r.bottom) / 2);
-        let error = GetLastError();
-        sleep(700);
-        println!("| medium -> high | SendInput click | events accepted {sent}/2 (last error {}) | window changed: {} |", error.0, title(h) != was);
-    }
+    let was = title(h);
+    let sent = click_at(x, y);
+    let error = GetLastError();
+    sleep(700);
+    println!("| medium -> high | SendInput click | events accepted {sent}/2 (last error {}) | window changed: {} |", error.0, title(h) != was);
+    let mut p = POINT::default();
+    let _ = GetCursorPos(&mut p);
+    println!("| medium -> high | SetCursorPos put the pointer there: {} |", (p.x, p.y) == (x, y));
+    let was = title(h);
+    key(VK_SPACE);
+    sleep(700);
+    println!("| medium -> high | SendInput space key | window changed: {} |", title(h) != was);
+    println!("| medium -> high | SetForegroundWindow -> {} |", SetForegroundWindow(h).as_bool());
     let posted = PostMessageW(Some(h), WM_NULL, WPARAM(0), LPARAM(0));
     println!("| medium -> high | PostMessage -> {:?} |", posted.map_err(|e| e.code()));
     Ok(())
@@ -1018,7 +1119,9 @@ pub unsafe fn run(section: &str, dir: &str, args: &[String]) -> Result<()> {
         "edge-issues" => edge(&u, "https://github.com/microsoft/vscode/issues", "issues", "Edge-GitHub-issues", false),
         "capture" => capture(dir),
         "elevated" => elevated(&u, dir),
-        "probe" => probe(&u, HWND(args[2].parse::<isize>().unwrap_or(0) as _)),
+        "probe" => probe(&u, HWND(args[2].parse::<isize>().unwrap_or(0) as _), args[3].parse().unwrap_or(0), args[4].parse().unwrap_or(0)),
+        "dialog" => dialog(&u, dir),
+        "hang" => hang(&u, dir),
         _ => Ok(()),
     }
 }
