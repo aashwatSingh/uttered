@@ -10,15 +10,20 @@ on:
       - "crates/text/**"
       - "public/**"
       - "src/**"
+      - "package.json"
       - "package-lock.json"
+      - "tsconfig.json"
       - ".github/workflows/site.yml"
+  # Before a merge: the build, the type check and the engine tests, about a minute. The page
+  # tests take two more and run after it, with the publishing.
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: site
+  group: site-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -43,15 +48,19 @@ jobs:
       - name: Engine tests
         run: npx vitest run --config demo/tests/engine.vitest.config.ts
       - run: npx playwright install --with-deps chromium
+        if: github.event_name != 'pull_request'
       - name: Page tests
+        if: github.event_name != 'pull_request'
         run: node --test --test-reporter=spec demo/tests/page.spec.mjs
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: github.event_name != 'pull_request'
         with:
           path: demo/dist
 
   deploy:
     name: Publish
     needs: build
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
