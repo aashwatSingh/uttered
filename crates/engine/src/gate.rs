@@ -110,12 +110,11 @@ pub(crate) fn peak(pcm: &[f32]) -> f32 {
 /// Turns window verdicts into padded, merged stretches worth hearing. Empty when
 /// there is too little speech to be a word.
 fn spans_of(voiced: &[bool], loudness: &[f32]) -> Vec<Range<usize>> {
-    let mut voices: Vec<f32> =
-        voiced.iter().zip(loudness).filter(|(v, _)| **v).map(|(_, l)| *l).collect();
+    let mut voices = voices(voiced, loudness);
     if voices.len() < MIN_SPEECH {
         return Vec::new();
     }
-    let floor = upper_level(&mut voices) * KEEP_LOUDNESS;
+    let floor = keep_floor(&mut voices);
 
     let mut spans: Vec<Range<usize>> = Vec::new();
     for (i, _) in voiced.iter().zip(loudness).enumerate().filter(|(_, (v, l))| **v || **l > floor) {
@@ -129,6 +128,16 @@ fn spans_of(voiced: &[bool], loudness: &[f32]) -> Vec<Range<usize>> {
         span.end = (span.end + PAD_AFTER).min(voiced.len());
     }
     spans
+}
+
+/// The loudness of the windows with speech in them.
+fn voices(voiced: &[bool], loudness: &[f32]) -> Vec<f32> {
+    voiced.iter().zip(loudness).filter(|(v, _)| **v).map(|(_, l)| *l).collect()
+}
+
+/// Sound louder than this stays in, whatever the detector says.
+fn keep_floor(voices: &mut [f32]) -> f32 {
+    upper_level(voices) * KEEP_LOUDNESS
 }
 
 /// The loudness that the louder tenth of the windows reaches.
@@ -392,7 +401,15 @@ impl Chunker {
     /// True when nothing was said after the last reported pause, so its text
     /// is still right.
     pub fn is_unchanged_since_pause(&self) -> bool {
-        self.reported == Some(self.last) && self.first.is_some()
+        if self.first.is_none() || self.reported != Some(self.last) {
+            return false;
+        }
+        // The report was made when the pause was `PAUSE` long and held nothing
+        // after that. The detector misses words on bad lines, so sound loud
+        // enough to be kept counts too, unless it is as short as a click.
+        let since = (self.last + 1 + PAUSE).min(self.voiced.len());
+        let floor = keep_floor(&mut voices(&self.voiced, &self.loudness));
+        self.loudness[since..].iter().filter(|l| **l > floor).count() < MIN_SPEECH
     }
 }
 

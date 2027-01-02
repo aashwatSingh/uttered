@@ -20,7 +20,7 @@ pub(crate) fn hush(samples: usize) -> Vec<f32> {
     noise(samples, 0.001)
 }
 
-fn noise(samples: usize, loudness: f32) -> Vec<f32> {
+pub(crate) fn noise(samples: usize, loudness: f32) -> Vec<f32> {
     let mut x = 7u32;
     (0..samples)
         .map(|_| {
@@ -212,6 +212,23 @@ fn a_guess_too_costly_to_replace_is_not_used() {
     let text = live.finish().unwrap().text;
     let heard: Vec<usize> = log.lock().unwrap().iter().map(|(n, _)| *n).collect();
     assert!(*heard.last().unwrap() > 2 * speech().len() * 9 / 10, "text {text:?}, model was given {heard:?}");
+}
+
+/// The detector misses words on bad lines. They are loud, so they are kept, and
+/// a guess made before them must not stand for them. A click must not cost it.
+#[test]
+fn loud_sound_after_a_guess_is_not_left_out() {
+    let click: Vec<f32> = (0..SECOND / 100).map(|i| if i % 2 == 0 { 0.5 } else { -0.5 }).collect();
+    for (after, decoded) in [(noise(SECOND / 2, 0.3), 2), (click, 1)] {
+        let (transcriber, log) = pretend(|_| {});
+        let live = transcriber.begin(Hints::default());
+        feed(&live, &speech());
+        feed(&live, &hush(SECOND * 4 / 10));
+        feed(&live, &after);
+        live.finish().unwrap();
+        let log = log.lock().unwrap();
+        assert_eq!(log.len(), decoded, "{log:?}");
+    }
 }
 
 #[test]
