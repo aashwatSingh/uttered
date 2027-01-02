@@ -169,7 +169,6 @@ impl Desktop for WindowsDesktop {
             Some(FrontApp {
                 id: exe.strip_suffix(".exe").unwrap_or(&exe).to_string(),
                 title: String::from_utf16_lossy(&title[..n]),
-                pid,
                 window: window.0 as usize,
                 console: class == "ConsoleWindowClass",
                 elevated: is_above_us(window),

@@ -82,7 +82,6 @@ pub enum Outcome {
     /// Saved to history only, because the screen was locked or asleep, or
     /// there is no text to show.
     Kept,
-    Failed(Notice),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -784,7 +783,6 @@ impl Machine {
                 }
             }
             Outcome::Copied(copy) => self.show_banner(now, copied(copy), None, fx),
-            Outcome::Failed(notice) => self.say(now, notice, fx),
         }
         for notice in after {
             self.queue_after(notice);

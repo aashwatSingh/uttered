@@ -11,7 +11,6 @@ pub struct FrontApp {
     /// Lower case program name (`winword`, `chrome`) or window class.
     pub id: String,
     pub title: String,
-    pub pid: u32,
     /// Handle of its window, for comparing.
     pub window: usize,
     /// Runs as administrator while Uttered does not: Windows blocks our keys.

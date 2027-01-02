@@ -85,7 +85,6 @@ impl X11Desktop {
         Ok(Some(FrontApp {
             id: String::from_utf8_lossy(class).to_lowercase(),
             title: String::from_utf8_lossy(&self.property(window, "_NET_WM_NAME")?).into_owned(),
-            pid: number(self.property(window, "_NET_WM_PID")?),
             window: window as usize,
             elevated: false,
             console: false,
