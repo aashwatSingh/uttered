@@ -19,6 +19,8 @@ const TOO_SHORT: usize = SAMPLE_RATE as usize / 4;
 /// Longest guess worth making. A longer one could still be running when the key
 /// goes up, and would then cost time instead of saving it.
 const MAX_GUESS: Duration = Duration::from_millis(900);
+/// Microseconds for a second of sound: guesses of up to six seconds.
+const UNKNOWN_PACE: f64 = 150_000.0;
 
 /// A loaded model plus speech detection, ready to use from any thread. Clones
 /// share the same model. Requests run one after another.
@@ -192,9 +194,13 @@ impl Shared {
         self.submit(piece.audio, max_words, session)
     }
 
-    /// How long a clip will take, or zero when nothing was measured yet.
+    /// How long a clip will take. Until the first one was measured, that of a
+    /// computer on the slow side: after a start a long guess is a gamble.
     fn estimate(&self, samples: usize) -> Duration {
-        let micros = self.pace.load(Ordering::Relaxed) as f64;
+        let micros = match self.pace.load(Ordering::Relaxed) {
+            0 => UNKNOWN_PACE,
+            known => known as f64,
+        };
         Duration::from_secs_f64(samples as f64 / f64::from(SAMPLE_RATE) * micros / 1e6)
     }
 }

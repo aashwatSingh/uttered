@@ -317,17 +317,21 @@ fn login_change(before: Option<bool>, wanted: bool, registered: bool) -> Option<
     (asked && (wanted || registered) || before.is_none() && wanted != registered).then_some(wanted)
 }
 
-/// Whether the list of programs that open at sign-in has this copy, switched on or not.
+/// Whether the lists of programs that open at sign-in have Uttered, switched on or not. The
+/// one for everybody has it if it was switched on by an administrator. `wanted`: then an entry
+/// counts only if it is for this copy, or it has to be written again after a new installation
+/// in another folder. To get rid of it any entry counts.
 #[cfg(windows)]
-fn opens_at_login(app: &AppHandle) -> bool {
-    let list = windows_registry::CURRENT_USER.open(r"Software\Microsoft\Windows\CurrentVersion\Run");
-    let entry = list.and_then(|l| l.get_string(&app.package_info().name)).unwrap_or_default();
-    // Another folder after a new installation: then it has to be written again.
+fn opens_at_login(app: &AppHandle, wanted: bool) -> bool {
+    use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
     let here = std::env::current_exe().map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default();
-    !here.is_empty() && entry.to_lowercase().contains(&here)
+    [CURRENT_USER, LOCAL_MACHINE].iter().any(|root| {
+        let entry = root.open(r"Software\Microsoft\Windows\CurrentVersion\Run").and_then(|l| l.get_string(&app.package_info().name));
+        entry.is_ok_and(|e| !wanted || !here.is_empty() && e.to_lowercase().contains(&here))
+    })
 }
 #[cfg(not(windows))]
-fn opens_at_login(app: &AppHandle) -> bool {
+fn opens_at_login(app: &AppHandle, _wanted: bool) -> bool {
     app.autolaunch().is_enabled().unwrap_or(false)
 }
 
@@ -343,7 +347,7 @@ pub(crate) fn follow_settings(shell: &Arc<Shell>, s: &Settings) {
     if !TEST_BUILD {
         let before = shell.login.lock().replace(s.launch_at_login);
         let login = shell.app.autolaunch();
-        let result = match login_change(before, s.launch_at_login, opens_at_login(&shell.app)) {
+        let result = match login_change(before, s.launch_at_login, opens_at_login(&shell.app, s.launch_at_login)) {
             Some(true) => login.enable(),
             Some(false) => login.disable(),
             None => Ok(()),

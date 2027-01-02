@@ -69,6 +69,8 @@ struct Record {
     after: Vec<Notice>,
     /// The history entry owns the audio file, or recovery will find it.
     audio_kept: bool,
+    /// The text went nowhere but to history, because the screen was locked.
+    only_saved: bool,
     /// The recorder was told to stop and is still closing the file.
     closing: bool,
     /// Cancelled before the file was closed. It goes to history then.
@@ -128,6 +130,13 @@ pub struct Records(Mutex<HashMap<u64, Record>>);
 impl Records {
     fn with<T>(&self, id: u64, f: impl FnOnce(&mut Record) -> T) -> Option<T> {
         self.0.lock().get_mut(&id).map(f)
+    }
+
+    /// A session still needs this recording.
+    pub(crate) fn needs(&self, path: &Path) -> bool {
+        // It has another name while it is made, and the note has the same for both.
+        let is = |p: &PathBuf| mic::private_note(p).file_name() == mic::private_note(path).file_name();
+        self.0.lock().values().any(|r| r.file.as_ref().is_some_and(is) || r.clip.as_ref().and_then(|c| c.path.as_ref()).is_some_and(is))
     }
 }
 
@@ -743,6 +752,11 @@ impl Core {
                 if how == Delivery::Keep { Outcome::Kept } else { password_field() }
             }
             Delivery::Keep => {
+                self.records.with(id, |r| {
+                    r.only_saved = true;
+                    // It says that the text was inserted, and it was not.
+                    r.after.retain(|n| n.code != NoticeCode::PolishFailed);
+                });
                 self.save(id, Status::Ok, None, None);
                 self.count(&composed, ms);
                 Outcome::Kept
@@ -978,11 +992,14 @@ impl Core {
                 entry.id
             }
             Err(_) => {
-                // What could not be saved is not deleted: the sound stays where
+                // Words that are nowhere else are not deleted: the sound stays where
                 // recovery finds it at the next start, whatever the settings say.
-                self.records.with(id, |r| r.audio_kept = sound.is_some());
+                let kept = self.records.with(id, |r| {
+                    r.audio_kept = sound.is_some() && (status != Status::Ok || r.only_saved);
+                    r.audio_kept
+                });
                 let mut message = String::from("This one could not be saved to History. Check that the disk is not full.");
-                if sound.is_some() {
+                if kept == Some(true) {
                     message.push_str(" The recording is kept and will be in History when Uttered next starts.");
                 }
                 let notice = Notice::new(NoticeCode::Internal, message);

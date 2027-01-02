@@ -403,12 +403,25 @@ impl Core {
     }
 
     /// Deletes recordings in the history folder that no entry names.
-    pub fn sweep(&self, age: std::time::Duration) {
+    fn sweep(&self, age: std::time::Duration) {
         let Some(store) = self.store() else { return };
         for path in store.unnamed_audio(&self.paths.audio, age).unwrap_or_default() {
             log::info!("history: deleting a recording without an entry");
             let _ = std::fs::remove_file(path);
         }
+    }
+
+    /// Everything goes, also the sound of what could not be saved and waits for
+    /// the next start. Only what is being worked on stays.
+    pub fn clear_history(&self) -> Result<()> {
+        let store = self.store_or_error()?;
+        store.clear_history()?;
+        self.sweep(std::time::Duration::ZERO);
+        let waiting = store.unnamed_audio(&self.paths.recordings, std::time::Duration::ZERO).unwrap_or_default();
+        for path in waiting.iter().filter(|p| !self.records.needs(p)) {
+            crate::mic::erase(path);
+        }
+        Ok(())
     }
 
     /// The provider as it is now, not as it was when the recording began. The

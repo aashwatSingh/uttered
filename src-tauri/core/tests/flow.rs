@@ -1562,3 +1562,33 @@ fn what_cannot_be_saved_behind_a_locked_screen_is_kept_and_told() {
     let history = next.history();
     assert!(history.len() == 1 && history[0].has_audio, "{history:?}");
 }
+
+/// The words were typed, so the sound is not their only copy, and somebody who
+/// does not keep recordings finds none.
+#[test]
+fn sound_of_words_that_were_typed_goes_even_when_history_cannot_be_written() {
+    let s = stage();
+    s.core.update_settings(&serde_json::json!({ "history": { "keepAudio": false } })).unwrap();
+    let other = rusqlite::Connection::open(s.dir.path().join("uttered.db")).unwrap();
+    other.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    s.talk(Slot::Hold, "these words were typed all right");
+    s.send(Event::Release(Slot::Hold));
+    let told = s.wait("told", |x| matches!(x, SessionState::Notice(_)));
+    drop(other);
+    assert!(matches!(&told, SessionState::Notice(n) if n.message.contains("could not be saved") && !n.message.contains("is kept")), "{told:?}");
+    assert!(s.sounds().is_empty(), "{:?}", s.sounds());
+}
+
+/// "Clear history" means all of it.
+#[test]
+fn clearing_history_takes_the_sound_that_waits_for_the_next_start() {
+    let s = stage();
+    let left = s.dir.path().join("recordings/left.wav");
+    std::fs::copy(speech(), &left).unwrap();
+    s.talk(Slot::Hold, "this is still being said");
+    s.core.clear_history().unwrap();
+    assert!(!left.exists());
+    s.send(Event::Release(Slot::Hold));
+    until("saved", || s.history().len() == 1);
+    assert_eq!(s.history()[0].text.to_lowercase().trim_end_matches('.'), "this is still being said");
+}

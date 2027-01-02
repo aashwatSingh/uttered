@@ -34,6 +34,10 @@ export function Dialog({ title, onClose, children, wide }: DialogProps) {
       className="dialog"
       data-wide={wide || undefined}
       aria-labelledby={heading}
+      onKeyDown={(ev) => {
+        // The key that opened it is still down. It must not answer as well.
+        if (ev.repeat && ev.key === "Enter" && ev.target instanceof HTMLButtonElement) ev.preventDefault();
+      }}
       onCancel={(ev) => {
         ev.preventDefault();
         close.current();

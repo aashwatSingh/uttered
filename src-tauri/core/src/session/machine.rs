@@ -41,6 +41,8 @@ const SHOW_COPIED: u64 = 8_000;
 const SHOW_CANCELLED: u64 = 4_000;
 const SHOW_NOTICE: u64 = 5_000;
 const SHOW_BUSY: u64 = 1_500;
+/// Somebody who looks at the screen has read a message after this long.
+const SEEN: u64 = 2_000;
 
 /// Names one attempt at one session. Undo makes a second attempt, so a late
 /// answer from the first can be told apart and ignored.
@@ -281,6 +283,8 @@ pub struct Machine {
     /// Those of [`Event::Say`]. Unlike the others they are not dropped when a
     /// session starts: each waits for its turn and a quiet moment.
     said: VecDeque<Notice>,
+    /// The one of those that was shown last.
+    saying: Option<Notice>,
     /// Nobody is at the screen, so there is no use in saying anything.
     away: bool,
     /// `busy` is shown on top of a running job for a moment.
@@ -558,7 +562,13 @@ impl Machine {
             self.spent = self.hold_down;
             return;
         }
-        // F8: a new session replaces any old message.
+        // F8: a new session replaces any old message. One that has to be seen and
+        // was hardly there, as at the start while the windows open, comes again.
+        if let Some(Banner { state: state @ SessionState::Notice(n), until, .. }) = &self.banner {
+            if self.saying.as_ref() == Some(n) && until.saturating_sub(now.ms) + SEEN > show_for(state) {
+                self.said.push_front(n.clone());
+            }
+        }
         self.drop_banner(fx);
         self.after.clear();
         self.busy_until = None;
@@ -897,7 +907,10 @@ impl Machine {
 
     fn next_banner(&mut self, now: Now) {
         let quiet = !self.away && self.capture.is_none() && self.jobs.is_empty();
-        let said = || quiet.then(|| self.said.pop_front()).flatten();
+        let said = || {
+            self.saying = quiet.then(|| self.said.pop_front()).flatten();
+            self.saying.clone()
+        };
         self.banner = self.after.pop_front().or_else(said).map(|n| {
             let state = SessionState::Notice(n);
             Banner { until: now.ms + show_for(&state), state, undo: None }

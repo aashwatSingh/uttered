@@ -429,15 +429,23 @@ test("a language the model cannot do is said at once, with the model that can", 
 test("pages slide the way the bar reads, one at a time, and the mark goes along", async ({ page }) => {
   await open(page, "/#/home");
   const mark = () => page.locator(".nav .glide").evaluate((el) => Math.round(el.getBoundingClientRect().left - document.querySelector(".nav [aria-current]")!.getBoundingClientRect().left));
-  await page.getByRole("link", { name: "Styles" }).click();
   const [old, next] = [page.locator(".page[data-slide=out]"), page.locator(".page[data-slide=in]")];
-  const boxes = await page.evaluate(() => {
-    const at = (name: string) => document.querySelector(`.page[data-slide=${name}]`)!.getBoundingClientRect();
-    return { out: at("out").right, in: at("in").left, wide: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+  // Both are there for half a second only, so the page itself looks, and before the click.
+  const slide = page.evaluate(async () => {
+    for (;;) {
+      const [out, into] = ["out", "in"].map((name) => document.querySelector<HTMLElement>(`.page[data-slide=${name}]`));
+      if (out && into) {
+        const wide = document.documentElement.scrollWidth > document.documentElement.clientWidth;
+        return { out: out.getBoundingClientRect().right, in: into.getBoundingClientRect().left, wide, inert: out.inert };
+      }
+      await new Promise(requestAnimationFrame);
+    }
   });
+  await page.getByRole("link", { name: "Styles" }).click();
+  const boxes = await slide;
   expect(boxes.out, "side by side, never on top of each other").toBeLessThanOrEqual(boxes.in + 1);
   expect(boxes.wide, "no scrollbar flashes up").toBe(false);
-  await expect(old).toHaveAttribute("inert", "");
+  expect(boxes.inert, "nobody can click into the one that leaves").toBe(true);
   await expect(old).toHaveCount(0);
   await expect(next).toHaveCSS("--way", "1");
   await expect.poll(mark).toBe(0);

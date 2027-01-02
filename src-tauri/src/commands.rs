@@ -190,8 +190,7 @@ pub fn delete_history(app: App<'_>, ids: Vec<String>) -> Result<()> {
 
 #[tauri::command(async)]
 pub fn clear_history(app: App<'_>) -> Result<()> {
-    app.core.store_or_error()?.clear_history()?;
-    app.core.sweep(std::time::Duration::ZERO);
+    app.core.clear_history()?;
     app.emit("historyChanged", ());
     Ok(())
 }

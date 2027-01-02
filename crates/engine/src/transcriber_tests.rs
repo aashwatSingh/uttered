@@ -337,3 +337,21 @@ fn broken_files_are_errors() {
     let missing = transcriber.transcribe_file("/no/such/file.wav", &Hints::default());
     assert_eq!(kind(missing), ErrorKind::Io);
 }
+
+/// Right after a start nobody knows how fast this computer is, so a long guess
+/// is not made: it could still be running when the key goes up.
+#[test]
+fn before_anything_was_measured_only_short_guesses_are_made() {
+    // A stretch of it without a pause, which would be guessed at and measured.
+    let words = &speech()[SECOND / 2..SECOND * 5 / 4];
+    for (times, guessed) in [(4, true), (14, false)] {
+        let (transcriber, log) = pretend(|_| {});
+        let live = transcriber.begin(Hints::default());
+        (0..times).for_each(|_| feed(&live, words));
+        feed(&live, &hush(SECOND * 4 / 10));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(!log.lock().unwrap().is_empty(), guessed, "{times}: {:?}", log.lock().unwrap());
+        live.finish().unwrap();
+        assert_eq!(log.lock().unwrap().len(), 1, "read once and as a whole");
+    }
+}

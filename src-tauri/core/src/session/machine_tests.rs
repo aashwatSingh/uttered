@@ -513,11 +513,16 @@ fn notices_are_shown_one_after_the_other_and_a_dictation_does_not_swallow_them()
     assert_eq!(message(&w), "one");
     w.wait(5_000);
     assert_eq!(message(&w), "two");
-    w.hold_and_talk(1, 1_000);
-    w.finish_work(1);
-    w.insert(1);
-    w.wait(1_200);
-    assert_eq!(message(&w), "three");
+    // It was only just there, so it comes again. Read, it does not.
+    for (shown, next) in [(0, "two"), (3_000, "three")] {
+        w.wait(shown);
+        let id = w.m.last_id + 1;
+        w.hold_and_talk(id, 1_000);
+        w.finish_work(id);
+        w.insert(id);
+        w.wait(1_200);
+        assert_eq!(message(&w), next);
+    }
     w.wait(5_000);
     assert!(w.m.is_idle(), "each once: {}", w.kind());
 }

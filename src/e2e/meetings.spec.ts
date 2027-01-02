@@ -252,3 +252,18 @@ test("with reduced motion nothing of a recording moves", async ({ page }) => {
   await page.waitForTimeout(600);
   expect(await page.evaluate(() => document.getAnimations().filter((a) => a.playState === "running").length)).toBe(0);
 });
+
+test("the key that opened the question about telling the others does not answer it too", async ({ page }) => {
+  await open(page, "/#/notes");
+  await page.getByRole("button", { name: "Record a meeting", exact: true }).focus();
+  const question = page.getByRole("dialog");
+  await page.keyboard.down("Enter");
+  await expect(question).toContainText("Before you record");
+  // Still down: the keyboard repeats it.
+  for (let i = 0; i < 3; i++) await page.keyboard.down("Enter");
+  await expect(question).toBeVisible();
+  await page.keyboard.up("Enter");
+  await page.keyboard.press("Enter");
+  await expect(question).toBeHidden();
+  await expect(page.getByRole("button", { name: "Stop", exact: true }).first()).toBeVisible();
+});
