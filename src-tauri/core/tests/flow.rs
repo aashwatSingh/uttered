@@ -1607,3 +1607,19 @@ fn sound_of_a_cancelled_dictation_goes_even_when_history_cannot_be_written() {
     until("gone", || s.sounds().is_empty());
     drop(other);
 }
+
+/// While a recording is closed, its file has its last name already and the
+/// session still knows it by the first one.
+#[test]
+fn clearing_history_leaves_the_recording_that_is_being_closed() {
+    let s = stage();
+    s.talk(Slot::Hold, "this is being closed");
+    let part = s.sounds().into_iter().find(|f| f.to_string_lossy().ends_with(".wav.part")).expect("it records");
+    let closed = part.with_extension("");
+    std::fs::copy(&part, &closed).unwrap();
+    s.core.clear_history().unwrap();
+    assert!(closed.exists() && part.exists(), "{:?}", s.sounds());
+    std::fs::remove_file(closed).unwrap();
+    s.send(Event::Release(Slot::Hold));
+    until("saved", || s.history().len() == 1 && s.history()[0].has_audio);
+}
