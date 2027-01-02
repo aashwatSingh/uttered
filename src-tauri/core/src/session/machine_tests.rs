@@ -503,6 +503,25 @@ fn a_lost_key_up_is_found_by_checking_the_keys() {
     assert_eq!(w.kind(), "transcribing Hold");
 }
 
+/// What is said at start, such as that History is paused, must all be seen.
+#[test]
+fn notices_are_shown_one_after_the_other_and_a_dictation_does_not_swallow_them() {
+    let mut w = World::new();
+    for text in ["one", "two", "two", "three"] {
+        w.send(Event::Say(Notice::new(NoticeCode::Internal, text)));
+    }
+    assert_eq!(message(&w), "one");
+    w.wait(5_000);
+    assert_eq!(message(&w), "two");
+    w.hold_and_talk(1, 1_000);
+    w.finish_work(1);
+    w.insert(1);
+    w.wait(1_200);
+    assert_eq!(message(&w), "three");
+    w.wait(5_000);
+    assert!(w.m.is_idle(), "each once: {}", w.kind());
+}
+
 #[test]
 fn locking_the_screen_saves_and_inserts_nothing() {
     let mut w = World::new();

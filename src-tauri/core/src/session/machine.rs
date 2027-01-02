@@ -277,6 +277,9 @@ pub struct Machine {
     banner: Option<Banner>,
     /// Notices that wait for the current banner to end.
     after: VecDeque<Notice>,
+    /// Those of [`Event::Say`]. Unlike the others they are not dropped when a
+    /// session starts: each waits for its turn and a quiet moment.
+    said: VecDeque<Notice>,
     /// `busy` is shown on top of a running job for a moment.
     busy_until: Option<u64>,
     hold_down: bool,
@@ -447,13 +450,7 @@ impl Machine {
                     }
                 }
             }
-            Event::Say(notice) => {
-                if self.capture.is_some() || !self.jobs.is_empty() {
-                    self.queue_after(notice);
-                } else {
-                    self.say(now, notice, &mut fx);
-                }
-            }
+            Event::Say(notice) => self.must_see(notice),
             Event::SayCopied(copy) => {
                 if self.capture.is_none() {
                     self.show_banner(now, copied(copy), None, &mut fx);
@@ -890,10 +887,19 @@ impl Machine {
     }
 
     fn next_banner(&mut self, now: Now) {
-        self.banner = self.after.pop_front().map(|n| {
+        let quiet = self.capture.is_none() && self.jobs.is_empty();
+        let said = || quiet.then(|| self.said.pop_front()).flatten();
+        self.banner = self.after.pop_front().or_else(said).map(|n| {
             let state = SessionState::Notice(n);
             Banner { until: now.ms + show_for(&state), state, undo: None }
         });
+    }
+
+    fn must_see(&mut self, notice: Notice) {
+        let shown = matches!(&self.banner, Some(Banner { state: SessionState::Notice(n), .. }) if *n == notice);
+        if !shown && !self.said.contains(&notice) {
+            self.said.push_back(notice);
+        }
     }
 
     fn queue_after(&mut self, notice: Notice) {

@@ -1522,7 +1522,8 @@ fn an_attempt_that_was_given_up_cannot_spoil_the_one_brought_back() {
     s.wait("cancelled", |x| matches!(x, SessionState::Cancelled { .. }));
     *s.says.lock() = "make this shorter".into();
     s.send(Event::Undo);
-    std::thread::sleep(Duration::from_millis(100));
+    // Transcribed again, before the next recording can take the words.
+    until("transcribed again", || s.says.lock().is_empty());
     s.send(Event::Press(Slot::Hold));
     until("asked again", || asked.load(SeqCst) == 2);
     // The first request runs out while the second answer waits for the keys.
