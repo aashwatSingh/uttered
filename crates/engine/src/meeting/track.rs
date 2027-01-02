@@ -104,6 +104,10 @@ pub struct TrackEnd {
     pub duration_ms: u64,
     /// Sound that was lost because the computer was too busy.
     pub missed: Duration,
+    /// The track did not end by itself: its file could not be written, or a
+    /// driver hangs. The file may hold more than was handed out in pieces, so
+    /// what is to be written down has to be cut from it again.
+    pub cut_short: bool,
 }
 
 const NEVER: u64 = u64::MAX;
@@ -203,7 +207,7 @@ impl Track {
             _ => self.shared.left_behind.store(true, SeqCst),
         }
         let duration = repair_recording(&self.file)?;
-        Ok(TrackEnd { duration_ms: duration.as_millis() as u64, missed: Duration::ZERO })
+        Ok(TrackEnd { duration_ms: duration.as_millis() as u64, missed: Duration::ZERO, cut_short: true })
     }
 }
 
@@ -382,7 +386,7 @@ impl Worker {
             }
             if let Some(reply) = reply {
                 let duration_ms = to_ms(self.line.base());
-                let _ = reply.send(TrackEnd { duration_ms, missed: self.missed });
+                let _ = reply.send(TrackEnd { duration_ms, missed: self.missed, cut_short: false });
                 return;
             }
         }

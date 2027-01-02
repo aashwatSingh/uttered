@@ -486,6 +486,42 @@ fn after_a_crash_the_rest_is_written_down() {
     until("without its sound", || !s.folder(&id).exists());
 }
 
+/// A disk that fills at once, or a drive that fails: the track ends without
+/// handing out what it wrote last, which is still in the file.
+#[test]
+#[cfg(target_os = "linux")]
+fn what_was_written_before_a_write_error_is_written_down() {
+    const CHILD: &str = "UTTERED_TEST_WRITE_FAILS";
+    const NAME: &str = "what_was_written_before_a_write_error_is_written_down";
+    /// No file of the process grows beyond so many seconds of sound. That is
+    /// more than the voice detector writes to a temporary file, 2.3 MB.
+    const FULL: u64 = 75;
+    if std::env::var_os(CHILD).is_some() {
+        extern "C" {
+            fn signal(signal: i32, handler: usize) -> usize;
+            fn setrlimit(resource: i32, limit: *const [u64; 2]) -> i32;
+        }
+        // "Them" talk without a pause from 70 s on, so nothing of it has been
+        // handed out when the disk is full.
+        let them = [2.0, 70.0, 73.0, 76.0, 79.0];
+        let s = stage_in(home(), 8.0, &[8.0], &them, 100.0);
+        let id = s.core.start_meeting(None).unwrap();
+        // SAFETY: both only take numbers. SIGXFSZ is ignored, then RLIMIT_FSIZE set.
+        unsafe {
+            signal(25, 1);
+            assert_eq!(setrlimit(1, &[44 + FULL * 32_000, u64::MAX]), 0);
+        }
+        let m = s.written(&id);
+        assert_eq!((m.status, m.ended), (MeetingStatus::Ready, Some(Ended::DiskFull)), "{m:?}");
+        let last = s.said(&id, LineSide::Them).iter().map(|l| l.end_ms).max().unwrap();
+        assert!(last + 1_500 > m.duration_ms, "recorded to {} ms, written down to {last} ms", m.duration_ms);
+        return;
+    }
+    let me = std::env::current_exe().unwrap();
+    let out = std::process::Command::new(me).args(["--exact", NAME]).env(CHILD, "1").output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+}
+
 /// N6: nobody knows what is in a file that cannot be opened.
 #[test]
 fn a_recording_that_cannot_be_opened_is_kept_for_the_next_start() {

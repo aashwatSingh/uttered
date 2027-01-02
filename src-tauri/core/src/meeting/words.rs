@@ -259,13 +259,13 @@ impl Words {
         self.change_job(note, |j| j.settled = settled);
     }
 
-    /// The recording is over and both files are closed. `cut_off`: they are
-    /// shorter now than what the tracks have handed out.
-    pub fn finish(&self, note: &str, ended: Ended, cut_off: bool) {
+    /// The recording is over and both files are closed. `read_again`: they do
+    /// not hold what the tracks have handed out, but less or more.
+    pub fn finish(&self, note: &str, ended: Ended, read_again: bool) {
         self.change_job(note, |j| {
             (j.live, j.ended) = (false, Some(ended));
             (j.total, j.done) = (j.waiting.iter().chain(&j.current).map(|(_, p)| length(p)).sum(), 0);
-            if cut_off || j.broken.is_some() {
+            if read_again || j.broken.is_some() {
                 j.plan_again();
             }
         });

@@ -111,13 +111,16 @@ impl Tracks {
         }
     }
 
-    /// Closes both files. Returns how long the longer one is.
-    fn close(self) -> u64 {
+    /// Closes both files. Returns how long the longer one is, and whether a
+    /// track ended without handing out all that it had written.
+    fn close(self) -> (u64, bool) {
         let (you, them) = std::thread::scope(|s| {
             let you = s.spawn(|| self.you.stop());
             (you.join().ok(), self.them.stop())
         });
-        let ends = [you, Some(them)].into_iter().flatten().filter_map(|end| match end {
+        let ends = [you, Some(them)];
+        let short = ends.iter().any(|end| !matches!(end, Some(Ok(end)) if !end.cut_short));
+        let ends = ends.into_iter().flatten().filter_map(|end| match end {
             Ok(end) => {
                 if end.missed > Duration::ZERO {
                     log::warn!("meeting: {} ms of sound were missed", end.missed.as_millis());
@@ -129,7 +132,7 @@ impl Tracks {
                 None
             }
         });
-        ends.max().unwrap_or(0)
+        (ends.max().unwrap_or(0), short)
     }
 }
 
@@ -395,7 +398,7 @@ impl Control {
         let (to, core) = (self.to.clone(), core.clone());
         self.aside(move || {
             let folder = tracks.folder.clone();
-            let length = tracks.close();
+            let (length, short) = tracks.close();
             // After a long sleep a moment from after waking may be in there.
             let cut = ended == Ended::Asleep && length > at;
             if cut {
@@ -409,7 +412,9 @@ impl Control {
                 m.duration_ms = duration as i64;
                 (m.ended, m.status, m.missing) = (Some(ended), MeetingStatus::Transcribing, merged(&m.missing, missing.clone()));
             });
-            core.meetings.words.finish(&note, ended, cut);
+            // Also after a write error in the last moment, when the recording had
+            // ended by Stop already.
+            core.meetings.words.finish(&note, ended, cut || short);
             core.meetings.send(Event::Finishing(core.meetings.words.rest()));
             let _ = to.send(Message::Closed);
         });

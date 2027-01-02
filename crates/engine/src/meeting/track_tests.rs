@@ -222,7 +222,9 @@ fn what_was_said_is_in_the_file_and_in_a_piece() {
     within(status.last_speech_ms.unwrap(), &(began.start() + 2_400..=began.end() + 3_200));
     let mut end = None;
     let stopped = during(&run.clock, || end = Some(run.track.stop().unwrap()));
-    let duration_ms = end.unwrap().duration_ms;
+    let end = end.unwrap();
+    assert!(!end.cut_short, "the last piece was handed out");
+    let duration_ms = end.duration_ms;
     within(duration_ms, &stopped);
     assert_eq!(WavFile::open(&run.path).unwrap().duration_ms(), duration_ms);
     let events = run.events.lock().unwrap();
@@ -441,7 +443,7 @@ fn a_driver_that_hangs_cannot_hold_up_the_end() {
     let asked = Instant::now();
     let end = run.track.stop().unwrap();
     assert!(asked.elapsed() < PATIENCE + Duration::from_secs(1));
-    assert!(end.duration_ms > 4_000, "{end:?}");
+    assert!(end.duration_ms > 4_000 && end.cut_short, "{end:?}");
     // It wakes up later and must not touch the file again.
     cut_off_recording(&run.path, 1_000).unwrap();
     bench.hangs.store(false, SeqCst);
