@@ -98,7 +98,7 @@ fn you_is_judged_when_them_is_far_enough() {
     assert_eq!(next(&w, &open("m", 2_000)), "judge m");
     w.push("m", Track::You, piece(3_000, 4_000));
     assert_eq!(next(&w, &open("m", 2_001)), "m You 3000");
-    w.done(&PieceTask { note: "m".into(), folder: "/m".into(), side: Track::You, piece: piece(3_000, 4_000), epoch: 0 });
+    w.done(&PieceTask { note: "m".into(), folder: "/m".into(), side: Track::You, piece: piece(3_000, 4_000), epoch: 0, live: true });
     w.finish("m", Ended::Stopped, false);
     assert_eq!(next(&w, &open("m", 1 << 40)), "judge m", "after the end everything is known, and it comes before the last word");
 }
@@ -178,12 +178,24 @@ fn what_broke_during_the_recording_is_tried_again_from_the_files() {
     w.done(&take(&w));
     w.push("m", Track::You, piece(10, 19));
     take(&w);
-    w.broken("m", lost());
+    w.broken("m", true, lost());
     w.push("m", Track::You, piece(20, 29));
     w.finish("m", Ended::Stopped, false);
     assert_eq!(next(&w, &nothing_open()), "cut m");
     w.planned("m", 1, Err(lost()));
     assert_eq!(next(&w, &nothing_open()), "failed m");
+}
+
+/// Stop may come while a piece is still being tried, and then it is the same.
+#[test]
+fn what_breaks_only_after_stop_is_tried_again_too() {
+    let w = words();
+    w.begin("m", Path::new("/m"));
+    w.push("m", Track::You, piece(0, 9));
+    let t = take(&w);
+    w.finish("m", Ended::Stopped, false);
+    w.broken("m", t.live, lost());
+    assert_eq!(next(&w, &nothing_open()), "cut m");
 }
 
 #[test]

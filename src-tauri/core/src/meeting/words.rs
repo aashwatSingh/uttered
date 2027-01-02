@@ -163,7 +163,7 @@ impl Job {
         match self.waiting.pop_front() {
             Some((side, piece)) => {
                 self.current = Some((side, piece.clone()));
-                Task::Piece(PieceTask { note, folder: self.folder.clone(), side, piece, epoch: self.epoch })
+                Task::Piece(PieceTask { note, folder: self.folder.clone(), side, piece, epoch: self.epoch, live: self.live })
             }
             None => Task::Complete { note },
         }
@@ -191,6 +191,8 @@ struct PieceTask {
     side: Track,
     piece: Piece,
     epoch: u32,
+    /// It was begun while the meeting was still being recorded.
+    live: bool,
 }
 
 #[derive(Default)]
@@ -451,8 +453,17 @@ impl Words {
         });
     }
 
-    fn broken(&self, note: &str, error: EngineError) {
-        self.change_job(note, |j| (j.current, j.broken) = (None, Some(error)));
+    /// The model failed. `recording`: what failed was begun while the meeting was
+    /// still being recorded.
+    fn broken(&self, note: &str, recording: bool, error: EngineError) {
+        self.change_job(note, |j| {
+            if recording && !j.live {
+                // Stop came meanwhile. After it, all is tried again (N15).
+                j.plan_again();
+            } else {
+                (j.current, j.broken) = (None, Some(error));
+            }
+        });
     }
 
     fn them_until(&self, note: &str) -> u64 {
@@ -523,7 +534,7 @@ impl Worker {
                 // Nothing came after it that could show whose fault it was.
                 if let Some(bad) = self.memory.get(&note).and_then(|m| m.aside.clone()) {
                     if !self.works(core, &bad) {
-                        return self.words.broken(&note, model_stopped());
+                        return self.words.broken(&note, false, model_stopped());
                     }
                     self.blame_the_piece(core, &note);
                 }
@@ -595,7 +606,7 @@ impl Worker {
             self.words.done(t);
         } else {
             m.aside = None;
-            self.words.broken(&t.note, error);
+            self.words.broken(&t.note, t.live, error);
         }
     }
 
