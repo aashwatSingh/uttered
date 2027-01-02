@@ -930,6 +930,31 @@ fn a_meeting_deleted_while_it_is_completed_leaves_the_next_one_alone() {
     assert!(!s.lines(&id).is_empty());
 }
 
+/// A read can fail for a moment, just when a recording is to be cut.
+#[test]
+fn a_database_that_cannot_be_read_for_a_moment_does_not_stop_the_writing_down() {
+    let (s, id) = left_behind(&[1.0], &[6.1], 12.0, |m| m.fails.store(true, SeqCst));
+    assert_eq!(s.written(&id).status, MeetingStatus::Failed);
+    s.model.fails.store(false, SeqCst);
+    // A recording with one sentence keeps the words thread busy.
+    s.model.slow.store(1_500, SeqCst);
+    let begun = s.model.begun.load(SeqCst);
+    s.core.pretend_meetings(Some(Pretend { you: s.says_at("one.wav", &[1.0]), them: s.says_at("silent.wav", &[]), speed: 8.0 }));
+    let other = s.start();
+    until("busy", || s.model.begun.load(SeqCst) > begun);
+    s.core.write_meeting(&id).unwrap();
+    // A column under another name: no meeting can be read.
+    let db = rusqlite::Connection::open(s.dir.path().join("data/uttered.db")).unwrap();
+    db.execute_batch("ALTER TABLE meetings RENAME COLUMN started_at TO hidden").unwrap();
+    s.model.slow.store(0, SeqCst);
+    // The other recording's line is saved, and then this one is cut.
+    until("its line", || !s.lines(&other).is_empty());
+    std::thread::sleep(Duration::from_millis(500));
+    db.execute_batch("ALTER TABLE meetings RENAME COLUMN hidden TO started_at").unwrap();
+    assert_eq!(s.written(&id).status, MeetingStatus::Ready);
+    s.finish(&other);
+}
+
 /// N27 and N27a.
 #[test]
 fn deleting_the_note_of_a_running_meeting_stops_it_and_leaves_nothing() {

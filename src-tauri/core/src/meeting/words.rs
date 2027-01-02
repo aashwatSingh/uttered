@@ -587,11 +587,18 @@ impl Worker {
     }
 
     fn cut(&mut self, core: &Core, note: &str, folder: &Path, epoch: u64) {
-        let stored = core.store().and_then(|s| {
-            let _ = s.judge_the_rest(note);
-            s.meeting(note).ok().flatten()
-        });
-        let Some(m) = stored else { return self.over(note) };
+        let Some(store) = core.store() else { return self.over(note) };
+        let _ = store.judge_the_rest(note);
+        // A read can fail for a moment. Given up on at once, the meeting would
+        // stay as it is until the next start.
+        let mut read = store.meeting(note);
+        for _ in 0..5 {
+            if read.is_ok() || !self.words.before_saving_again() {
+                break;
+            }
+            read = store.meeting(note);
+        }
+        let Ok(Some(m)) = read else { return self.over(note) };
         // What was remembered belongs to lines that are in the database now.
         let echo = if m.speakers { EchoCheck::proven_before() } else { EchoCheck::default() };
         self.memory.insert(note.into(), Memory { echo, speakers: m.speakers, ..Default::default() });
