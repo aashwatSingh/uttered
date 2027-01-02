@@ -1480,3 +1480,55 @@ fn the_missing_microphone_is_mentioned_until_it_has_been_seen() {
     until("quiet", || s.core.session().state() == SessionState::Idle);
     assert_eq!(mentioned(), 0, "once is enough: {:?}", s.labels());
 }
+
+/// A command cancelled and brought back while the provider is slow. The first
+/// attempt fails at last, when the second one is done but held back because the
+/// person talks again. It must not take the answer away, nor press Enter.
+#[test]
+fn an_attempt_that_was_given_up_cannot_spoil_the_one_brought_back() {
+    use std::io::{Read, Write};
+    const ANSWER: &str = "Fewer words.";
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let asked = Arc::<AtomicU32>::default();
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        let mut unanswered = vec![];
+        for c in listener.incoming() {
+            let mut c = c.unwrap();
+            let (mut got, mut buf) = (vec![], [0; 8192]);
+            while !got.ends_with(b"}") {
+                match c.read(&mut buf) {
+                    Ok(n) if n > 0 => got.extend_from_slice(&buf[..n]),
+                    _ => break,
+                }
+            }
+            if count.fetch_add(1, SeqCst) == 0 {
+                unanswered.push(c);
+                continue;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            let body = serde_json::json!({ "choices": [{ "message": { "content": ANSWER } }] }).to_string();
+            let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    let s = stage();
+    s.use_provider(&url);
+    s.core.update_settings(&serde_json::json!({ "polish": { "timeoutMs": 3000 } })).unwrap();
+    *s.room.selected.lock() = "rather a lot of words".into();
+    s.command("make this shorter");
+    until("asked", || asked.load(SeqCst) == 1);
+    s.send(Event::Press(Slot::Cancel));
+    s.wait("cancelled", |x| matches!(x, SessionState::Cancelled { .. }));
+    *s.says.lock() = "make this shorter".into();
+    s.send(Event::Undo);
+    std::thread::sleep(Duration::from_millis(100));
+    s.send(Event::Press(Slot::Hold));
+    until("asked again", || asked.load(SeqCst) == 2);
+    // The first request runs out while the second answer waits for the keys.
+    std::thread::sleep(Duration::from_secs(4));
+    s.send(Event::Release(Slot::Hold));
+    until("pasted", || !s.room.pasted.lock().is_empty());
+    assert_eq!(s.room.pasted.lock()[0].0, ANSWER);
+    assert_eq!(*s.room.enters.lock(), 0);
+}

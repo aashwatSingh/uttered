@@ -566,7 +566,7 @@ impl Core {
             match self.run_command(&raw, selection.and_then(Result::ok).flatten()) {
                 Ok(c) => c,
                 Err(notice) => {
-                    self.records.with(id, |r| r.result = Some(Composed { raw, ..Default::default() }));
+                    self.keep_result(tag, Composed { raw, ..Default::default() });
                     return self.fail_job(tag, notice, false);
                 }
             }
@@ -574,12 +574,22 @@ impl Core {
             self.compose(tag, &raw, front.as_ref(), &settings)
         };
         if composed.text.is_empty() && !composed.press_enter {
-            self.records.with(id, |r| r.result = Some(composed));
+            self.keep_result(tag, composed);
             let notice = Notice::new(NoticeCode::NothingHeard, "There were no words to write. Try again.");
             return self.fail_job(tag, notice, false);
         }
-        self.records.with(id, |r| r.result = Some(composed));
+        self.keep_result(tag, composed);
         ready();
+    }
+
+    /// What an attempt made of the words, unless it was given up meanwhile: its
+    /// answer may come after that of the next one.
+    fn keep_result(&self, tag: Tag, result: Composed) {
+        self.records.with(tag.id, |r| {
+            if tag.attempt >= r.attempt {
+                r.result = Some(result);
+            }
+        });
     }
 
     fn fail_job(&self, tag: Tag, mut notice: Notice, retry: bool) {
@@ -828,10 +838,12 @@ impl Core {
             restore: settings.restore_clipboard,
             remote: known.remote,
         };
-        let done = if text.is_empty() {
+        let done = if !text.is_empty() {
+            self.desktop.paste(&text, options)
+        } else if c.press_enter {
             self.desktop.press_enter()
         } else {
-            self.desktop.paste(&text, options)
+            Ok(())
         };
         match done {
             Ok(()) => {
