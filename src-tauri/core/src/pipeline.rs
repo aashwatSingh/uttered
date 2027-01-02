@@ -993,9 +993,10 @@ impl Core {
             }
             Err(_) => {
                 // Words that are nowhere else are not deleted: the sound stays where
-                // recovery finds it at the next start, whatever the settings say.
+                // recovery finds it at the next start, even if recordings are
+                // not kept. What was cancelled goes as it always does.
                 let kept = self.records.with(id, |r| {
-                    r.audio_kept = sound.is_some() && (status != Status::Ok || r.only_saved);
+                    r.audio_kept = sound.is_some() && (r.only_saved || status != Status::Ok && keep_audio);
                     r.audio_kept
                 });
                 let mut message = String::from("This one could not be saved to History. Check that the disk is not full.");

@@ -1592,3 +1592,18 @@ fn clearing_history_takes_the_sound_that_waits_for_the_next_start() {
     until("saved", || s.history().len() == 1);
     assert_eq!(s.history()[0].text.to_lowercase().trim_end_matches('.'), "this is still being said");
 }
+
+/// Escape, with "keep recordings" off: a History that cannot be written is no
+/// reason to keep the sound of what was thrown away.
+#[test]
+fn sound_of_a_cancelled_dictation_goes_even_when_history_cannot_be_written() {
+    let s = stage();
+    s.core.update_settings(&serde_json::json!({ "history": { "keepAudio": false } })).unwrap();
+    let other = rusqlite::Connection::open(s.dir.path().join("uttered.db")).unwrap();
+    other.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    s.talk(Slot::Hold, "never mind");
+    s.send(Event::Press(Slot::Cancel));
+    s.wait("cancelled", |x| matches!(x, SessionState::Cancelled { .. }));
+    until("gone", || s.sounds().is_empty());
+    drop(other);
+}
