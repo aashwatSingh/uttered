@@ -167,7 +167,8 @@ function Edit({ item, draft, who, ready, onDraft, onSave, onClose }: EditProps) 
     el.style.height = `${el.scrollHeight}px`;
   }, [text]);
   const save = async () => {
-    if (!text.trim() || !ready) return;
+    // A second press while it is being saved would add the line once more.
+    if (busy || !text.trim() || !ready) return;
     setBusy(true);
     await onSave({ ...item, text: text.trim(), owner: owner.trim() || null, due: due.trim() || null });
     setBusy(false);

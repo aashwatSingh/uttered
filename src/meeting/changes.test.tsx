@@ -46,6 +46,20 @@ describe("the person's own changes to a summary", () => {
     expect(summary()).not.toContain("that are left in the shed");
   });
 
+  it("is saved once, also with Enter pressed twice or a double click on Save", async () => {
+    await show("#/notes/m1");
+    change("Book the small tent", "Book the small tent today");
+    fireEvent.keyDown(screen.getByLabelText("Line"), { key: "Enter" });
+    fireEvent.keyDown(screen.getByLabelText("Line"), { key: "Enter" });
+    await pass(300);
+    change("Book the small tent today", "Book the big tent");
+    press("Save");
+    press("Save");
+    await pass(300);
+    const texts = m1().written!.actions.map((a) => a.text);
+    expect(texts.filter((t) => t.includes("tent"))).toEqual(["Book the big tent"]);
+  });
+
   it("can be undone one by one, and everything is where it was", async () => {
     const before = structuredClone(m1().written);
     await show("#/notes/m1");
