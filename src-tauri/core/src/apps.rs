@@ -1,5 +1,5 @@
 //! Which kind of app the text is going to.
-use crate::desktop::{FrontApp, PasteKeys};
+use crate::desktop::{FrontApp, PasteKeys, PasteOptions};
 use crate::model::{AppOverride, Category};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +19,12 @@ pub struct Known {
     pub terminal: bool,
     pub remote: bool,
     pub keys: PasteKeys,
+}
+
+impl Known {
+    pub(crate) fn paste_options(&self, restore: bool) -> PasteOptions {
+        PasteOptions { keys: self.keys, restore, remote: self.remote }
+    }
 }
 
 use Category::*;

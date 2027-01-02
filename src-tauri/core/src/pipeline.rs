@@ -3,7 +3,7 @@
 
 use crate::app::Core;
 use crate::apps::{self, Known};
-use crate::desktop::{Field, FieldKind, FrontApp, PasteError, PasteOptions};
+use crate::desktop::{Field, FieldKind, FrontApp, PasteError};
 use crate::mic::{self, MicNews};
 use crate::model::*;
 use crate::polish;
@@ -813,12 +813,7 @@ impl Core {
         } else {
             None
         };
-        let problem = problem.or(match &front {
-            Some(f) if f.elevated => Some(CopiedReason::ElevatedWindow),
-            Some(f) if f.shell => Some(CopiedReason::NoTextField),
-            _ if field.kind == FieldKind::NotEditable => Some(CopiedReason::NoTextField),
-            _ => None,
-        });
+        let problem = problem.or(no_place(front.as_ref(), field.kind));
         if let Some(reason) = problem {
             return Ok(self.show(id, c, ms, reason, name));
         }
@@ -833,13 +828,8 @@ impl Core {
         }
         // Saved first: whatever happens next, the words are safe.
         let entry_id = self.save(id, Status::Ok, name.clone(), None);
-        let options = PasteOptions {
-            keys: known.keys,
-            restore: settings.restore_clipboard,
-            remote: known.remote,
-        };
         let done = if !text.is_empty() {
-            self.desktop.paste(&text, options)
+            self.desktop.paste(&text, known.paste_options(settings.restore_clipboard))
         } else if c.press_enter {
             self.desktop.press_enter()
         } else {
@@ -911,23 +901,15 @@ impl Core {
         let result = self.when_keys_are_free(|| {
             let front = self.desktop.front();
             let known = self.known(front.as_ref(), &settings);
-            let reason = match (&front, self.ask(front.as_ref()).unwrap_or_default().kind) {
-                (_, FieldKind::Password) => Some(CopiedReason::PasswordField),
-                (Some(f), _) if f.elevated => Some(CopiedReason::ElevatedWindow),
-                (Some(f), _) if f.shell => Some(CopiedReason::NoTextField),
-                (_, FieldKind::NotEditable) => Some(CopiedReason::NoTextField),
-                _ => None,
+            let reason = match self.ask(front.as_ref()).unwrap_or_default().kind {
+                FieldKind::Password => Some(CopiedReason::PasswordField),
+                kind => no_place(front.as_ref(), kind),
             };
             if let Some(reason) = reason {
                 return Err(PasteError::new(reason, "no place for it"));
             }
             let line = if known.terminal { one_line(&text) } else { text.clone() };
-            let options = PasteOptions {
-                keys: known.keys,
-                restore: settings.restore_clipboard,
-                remote: known.remote,
-            };
-            self.desktop.paste(&line, options)
+            self.desktop.paste(&line, known.paste_options(settings.restore_clipboard))
         });
         if let Err(e) = result {
             log::warn!("paste last: {e}");
@@ -1208,6 +1190,15 @@ impl Core {
             let quiet = settings.quiet_in_calls;
             tone::play(s, settings.sound_volume as f32, move || quiet && crate::call::in_call());
         }
+    }
+}
+
+/// I8: why nothing can be typed there, if that is so.
+fn no_place(front: Option<&FrontApp>, field: FieldKind) -> Option<CopiedReason> {
+    match front {
+        Some(f) if f.elevated => Some(CopiedReason::ElevatedWindow),
+        Some(f) if f.shell => Some(CopiedReason::NoTextField),
+        _ => (field == FieldKind::NotEditable).then_some(CopiedReason::NoTextField),
     }
 }
 
