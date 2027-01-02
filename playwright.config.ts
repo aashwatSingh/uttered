@@ -2,7 +2,8 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "src/e2e",
-  timeout: 30_000,
+  // The accessibility tests read whole pages, drawn in software: one alone takes 20 s.
+  timeout: 60_000,
   fullyParallel: true,
   workers: 2,
   reporter: [["list"]],
