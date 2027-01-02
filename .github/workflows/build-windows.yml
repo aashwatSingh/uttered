@@ -24,7 +24,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+          cache: npm
           package-manager-cache: false
 
       - name: Rust toolchain
@@ -50,27 +50,14 @@ jobs:
 
       - uses: ./.github/actions/speech-library
 
-      - name: Is there an app to package yet
-        id: ready
-        shell: bash
-        run: |
-          if [ -f src-tauri/tauri.conf.json ] && [ -f package.json ]; then
-            echo "app=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning title=installer::src-tauri/tauri.conf.json is missing, so no installer was built"
-          fi
-
       - name: Install front end packages
-        if: steps.ready.outputs.app == 'true'
         run: node scripts/ci/run.mjs "npm ci" npm ci
 
       - name: Licences to ship with the app
-        if: steps.ready.outputs.app == 'true'
         run: node scripts/ci/run.mjs "licence list" node scripts/make-notices.mjs x86_64-pc-windows-msvc
 
       # Signing is used only when both secrets exist. Without them the installer is unsigned.
       - name: Signing certificate
-        if: steps.ready.outputs.app == 'true'
         shell: pwsh
         env:
           CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
@@ -89,14 +76,12 @@ jobs:
 
       # A program of its own, so that its C++ library never meets the one for speech.
       - name: Build the writer of meeting notes
-        if: steps.ready.outputs.app == 'true'
         shell: bash
         env:
           LIBCLANG_PATH: C:\Program Files\LLVM\bin
         run: node scripts/ci/run.mjs "writer" node scripts/build-writer.mjs
 
       - name: Build the installer
-        if: steps.ready.outputs.app == 'true'
         shell: bash
         run: |
           node scripts/ci/run.mjs "tauri build" npm run tauri build -- --bundles nsis \
@@ -105,12 +90,10 @@ jobs:
       # One name for every release, so that releases/latest/download/Uttered-Setup.exe
       # always starts the newest download. The version is in the file's properties.
       - name: Name the setup file
-        if: steps.ready.outputs.app == 'true'
         shell: bash
         run: mv target/release/bundle/nsis/*-setup.exe target/release/bundle/nsis/Uttered-Setup.exe
 
       - name: Size and contents
-        if: steps.ready.outputs.app == 'true'
         shell: bash
         run: |
           setup=target/release/bundle/nsis/Uttered-Setup.exe
@@ -126,16 +109,14 @@ jobs:
           [[ $(says '{"model":"C:/no/such/model.gguf","lines":[]}') == *'"code":"model"'* ]]
 
       - name: Install, upgrade and uninstall
-        if: steps.ready.outputs.app == 'true'
         shell: pwsh
         run: |
           $setup = (Get-Item target\release\bundle\nsis\Uttered-Setup.exe).FullName
-          $skip = -not (Select-String -Path src-tauri\src\*.rs, src-tauri\src\*\*.rs -Pattern '--self-test' -SimpleMatch -Quiet -ErrorAction SilentlyContinue)
-          ./scripts/windows/installer-test.ps1 -Installer $setup -SkipSelfTest:$skip
+          ./scripts/windows/installer-test.ps1 -Installer $setup
 
       # A picture of every page of setup, also when the test fails.
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: ${{ !cancelled() && steps.ready.outputs.app == 'true' }}
+        if: ${{ !cancelled() }}
         with:
           name: installer-screens
           path: installer-screens
@@ -143,7 +124,6 @@ jobs:
 
       # What people get, not the test build: keys, windows and the log only.
       - name: Check the installed copy
-        if: steps.ready.outputs.app == 'true'
         shell: pwsh
         timeout-minutes: 10
         run: |
@@ -157,7 +137,6 @@ jobs:
           exit $result
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: steps.ready.outputs.app == 'true'
         with:
           name: windows-installer
           path: target/release/bundle/nsis/Uttered-Setup.exe

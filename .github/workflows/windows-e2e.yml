@@ -37,7 +37,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+          cache: npm
           package-manager-cache: false
 
       - name: Build the driver
@@ -46,32 +46,21 @@ jobs:
       - name: Check the driver against plain Windows controls
         run: node scripts/e2e/run.mjs --helper e2e-helper/Helper.exe --out e2e-results/harness
 
-      - name: Is there an app to test yet
-        id: ready
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          if [ -f src-tauri/tauri.conf.json ] && [ -f package.json ] && grep -qE '^e2e\s*=' src-tauri/Cargo.toml; then
-            echo "app=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning title=end to end::the app or its e2e feature is missing, so only the driver was checked"
-          fi
-
       - name: Rust toolchain
-        if: ${{ !cancelled() && steps.ready.outputs.app == 'true' }}
+        if: ${{ !cancelled() }}
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: ${{ !cancelled() && steps.ready.outputs.app == 'true' }}
+        if: ${{ !cancelled() }}
         with:
           shared-key: windows-release
           cache-on-failure: true
       # The cache keeps cargo's note that the speech library's build script ran, but not
       # what the script unpacked into target/: it then takes the empty folder for unpacked.
       - name: Speech library unpacked again
-        if: ${{ !cancelled() && steps.ready.outputs.app == 'true' }}
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           cargo clean -p sherpa-onnx-sys
@@ -79,17 +68,17 @@ jobs:
           rm -rf target/sherpa-onnx-prebuilt
 
       - uses: ./.github/actions/speech-library
-        if: ${{ !cancelled() && steps.ready.outputs.app == 'true' }}
+        if: ${{ !cancelled() }}
 
       - name: Build the app with the e2e feature
-        if: ${{ !cancelled() && steps.ready.outputs.app == 'true' }}
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           node scripts/ci/run.mjs "npm ci" npm ci
           node scripts/ci/run.mjs "tauri build (e2e)" npm run tauri build -- --no-bundle --features e2e
 
       - name: Build the writer of meeting notes, beside the app
-        if: ${{ !cancelled() && steps.ready.outputs.app == 'true' && github.ref == 'refs/heads/e2e/writer' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/e2e/writer' }}
         shell: bash
         env:
           LIBCLANG_PATH: C:\Program Files\LLVM\bin
@@ -98,7 +87,7 @@ jobs:
           cp target/writer/release/uttered-writer.exe target/release/
 
       - name: Model cache
-        if: ${{ !cancelled() && steps.ready.outputs.app == 'true' }}
+        if: ${{ !cancelled() }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -108,7 +97,7 @@ jobs:
           restore-keys: models-v1-
 
       - name: Dictate into real windows
-        if: ${{ !cancelled() && steps.ready.outputs.app == 'true' }}
+        if: ${{ !cancelled() }}
         timeout-minutes: ${{ github.ref == 'refs/heads/e2e/writer' && 60 || 20 }}
         env:
           E2E_WRITER: ${{ github.ref == 'refs/heads/e2e/writer' && '1' || '' }}

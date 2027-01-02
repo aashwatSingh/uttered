@@ -44,7 +44,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+          cache: npm
           package-manager-cache: false
 
       - name: Rust toolchain
@@ -70,68 +70,46 @@ jobs:
       # The front end is built first: Tauri reads its output when src-tauri is compiled.
       - name: Install front end packages
         id: npm
-        if: hashFiles('package.json') != ''
-        shell: bash
-        run: |
-          if [ -f package-lock.json ]; then
-            node scripts/ci/run.mjs "npm ci" npm ci
-          else
-            echo "::warning::package-lock.json is missing, so the build is not reproducible"
-            node scripts/ci/run.mjs "npm install" npm install --no-audit --no-fund
-          fi
+        run: node scripts/ci/run.mjs "npm ci" npm ci
 
       - name: Front end type check
         if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
-        shell: bash
-        run: |
-          if node -e 'process.exit(require("./package.json").scripts?.typecheck ? 0 : 1)'; then
-            node scripts/ci/run.mjs "type check" npm run typecheck
-          elif [ -f tsconfig.json ]; then
-            node scripts/ci/run.mjs "type check" npx tsc --noEmit
-          else
-            echo "::notice::no type check yet"
-          fi
+        run: node scripts/ci/run.mjs "type check" npm run typecheck
 
       - name: Front end tests
         if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
-        shell: bash
-        run: |
-          if [ -n "$(find src tests -name '*.test.ts' -o -name '*.test.tsx' 2>/dev/null)" ]; then
-            node scripts/ci/run.mjs "front end tests" npm test --if-present
-          else
-            echo "::notice::no front end tests yet"
-          fi
+        run: node scripts/ci/run.mjs "front end tests" npm test
 
       - name: Front end build
         if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
-        run: node scripts/ci/run.mjs "front end build" npm run build --if-present
+        run: node scripts/ci/run.mjs "front end build" npm run build
 
       - name: Text crate tests
-        if: ${{ !cancelled() && hashFiles('crates/text/Cargo.toml') != '' }}
+        if: ${{ !cancelled() }}
         run: node scripts/ci/run.mjs "cargo test uttered-text" cargo test -p uttered-text
 
       - name: Notes crate tests
-        if: ${{ !cancelled() && hashFiles('crates/notes/Cargo.toml') != '' }}
+        if: ${{ !cancelled() }}
         run: node scripts/ci/run.mjs "cargo test uttered-notes" cargo test -p uttered-notes
 
       - name: Engine crate unit tests
-        if: ${{ !cancelled() && hashFiles('crates/engine/Cargo.toml') != '' }}
+        if: ${{ !cancelled() }}
         run: node scripts/ci/run.mjs "cargo test uttered-engine" cargo test -p uttered-engine --lib -- --skip recorder_tests
 
       # These measure how fast a dictation starts and stops, so nothing else runs beside them.
       - name: Engine tests that measure time
-        if: ${{ !cancelled() && hashFiles('crates/engine/Cargo.toml') != '' }}
+        if: ${{ !cancelled() }}
         run: node scripts/ci/run.mjs "cargo test recorder" cargo test -p uttered-engine --lib recorder_tests -- --test-threads 1
 
       - name: App core tests
-        if: ${{ !cancelled() && hashFiles('src-tauri/core/Cargo.toml') != '' }}
+        if: ${{ !cancelled() }}
         run: node scripts/ci/run.mjs "cargo test uttered-core" cargo test -p uttered-core
 
       - name: App compile check
-        if: ${{ !cancelled() && hashFiles('src-tauri/Cargo.toml') != '' }}
+        if: ${{ !cancelled() }}
         run: node scripts/ci/run.mjs "cargo check uttered" cargo check -p uttered --all-targets
 
       # If the test binary does not start on Windows, it lacks an application manifest (build.rs).
       - name: App unit tests
-        if: ${{ !cancelled() && hashFiles('src-tauri/Cargo.toml') != '' }}
+        if: ${{ !cancelled() }}
         run: node scripts/ci/run.mjs "cargo test uttered" cargo test -p uttered

@@ -1,8 +1,8 @@
 # Drives the real setup program through its pages, as a person would, and takes a picture of
 # each one. Installs into a folder with a space and an accent, upgrades over a running copy,
 # moves, uninstalls, and looks for leftovers.
-#   installer-test.ps1 -Installer <setup.exe> [-Screens <folder>] [-SkipSelfTest]
-param([Parameter(Mandatory)][string]$Installer, [string]$Screens = "installer-screens", [switch]$SkipSelfTest)
+#   installer-test.ps1 -Installer <setup.exe> [-Screens <folder>]
+param([Parameter(Mandatory)][string]$Installer, [string]$Screens = "installer-screens")
 $ErrorActionPreference = "Stop"
 $script:failures = @()
 $script:log = @()
@@ -251,18 +251,14 @@ try {
   $size = ($files | Measure-Object Length -Sum).Sum
   Write-Host "::notice title=installed size::$([math]::Round($size / 1MB)) MB: $(($files | ForEach-Object Name) -join ', ')"
 
-  if ($SkipSelfTest) {
-    Write-Host "::warning title=self test::the app has no --self-test yet, so it was not run"
-  } else {
-    $out = Join-Path $env:RUNNER_TEMP "self-test.txt"
-    $p = Start-Process -FilePath $exe -ArgumentList "--self-test" -WorkingDirectory $env:TEMP -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.err"
-    $done = $p.WaitForExit(120000)
-    if (-not $done) { $p.Kill() }
-    $text = (Get-Content $out, "$out.err" -ErrorAction SilentlyContinue) -join "`n"
-    Write-Host $text
-    Write-Host "::notice title=self test output::$($text -replace '%','%25' -replace "`r?`n",'%0A')"
-    Check ($done -and $p.ExitCode -eq 0) "--self-test from a folder with a space and an accent exits 0"
-  }
+  $out = Join-Path $env:RUNNER_TEMP "self-test.txt"
+  $p = Start-Process -FilePath $exe -ArgumentList "--self-test" -WorkingDirectory $env:TEMP -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.err"
+  $done = $p.WaitForExit(120000)
+  if (-not $done) { $p.Kill() }
+  $text = (Get-Content $out, "$out.err" -ErrorAction SilentlyContinue) -join "`n"
+  Write-Host $text
+  Write-Host "::notice title=self test output::$($text -replace '%','%25' -replace "`r?`n",'%0A')"
+  Check ($done -and $p.ExitCode -eq 0) "--self-test from a folder with a space and an accent exits 0"
 
   # --- 3. Upgrade over the running copy, by hand ---
   # The installed copy is made to look older, and given a history to keep.
