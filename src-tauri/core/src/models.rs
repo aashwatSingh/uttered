@@ -11,6 +11,53 @@ use uttered_engine::{
     Transcriber, COULD_NOT_OPEN,
 };
 
+/// The downloads that run, of speech models or of writing models.
+#[derive(Clone, Default)]
+pub(crate) struct Downloads(Arc<Mutex<HashMap<String, CancelToken>>>);
+
+impl Downloads {
+    /// Runs `fetch` on a thread of its own, unless this one is on its way
+    /// already. `done` runs on that thread at the very end.
+    pub fn start<T>(
+        &self,
+        kind: &'static str,
+        id: &str,
+        fetch: impl FnOnce(&str, &CancelToken) -> Result<T, EngineError> + Send + 'static,
+        done: impl FnOnce(bool) + Send + 'static,
+    ) -> Result<()> {
+        let cancel = CancelToken::new();
+        {
+            let mut d = self.0.lock();
+            if d.contains_key(id) {
+                return Ok(());
+            }
+            d.insert(id.into(), cancel.clone());
+        }
+        let (all, name) = (self.clone(), id.to_string());
+        std::thread::Builder::new()
+            .name("download".into())
+            .spawn(move || {
+                let result = fetch(&name, &cancel);
+                all.0.lock().remove(&name);
+                if let Err(e) = &result {
+                    log::warn!("{kind}: download of {name} ended: {:?}", e.kind());
+                }
+                done(result.is_ok());
+            })
+            .map(drop)
+            .map_err(|_| {
+                self.0.lock().remove(id);
+                AppError::new("internal", "The download could not start. Restart Uttered.")
+            })
+    }
+
+    pub fn cancel(&self, id: &str) {
+        if let Some(c) = self.0.lock().get(id) {
+            c.cancel();
+        }
+    }
+}
+
 enum Loaded {
     Nothing,
     Loading(String),
@@ -47,7 +94,7 @@ struct Inner {
     health_changed: OnceLock<Box<dyn Fn() + Send + Sync>>,
     loaded: Mutex<Loaded>,
     changed: Condvar,
-    downloads: Mutex<HashMap<String, CancelToken>>,
+    downloads: Downloads,
     /// The model that a meeting needs until it is written down.
     held: Mutex<Option<String>>,
     /// Instead of a real second copy, for tests.
@@ -74,7 +121,7 @@ impl Models {
             health_changed: OnceLock::new(),
             loaded: Mutex::new(Loaded::Nothing),
             changed: Condvar::new(),
-            downloads: Mutex::default(),
+            downloads: Downloads::default(),
             held: Mutex::default(),
             pretend: Mutex::default(),
         }))
@@ -241,37 +288,12 @@ impl Models {
         progress: impl Fn(engine::DownloadProgress) + Send + Sync + 'static,
         done: impl FnOnce(bool) + Send + 'static,
     ) -> Result<()> {
-        let cancel = CancelToken::new();
-        {
-            let mut d = self.0.downloads.lock();
-            if d.contains_key(id) {
-                return Ok(());
-            }
-            d.insert(id.into(), cancel.clone());
-        }
-        let (me, id) = (self.clone(), id.to_string());
-        std::thread::Builder::new()
-            .name("download".into())
-            .spawn(move || {
-                let result = me.0.store.download(&id, &cancel, &progress);
-                me.0.downloads.lock().remove(&id);
-                if let Err(e) = &result {
-                    log::warn!("model: download of {id} ended: {:?}", e.kind());
-                }
-                done(result.is_ok());
-            })
-            .map(drop)
-            .map_err(|_| AppError::new("internal", "The download could not start. Restart Uttered."))
+        let me = self.clone();
+        self.0.downloads.start("model", id, move |id, cancel| me.0.store.download(id, cancel, &progress), done)
     }
 
     pub fn cancel_download(&self, id: &str) {
-        if let Some(c) = self.0.downloads.lock().get(id) {
-            c.cancel();
-        }
-    }
-
-    pub fn downloading(&self) -> bool {
-        !self.0.downloads.lock().is_empty()
+        self.0.downloads.cancel(id);
     }
 
     // --- for meetings ---------------------------------------------------

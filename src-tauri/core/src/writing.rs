@@ -3,15 +3,15 @@
 //! The model runs in `uttered-writer`, a small program next to ours, never in this one
 //! (crates/writer/Cargo.toml says why). It gets the transcript, says how far it is, answers
 //! once and ends. If it is not there, no writing model is offered at all.
-use crate::model::{AppError, Result};
+use crate::model::Result;
+use crate::models::Downloads;
 use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Arc;
-use uttered_engine::{CancelToken, DownloadProgress, ModelState, ModelStore, WRITER_FILE};
+use uttered_engine::{DownloadProgress, ModelState, ModelStore, WRITER_FILE};
 pub use uttered_notes::{Item, Line, Side, Written};
 
 /// A writing model as the settings show it. Mirrors `Writer` in the contract.
@@ -40,7 +40,7 @@ const ENOUGH_MEMORY: u64 = 7_000_000_000;
 
 struct Inner {
     store: ModelStore,
-    downloads: Mutex<HashMap<String, CancelToken>>,
+    downloads: Downloads,
 }
 
 #[derive(Clone)]
@@ -49,7 +49,7 @@ pub struct Writers(Arc<Inner>);
 impl Writers {
     /// `dir` must not be the folder of the speech models.
     pub fn open(dir: &Path) -> Result<Self> {
-        Ok(Self(Arc::new(Inner { store: ModelStore::open_writers(dir)?, downloads: Mutex::default() })))
+        Ok(Self(Arc::new(Inner { store: ModelStore::open_writers(dir)?, downloads: Downloads::default() })))
     }
 
     /// The best first. Empty when this computer cannot run any of them.
@@ -91,40 +91,12 @@ impl Writers {
         progress: impl Fn(DownloadProgress) + Send + Sync + 'static,
         done: impl FnOnce(bool) + Send + 'static,
     ) -> Result<()> {
-        let cancel = CancelToken::new();
-        {
-            let mut d = self.0.downloads.lock();
-            if d.contains_key(id) {
-                return Ok(());
-            }
-            d.insert(id.into(), cancel.clone());
-        }
-        let (me, name) = (self.0.clone(), id.to_string());
-        std::thread::Builder::new()
-            .name("download".into())
-            .spawn(move || {
-                let result = me.store.download(&name, &cancel, &progress);
-                me.downloads.lock().remove(&name);
-                if let Err(e) = &result {
-                    log::warn!("writer: download of {name} ended: {:?}", e.kind());
-                }
-                done(result.is_ok());
-            })
-            .map(drop)
-            .map_err(|_| {
-                self.0.downloads.lock().remove(id);
-                AppError::new("internal", "The download could not start. Restart Uttered.")
-            })
+        let me = self.0.clone();
+        self.0.downloads.start("writer", id, move |id, cancel| me.store.download(id, cancel, &progress), done)
     }
 
     pub fn cancel(&self, id: &str) {
-        if let Some(c) = self.0.downloads.lock().get(id) {
-            c.cancel();
-        }
-    }
-
-    pub fn downloading(&self) -> bool {
-        !self.0.downloads.lock().is_empty()
+        self.0.downloads.cancel(id);
     }
 
     /// Stop what is being written with it first.
