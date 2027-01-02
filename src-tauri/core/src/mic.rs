@@ -236,9 +236,11 @@ impl Worker {
         match self.recorder().start(tap) {
             Ok(()) => {
                 self.running = Some(id);
-                let file = self.unfinished().into_iter().find(|f| !before.contains(f));
-                if let Some(file) = file.filter(|_| id != 0) {
-                    (self.sink)(id, MicNews::File(file));
+                match self.unfinished().into_iter().find(|f| !before.contains(f)) {
+                    // The test is never kept, also if Uttered ends while it runs.
+                    Some(file) if id == 0 => drop(std::fs::write(private_note(&file), b"")),
+                    Some(file) => (self.sink)(id, MicNews::File(file)),
+                    None => {}
                 }
             }
             Err(e) => {

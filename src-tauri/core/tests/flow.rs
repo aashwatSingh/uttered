@@ -1417,3 +1417,28 @@ fn press_enter_with_nowhere_to_press_it_leaves_the_clipboard_alone() {
     assert!(s.room.pasted.lock().is_empty() && *s.room.enters.lock() == 0);
     assert!(!s.labels().iter().any(|l| l.starts_with("copied")), "{:?}", s.labels());
 }
+
+/// Quitting while the microphone is being tried out must not put what it heard
+/// into History at the next start.
+#[test]
+fn a_microphone_test_cut_short_by_the_end_of_the_program_is_not_kept() {
+    let s = stage();
+    let folder = s.dir.path().join("recordings");
+    let files = || std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).collect::<Vec<_>>();
+    s.core.test_microphone(true);
+    until("recording", || files().iter().any(|f| f.to_string_lossy().ends_with(".wav.part")));
+    std::thread::sleep(Duration::from_millis(600));
+    // What is on disk now is what the next start finds.
+    let left: Vec<_> = files().iter().map(|f| (f.file_name().unwrap().to_owned(), std::fs::read(f).unwrap())).collect();
+    let next = stage_with(|dir| {
+        std::fs::create_dir_all(dir.join("recordings")).unwrap();
+        for (name, bytes) in &left {
+            std::fs::write(dir.join("recordings").join(name), bytes).unwrap();
+        }
+    });
+    assert!(next.history().is_empty(), "{:?}", next.history());
+    assert!(next.sounds().is_empty(), "{:?}", next.sounds());
+    // A test that ends in the ordinary way leaves nothing behind either.
+    s.core.test_microphone(false);
+    until("gone", || files().is_empty());
+}
