@@ -1,0 +1,197 @@
+{
+  "results": [
+    {
+      "name": "app: starts and answers commands",
+      "status": "pass",
+      "detail": "0.2.1 on windows, data in C:\\Users\\runneradmin\\AppData\\Local\\app.uttered.desktop",
+      "ms": 7577
+    },
+    {
+      "name": "app: speech model installed",
+      "status": "pass",
+      "detail": "parakeet-small, 0 s",
+      "ms": 147
+    },
+    {
+      "name": "setup: the shortcut check hears the keys",
+      "status": "pass",
+      "detail": "",
+      "ms": 2943
+    },
+    {
+      "name": "setup: dictation into another program works while the check is open",
+      "status": "pass",
+      "detail": "\"The meeting starts at noon on Friday.\"",
+      "ms": 6327
+    },
+    {
+      "name": "setup: a new shortcut can be recorded",
+      "status": "pass",
+      "detail": "",
+      "ms": 917
+    },
+    {
+      "name": "setup: dictating into Uttered itself",
+      "status": "pass",
+      "detail": "\"The meeting starts at noon on Friday. \"",
+      "ms": 5841
+    },
+    {
+      "name": "dictation into a text field, once, clipboard restored, focus kept",
+      "status": "pass",
+      "detail": "\"The meeting starts at noon on Friday.\", 191 ms from release",
+      "ms": 6302
+    },
+    {
+      "name": "timing run 2",
+      "status": "pass",
+      "detail": "192 ms",
+      "ms": 6238
+    },
+    {
+      "name": "timing run 3",
+      "status": "pass",
+      "detail": "192 ms",
+      "ms": 6201
+    },
+    {
+      "name": "timing run 4",
+      "status": "pass",
+      "detail": "193 ms",
+      "ms": 6205
+    },
+    {
+      "name": "timing run 5",
+      "status": "pass",
+      "detail": "193 ms",
+      "ms": 6197
+    },
+    {
+      "name": "dictation into Notepad",
+      "status": "pass",
+      "detail": "",
+      "ms": 6473
+    },
+    {
+      "name": "password field stays untouched",
+      "status": "pass",
+      "detail": "{\"kind\":\"copied\",\"text\":\"\",\"entryId\":\"\",\"reason\":\"passwordField\"}",
+      "ms": 9984
+    },
+    {
+      "name": "read-only field stays untouched",
+      "status": "pass",
+      "detail": "",
+      "ms": 9657
+    },
+    {
+      "name": "multi-line field keeps what was there",
+      "status": "pass",
+      "detail": "",
+      "ms": 4153
+    },
+    {
+      "name": "Escape cancels",
+      "status": "pass",
+      "detail": "",
+      "ms": 9635
+    },
+    {
+      "name": "double tap goes hands-free",
+      "status": "pass",
+      "detail": "",
+      "ms": 7105
+    },
+    {
+      "name": "a second dictation started before the first text arrives",
+      "status": "pass",
+      "detail": "recorded 10097 and 8640 ms",
+      "ms": 19648
+    },
+    {
+      "name": "bar is seen while listening and transcribing, and rests after",
+      "status": "pass",
+      "detail": "listening after 44 ms; listening 340x52, 4482 pill pixels; transcribing 340x52, 4678 pill pixels; resting 80x24",
+      "ms": 14550
+    },
+    {
+      "name": "hands-free: bar seen, Stop on the bar finishes, focus stays",
+      "status": "pass",
+      "detail": "handsfree 340x52, 8216 pill pixels; resting 80x24",
+      "ms": 7624
+    },
+    {
+      "name": "hands-free stops with its shortcut",
+      "status": "pass",
+      "detail": "",
+      "ms": 6844
+    },
+    {
+      "name": "paste last",
+      "status": "pass",
+      "detail": "",
+      "ms": 2855
+    },
+    {
+      "name": "Undo after Escape brings the words back",
+      "status": "pass",
+      "detail": "",
+      "ms": 7200
+    },
+    {
+      "name": "clipboard holding an image survives",
+      "status": "pass",
+      "detail": "",
+      "ms": 7723
+    },
+    {
+      "name": "Windows Terminal gets the words and no line break",
+      "status": "pass",
+      "detail": "",
+      "ms": 9456
+    },
+    {
+      "name": "Edge password box, right after Edge starts: nothing typed, stored, shown or sent",
+      "status": "pass",
+      "detail": "{\"kind\":\"copied\",\"text\":\"\",\"entryId\":\"\",\"reason\":\"passwordField\"}",
+      "ms": 15927
+    },
+    {
+      "name": "classic console running python: a dictated \"new line\" runs nothing",
+      "status": "pass",
+      "detail": "[First the apples then the oranges]",
+      "ms": 12639
+    },
+    {
+      "name": "a meeting is recorded and written down, and dictation still works during it",
+      "status": "pass",
+      "detail": "14 s, 3 lines",
+      "ms": 16066
+    },
+    {
+      "name": "a second launch only opens the window",
+      "status": "pass",
+      "detail": "",
+      "ms": 216
+    },
+    {
+      "name": "killed mid-dictation, the recording is in history after a restart",
+      "status": "pass",
+      "detail": "4000 ms kept",
+      "ms": 8908
+    },
+    {
+      "name": "screenshots of every page, light and dark",
+      "status": "pass",
+      "detail": "7 pages in two themes",
+      "ms": 12855
+    }
+  ],
+  "timings": [
+    191,
+    192,
+    192,
+    193,
+    193
+  ]
+}

@@ -1,0 +1,320 @@
+2027-01-02T06:55:43.146Z INFO  Uttered 0.2.1 starts
+2027-01-02T06:55:44.636Z INFO  model: parakeet-small loaded in 1449 ms
+2027-01-02T06:55:50.068Z INFO  bar: page Started
+2027-01-02T06:55:50.131Z INFO  bar: page Finished
+2027-01-02T06:55:50.842Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:55:53.141Z INFO  session: arming Hold
+2027-01-02T06:55:53.153Z INFO  session: cancelled undo=false
+2027-01-02T06:55:53.153Z INFO  session: idle
+2027-01-02T06:55:53.174Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:55:53.205Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x8000198
+2027-01-02T06:55:53.363Z INFO  uia: no answer in time
+2027-01-02T06:55:54.534Z INFO  session: arming Hold
+2027-01-02T06:55:54.557Z INFO  session: listening Hold
+2027-01-02T06:55:54.561Z INFO  sound: not played: no speaker
+2027-01-02T06:55:54.574Z INFO  bar: window 0x1024a at 462,656 size 100x52 visible true styles 0x80801b8
+2027-01-02T06:55:54.606Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:55:57.863Z INFO  session: transcribing Hold
+2027-01-02T06:55:57.869Z INFO  sound: not played: no speaker
+2027-01-02T06:55:58.017Z INFO  transcribed 3470 ms of sound in 105 ms, waited 0 ms
+2027-01-02T06:55:58.050Z INFO  inserted 186 ms after the keys were let go
+2027-01-02T06:55:58.050Z INFO  session: inserted words=7
+2027-01-02T06:55:59.250Z INFO  session: idle
+2027-01-02T06:56:03.446Z INFO  session: arming Hold
+2027-01-02T06:56:03.465Z INFO  session: listening Hold
+2027-01-02T06:56:03.467Z INFO  sound: not played: no speaker
+2027-01-02T06:56:03.478Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x80801b8
+2027-01-02T06:56:03.510Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:56:06.772Z INFO  session: transcribing Hold
+2027-01-02T06:56:06.775Z INFO  sound: not played: no speaker
+2027-01-02T06:56:06.929Z INFO  transcribed 3470 ms of sound in 99 ms, waited 0 ms
+2027-01-02T06:56:06.963Z INFO  inserted 190 ms after the keys were let go
+2027-01-02T06:56:06.963Z INFO  session: inserted words=7
+2027-01-02T06:56:08.163Z INFO  session: idle
+2027-01-02T06:56:08.679Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:56:09.865Z INFO  session: arming Hold
+2027-01-02T06:56:09.878Z INFO  session: listening Hold
+2027-01-02T06:56:09.880Z INFO  sound: not played: no speaker
+2027-01-02T06:56:09.900Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x80801b8
+2027-01-02T06:56:09.931Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:56:13.255Z INFO  session: transcribing Hold
+2027-01-02T06:56:13.259Z INFO  sound: not played: no speaker
+2027-01-02T06:56:13.408Z INFO  transcribed 3530 ms of sound in 107 ms, waited 0 ms
+2027-01-02T06:56:13.440Z INFO  inserted 185 ms after the keys were let go
+2027-01-02T06:56:13.440Z INFO  session: inserted words=7
+2027-01-02T06:56:14.654Z INFO  session: idle
+2027-01-02T06:56:15.174Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:56:16.212Z INFO  session: arming Hold
+2027-01-02T06:56:16.225Z INFO  session: listening Hold
+2027-01-02T06:56:16.229Z INFO  sound: not played: no speaker
+2027-01-02T06:56:16.247Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x80801b8
+2027-01-02T06:56:16.278Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:56:19.540Z INFO  session: transcribing Hold
+2027-01-02T06:56:19.543Z INFO  sound: not played: no speaker
+2027-01-02T06:56:19.694Z INFO  transcribed 3470 ms of sound in 99 ms, waited 0 ms
+2027-01-02T06:56:19.725Z INFO  inserted 185 ms after the keys were let go
+2027-01-02T06:56:19.725Z INFO  session: inserted words=7
+2027-01-02T06:56:20.926Z INFO  session: idle
+2027-01-02T06:56:21.456Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:56:22.534Z INFO  session: arming Hold
+2027-01-02T06:56:22.549Z INFO  session: listening Hold
+2027-01-02T06:56:22.551Z INFO  sound: not played: no speaker
+2027-01-02T06:56:22.568Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x80801b8
+2027-01-02T06:56:22.599Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:56:25.862Z INFO  session: transcribing Hold
+2027-01-02T06:56:25.866Z INFO  sound: not played: no speaker
+2027-01-02T06:56:26.017Z INFO  transcribed 3470 ms of sound in 100 ms, waited 0 ms
+2027-01-02T06:56:26.047Z INFO  inserted 184 ms after the keys were let go
+2027-01-02T06:56:26.048Z INFO  session: inserted words=7
+2027-01-02T06:56:27.249Z INFO  session: idle
+2027-01-02T06:56:27.765Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:56:28.836Z INFO  session: arming Hold
+2027-01-02T06:56:28.851Z INFO  session: listening Hold
+2027-01-02T06:56:28.852Z INFO  sound: not played: no speaker
+2027-01-02T06:56:28.869Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x80801b8
+2027-01-02T06:56:28.900Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:56:32.164Z INFO  session: transcribing Hold
+2027-01-02T06:56:32.166Z INFO  sound: not played: no speaker
+2027-01-02T06:56:32.319Z INFO  transcribed 3470 ms of sound in 99 ms, waited 0 ms
+2027-01-02T06:56:32.351Z INFO  inserted 186 ms after the keys were let go
+2027-01-02T06:56:32.351Z INFO  session: inserted words=7
+2027-01-02T06:56:33.560Z INFO  session: idle
+2027-01-02T06:56:34.077Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:56:35.117Z INFO  session: arming Hold
+2027-01-02T06:56:35.132Z INFO  session: listening Hold
+2027-01-02T06:56:35.135Z INFO  sound: not played: no speaker
+2027-01-02T06:56:35.151Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x80801b8
+2027-01-02T06:56:35.182Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:56:38.446Z INFO  session: transcribing Hold
+2027-01-02T06:56:38.448Z INFO  sound: not played: no speaker
+2027-01-02T06:56:38.601Z INFO  transcribed 3470 ms of sound in 98 ms, waited 0 ms
+2027-01-02T06:56:38.631Z INFO  inserted 185 ms after the keys were let go
+2027-01-02T06:56:38.631Z INFO  session: inserted words=7
+2027-01-02T06:56:39.843Z INFO  session: idle
+2027-01-02T06:56:40.377Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:56:41.651Z INFO  session: arming Hold
+2027-01-02T06:56:41.664Z INFO  session: listening Hold
+2027-01-02T06:56:41.667Z INFO  sound: not played: no speaker
+2027-01-02T06:56:41.685Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x80801b8
+2027-01-02T06:56:41.717Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:56:44.978Z INFO  session: transcribing Hold
+2027-01-02T06:56:44.980Z INFO  sound: not played: no speaker
+2027-01-02T06:56:45.134Z INFO  transcribed 3470 ms of sound in 98 ms, waited 0 ms
+2027-01-02T06:56:45.164Z INFO  inserted 185 ms after the keys were let go
+2027-01-02T06:56:45.164Z INFO  session: inserted words=7
+2027-01-02T06:56:46.364Z INFO  session: idle
+2027-01-02T06:56:46.881Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:56:47.961Z INFO  session: arming Hold
+2027-01-02T06:56:47.976Z INFO  session: listening Hold
+2027-01-02T06:56:47.979Z INFO  sound: not played: no speaker
+2027-01-02T06:56:47.996Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x80801b8
+2027-01-02T06:56:48.028Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:56:51.289Z INFO  session: transcribing Hold
+2027-01-02T06:56:51.291Z INFO  sound: not played: no speaker
+2027-01-02T06:56:51.458Z INFO  session: copied PasswordField
+2027-01-02T06:56:51.500Z INFO  bar: window 0x1024a at 320,642 size 384x66 visible true styles 0x8000198
+2027-01-02T06:56:57.710Z INFO  session: arming Hold
+2027-01-02T06:56:57.730Z INFO  session: listening Hold
+2027-01-02T06:56:57.731Z INFO  sound: not played: no speaker
+2027-01-02T06:56:57.745Z INFO  bar: window 0x1024a at 320,642 size 384x66 visible true styles 0x80801b8
+2027-01-02T06:56:58.228Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:57:01.037Z INFO  session: transcribing Hold
+2027-01-02T06:57:01.040Z INFO  sound: not played: no speaker
+2027-01-02T06:57:01.183Z INFO  transcribed 3460 ms of sound in 99 ms, waited 0 ms
+2027-01-02T06:57:01.199Z INFO  session: copied NoTextField
+2027-01-02T06:57:01.251Z INFO  bar: window 0x1024a at 320,557 size 384x151 visible true styles 0x8000198
+2027-01-02T06:57:07.283Z INFO  session: idle
+2027-01-02T06:57:07.763Z INFO  session: arming Hold
+2027-01-02T06:57:07.790Z INFO  session: listening Hold
+2027-01-02T06:57:07.792Z INFO  sound: not played: no speaker
+2027-01-02T06:57:07.802Z INFO  bar: window 0x1024a at 320,557 size 384x151 visible true styles 0x80801b8
+2027-01-02T06:57:08.283Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:57:11.089Z INFO  session: transcribing Hold
+2027-01-02T06:57:11.093Z INFO  sound: not played: no speaker
+2027-01-02T06:57:11.239Z INFO  transcribed 3450 ms of sound in 98 ms, waited 0 ms
+2027-01-02T06:57:11.269Z INFO  inserted 180 ms after the keys were let go
+2027-01-02T06:57:11.270Z INFO  session: inserted words=7
+2027-01-02T06:57:12.483Z INFO  session: idle
+2027-01-02T06:57:12.975Z INFO  session: arming Hold
+2027-01-02T06:57:12.988Z INFO  session: listening Hold
+2027-01-02T06:57:12.990Z INFO  sound: not played: no speaker
+2027-01-02T06:57:12.999Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x80801b8
+2027-01-02T06:57:13.030Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:57:14.491Z INFO  session: cancelled undo=true
+2027-01-02T06:57:15.008Z INFO  bar: window 0x1024a at 424,656 size 175x52 visible true styles 0x8000198
+2027-01-02T06:57:18.492Z INFO  session: idle
+2027-01-02T06:57:19.006Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:57:21.748Z INFO  session: arming Hold
+2027-01-02T06:57:21.761Z INFO  session: listening Hold
+2027-01-02T06:57:21.765Z INFO  sound: not played: no speaker
+2027-01-02T06:57:21.784Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x80801b8
+2027-01-02T06:57:21.815Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:57:21.993Z INFO  session: listening HandsFree
+2027-01-02T06:57:26.007Z INFO  session: transcribing HandsFree
+2027-01-02T06:57:26.008Z INFO  sound: not played: no speaker
+2027-01-02T06:57:26.162Z INFO  transcribed 4400 ms of sound in 113 ms, waited 0 ms
+2027-01-02T06:57:26.193Z INFO  inserted 185 ms after the keys were let go
+2027-01-02T06:57:26.193Z INFO  session: inserted words=7
+2027-01-02T06:57:27.394Z INFO  session: idle
+2027-01-02T06:57:27.914Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:57:29.036Z INFO  session: arming Hold
+2027-01-02T06:57:29.050Z INFO  session: listening Hold
+2027-01-02T06:57:29.053Z INFO  sound: not played: no speaker
+2027-01-02T06:57:29.070Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x80801b8
+2027-01-02T06:57:29.101Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:57:38.991Z INFO  session: transcribing Hold
+2027-01-02T06:57:38.993Z INFO  sound: not played: no speaker
+2027-01-02T06:57:39.228Z INFO  session: arming Hold
+2027-01-02T06:57:39.230Z INFO  transcribed 10097 ms of sound in 301 ms, waited 1 ms
+2027-01-02T06:57:39.255Z INFO  session: listening Hold
+2027-01-02T06:57:39.256Z INFO  sound: not played: no speaker
+2027-01-02T06:57:39.262Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:57:47.737Z INFO  session: transcribing Hold
+2027-01-02T06:57:47.738Z INFO  sound: not played: no speaker
+2027-01-02T06:57:47.780Z INFO  inserted 8789 ms after the keys were let go
+2027-01-02T06:57:47.888Z INFO  transcribed 8640 ms of sound in 254 ms, waited 0 ms
+2027-01-02T06:57:47.919Z INFO  inserted 182 ms after the keys were let go
+2027-01-02T06:57:47.921Z INFO  session: inserted words=23
+2027-01-02T06:57:49.121Z INFO  session: idle
+2027-01-02T06:57:49.632Z INFO  session: arming Hold
+2027-01-02T06:57:49.641Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x80801b8
+2027-01-02T06:57:49.644Z INFO  session: listening Hold
+2027-01-02T06:57:49.647Z INFO  sound: not played: no speaker
+2027-01-02T06:57:49.675Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:57:58.116Z INFO  session: transcribing Hold
+2027-01-02T06:57:58.119Z INFO  sound: not played: no speaker
+2027-01-02T06:57:58.551Z INFO  transcribed 8630 ms of sound in 275 ms, waited 276 ms
+2027-01-02T06:57:58.582Z INFO  inserted 466 ms after the keys were let go
+2027-01-02T06:57:58.582Z INFO  session: inserted words=25
+2027-01-02T06:57:59.796Z INFO  session: idle
+2027-01-02T06:58:00.314Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:58:03.299Z INFO  session: arming Hold
+2027-01-02T06:58:03.316Z INFO  session: arming HandsFree
+2027-01-02T06:58:03.320Z INFO  session: listening HandsFree
+2027-01-02T06:58:03.321Z INFO  sound: not played: no speaker
+2027-01-02T06:58:03.334Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:58:03.365Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x8000198
+2027-01-02T06:58:07.989Z INFO  session: transcribing HandsFree
+2027-01-02T06:58:07.990Z INFO  sound: not played: no speaker
+2027-01-02T06:58:08.142Z INFO  transcribed 4830 ms of sound in 98 ms, waited 0 ms
+2027-01-02T06:58:08.173Z INFO  inserted 183 ms after the keys were let go
+2027-01-02T06:58:08.173Z INFO  session: inserted words=7
+2027-01-02T06:58:09.374Z INFO  session: idle
+2027-01-02T06:58:09.909Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:58:11.015Z INFO  session: arming Hold
+2027-01-02T06:58:11.033Z INFO  session: arming HandsFree
+2027-01-02T06:58:11.049Z INFO  session: listening HandsFree
+2027-01-02T06:58:11.051Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:58:11.052Z INFO  sound: not played: no speaker
+2027-01-02T06:58:11.086Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x8000198
+2027-01-02T06:58:14.986Z INFO  session: transcribing HandsFree
+2027-01-02T06:58:14.988Z INFO  sound: not played: no speaker
+2027-01-02T06:58:15.146Z INFO  transcribed 4100 ms of sound in 98 ms, waited 0 ms
+2027-01-02T06:58:15.175Z INFO  inserted 189 ms after the keys were let go
+2027-01-02T06:58:15.176Z INFO  session: inserted words=7
+2027-01-02T06:58:16.377Z INFO  session: idle
+2027-01-02T06:58:16.893Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:58:20.883Z INFO  session: arming Hold
+2027-01-02T06:58:20.895Z INFO  session: listening Hold
+2027-01-02T06:58:20.900Z INFO  sound: not played: no speaker
+2027-01-02T06:58:20.916Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x80801b8
+2027-01-02T06:58:20.947Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:58:24.209Z INFO  session: cancelled undo=true
+2027-01-02T06:58:24.728Z INFO  bar: window 0x1024a at 424,656 size 175x52 visible true styles 0x8000198
+2027-01-02T06:58:25.293Z INFO  session: transcribing Hold
+2027-01-02T06:58:25.295Z INFO  transcribed 3460 ms of sound in 113 ms, waited 1 ms
+2027-01-02T06:58:25.340Z INFO  session: inserted words=7
+2027-01-02T06:58:25.454Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x8000198
+2027-01-02T06:58:26.540Z INFO  session: idle
+2027-01-02T06:58:27.057Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:58:28.202Z INFO  session: arming Hold
+2027-01-02T06:58:28.222Z INFO  session: listening Hold
+2027-01-02T06:58:28.224Z INFO  sound: not played: no speaker
+2027-01-02T06:58:28.237Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x80801b8
+2027-01-02T06:58:28.268Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:58:31.528Z INFO  session: transcribing Hold
+2027-01-02T06:58:31.530Z INFO  sound: not played: no speaker
+2027-01-02T06:58:31.675Z INFO  transcribed 3460 ms of sound in 99 ms, waited 0 ms
+2027-01-02T06:58:31.704Z INFO  inserted 176 ms after the keys were let go
+2027-01-02T06:58:31.705Z INFO  session: inserted words=7
+2027-01-02T06:58:32.904Z INFO  session: idle
+2027-01-02T06:58:33.420Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:58:37.478Z INFO  session: arming Hold
+2027-01-02T06:58:37.492Z INFO  session: listening Hold
+2027-01-02T06:58:37.500Z INFO  sound: not played: no speaker
+2027-01-02T06:58:37.512Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x80801b8
+2027-01-02T06:58:37.547Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:58:40.809Z INFO  session: transcribing Hold
+2027-01-02T06:58:40.811Z INFO  sound: not played: no speaker
+2027-01-02T06:58:40.961Z INFO  transcribed 3470 ms of sound in 97 ms, waited 0 ms
+2027-01-02T06:58:40.989Z INFO  inserted 181 ms after the keys were let go
+2027-01-02T06:58:40.990Z INFO  session: inserted words=7
+2027-01-02T06:58:42.189Z INFO  session: idle
+2027-01-02T06:58:42.707Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:58:45.615Z INFO  session: arming Hold
+2027-01-02T06:58:45.628Z INFO  session: listening Hold
+2027-01-02T06:58:45.632Z INFO  sound: not played: no speaker
+2027-01-02T06:58:45.648Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x80801b8
+2027-01-02T06:58:45.679Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:58:48.942Z INFO  session: transcribing Hold
+2027-01-02T06:58:48.944Z INFO  sound: not played: no speaker
+2027-01-02T06:58:49.098Z INFO  transcribed 3470 ms of sound in 99 ms, waited 0 ms
+2027-01-02T06:58:49.098Z INFO  session: polishing Hold
+2027-01-02T06:58:49.104Z INFO  session: transcribing Hold
+2027-01-02T06:58:49.137Z INFO  inserted 194 ms after the keys were let go
+2027-01-02T06:58:49.137Z INFO  session: inserted words=7
+2027-01-02T06:58:50.343Z INFO  session: idle
+2027-01-02T06:58:50.922Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:58:52.436Z INFO  session: arming Hold
+2027-01-02T06:58:52.450Z INFO  session: listening Hold
+2027-01-02T06:58:52.458Z INFO  sound: not played: no speaker
+2027-01-02T06:58:52.471Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x80801b8
+2027-01-02T06:58:52.502Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:58:55.764Z INFO  session: transcribing Hold
+2027-01-02T06:58:55.767Z INFO  sound: not played: no speaker
+2027-01-02T06:58:55.930Z INFO  session: copied PasswordField
+2027-01-02T06:58:55.976Z INFO  bar: window 0x1024a at 320,642 size 384x66 visible true styles 0x8000198
+2027-01-02T06:59:03.552Z INFO  session: arming Hold
+2027-01-02T06:59:03.566Z INFO  session: listening Hold
+2027-01-02T06:59:03.570Z INFO  sound: not played: no speaker
+2027-01-02T06:59:03.587Z INFO  bar: window 0x1024a at 320,642 size 384x66 visible true styles 0x80801b8
+2027-01-02T06:59:04.070Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:59:08.409Z INFO  session: transcribing Hold
+2027-01-02T06:59:08.411Z INFO  sound: not played: no speaker
+2027-01-02T06:59:08.565Z INFO  transcribed 5000 ms of sound in 147 ms, waited 0 ms
+2027-01-02T06:59:08.594Z INFO  inserted 185 ms after the keys were let go
+2027-01-02T06:59:08.595Z INFO  session: inserted words=6
+2027-01-02T06:59:09.796Z INFO  session: idle
+2027-01-02T06:59:10.313Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:59:13.838Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:59:13.869Z INFO  bar: window 0x1024a at 433,656 size 158x52 visible true styles 0x8000198
+2027-01-02T06:59:14.463Z INFO  bar: window 0x1024a at 439,656 size 146x52 visible true styles 0x8000198
+2027-01-02T06:59:20.555Z INFO  meeting: the model loaded in 1273 ms
+2027-01-02T06:59:20.585Z INFO  session: arming Hold
+2027-01-02T06:59:20.609Z INFO  session: listening Hold
+2027-01-02T06:59:20.621Z INFO  bar: window 0x1024a at 439,656 size 146x52 visible true styles 0x8000198
+2027-01-02T06:59:20.652Z INFO  bar: window 0x1024a at 345,656 size 334x52 visible true styles 0x8000198
+2027-01-02T06:59:23.913Z INFO  session: transcribing Hold
+2027-01-02T06:59:23.949Z INFO  bar: window 0x1024a at 299,656 size 425x52 visible true styles 0x8000198
+2027-01-02T06:59:24.072Z INFO  transcribed 3470 ms of sound in 100 ms, waited 0 ms
+2027-01-02T06:59:24.103Z INFO  inserted 190 ms after the keys were let go
+2027-01-02T06:59:24.104Z INFO  session: inserted words=7
+2027-01-02T06:59:24.626Z INFO  bar: window 0x1024a at 382,656 size 259x52 visible true styles 0x8000198
+2027-01-02T06:59:25.304Z INFO  session: idle
+2027-01-02T06:59:25.823Z INFO  bar: window 0x1024a at 439,656 size 146x52 visible true styles 0x8000198
+2027-01-02T06:59:27.713Z INFO  bar: window 0x1024a at 419,656 size 186x52 visible true styles 0x8000198
+2027-01-02T06:59:27.716Z INFO  meeting: ended after 13890 ms: Stopped
+2027-01-02T06:59:27.716Z INFO  meeting: written down
+2027-01-02T06:59:28.243Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:59:30.430Z INFO  session: arming Hold
+2027-01-02T06:59:30.443Z INFO  session: listening Hold
+2027-01-02T06:59:30.448Z INFO  sound: not played: no speaker
+2027-01-02T06:59:30.466Z INFO  bar: window 0x1024a at 472,684 size 80x24 visible true styles 0x80801b8
+2027-01-02T06:59:30.501Z INFO  bar: window 0x1024a at 342,656 size 340x52 visible true styles 0x80801b8
+2027-01-02T06:59:36.674Z INFO  Uttered 0.2.1 starts
+2027-01-02T06:59:36.682Z INFO  recovery: found 1 recordings
+2027-01-02T06:59:37.378Z INFO  bar: page Started
+2027-01-02T06:59:37.450Z INFO  bar: window 0x40304 at 452,668 size 120x40 visible true styles 0x8000198
+2027-01-02T06:59:37.503Z INFO  bar: page Finished
+2027-01-02T06:59:37.564Z INFO  bar: window 0x40304 at 472,684 size 80x24 visible true styles 0x8000198
+2027-01-02T06:59:38.848Z INFO  model: parakeet-small loaded in 2164 ms

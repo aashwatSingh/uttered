@@ -1,0 +1,8 @@
+7 passed, 0 failed. no timings
+pass  harness: type into a field    [3 s]
+pass  harness: paste with Ctrl+V    [0 s]
+pass  harness: password and read-only fields    [1 s]
+pass  harness: Notepad    [1 s]
+pass  harness: Ctrl+Meta without an app leaves focus alone    [2 s]
+pass  harness: speech synthesis  2.3 s  [1 s]
+pass  harness: screenshot  true  [0 s]

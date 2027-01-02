@@ -1,0 +1,47 @@
+{
+  "results": [
+    {
+      "name": "harness: type into a field",
+      "status": "pass",
+      "detail": "",
+      "ms": 2634
+    },
+    {
+      "name": "harness: paste with Ctrl+V",
+      "status": "pass",
+      "detail": "",
+      "ms": 450
+    },
+    {
+      "name": "harness: password and read-only fields",
+      "status": "pass",
+      "detail": "",
+      "ms": 1091
+    },
+    {
+      "name": "harness: Notepad",
+      "status": "pass",
+      "detail": "",
+      "ms": 676
+    },
+    {
+      "name": "harness: Ctrl+Meta without an app leaves focus alone",
+      "status": "pass",
+      "detail": "",
+      "ms": 1960
+    },
+    {
+      "name": "harness: speech synthesis",
+      "status": "pass",
+      "detail": "2.3 s",
+      "ms": 1360
+    },
+    {
+      "name": "harness: screenshot",
+      "status": "pass",
+      "detail": true,
+      "ms": 189
+    }
+  ],
+  "timings": []
+}
