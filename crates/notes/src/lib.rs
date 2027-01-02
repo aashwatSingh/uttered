@@ -35,7 +35,7 @@ pub struct Line {
     pub text: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Written {
     pub summary: Vec<String>,
@@ -50,15 +50,19 @@ impl Written {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
     pub text: String,
     /// "You", "Them", a name that was said, or nothing when nobody took it.
+    #[serde(default)]
     pub owner: Option<String>,
     /// As it was said: "by Friday".
+    #[serde(default)]
     pub due: Option<String>,
-    /// The `n` of the lines this stands on. Never empty.
+    /// The `n` of the lines this stands on. Never empty as the model writes it;
+    /// a person may have added one of their own.
+    #[serde(default)]
     pub from: Vec<i64>,
 }
 

@@ -7,7 +7,7 @@
 //! or a new start changes nothing about it.
 
 use crate::app::Core;
-use crate::model::{LineSide, MeetingStatus, Written, WrittenItem};
+use crate::model::{LineSide, MeetingStatus};
 use crate::store::{Store, Stored};
 pub use crate::writing::Pen;
 use crate::writing::{self, WriteError};
@@ -180,13 +180,6 @@ fn lines(store: &Store, note: &str) -> Option<Vec<writing::Line>> {
     Some(all)
 }
 
-fn converted(w: writing::Written) -> Written {
-    let items = |all: Vec<writing::Item>| {
-        all.into_iter().map(|i| WrittenItem { text: i.text, owner: i.owner, due: i.due, from: i.from }).collect()
-    };
-    Written { summary: w.summary, decisions: items(w.decisions), actions: items(w.actions), questions: items(w.questions) }
-}
-
 /// Writes the notes of one meeting. False if the database could not save.
 fn write(core: &Arc<Core>, m: &Stored) -> bool {
     let note = m.note_id.as_str();
@@ -301,7 +294,7 @@ fn settle(m: &mut Stored, before: &Stored, result: Result<writing::Written, Writ
         Ok(w) => {
             // What the person has changed meanwhile is worth more.
             if (&m.written, m.edited) == (&before.written, before.edited) {
-                (m.written, m.written_by, m.edited) = (Some(converted(w)), Some(name.into()), false);
+                (m.written, m.written_by, m.edited) = (Some(w), Some(name.into()), false);
             }
         }
         // For a recording, or because Uttered closes: its turn comes again.

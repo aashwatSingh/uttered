@@ -24,7 +24,7 @@ fn summary(m: &Stored) -> Option<&str> {
 /// N23 and N26a, every way it can end.
 #[test]
 fn only_a_good_result_replaces_what_was_there() {
-    let old = Stored { written: Some(converted(notes("old"))), ..meeting() };
+    let old = Stored { written: Some(notes("old")), ..meeting() };
     let end = |result, same, stopped| {
         let mut m = old.clone();
         settle(&mut m, &old, result, same, stopped, "W");
@@ -51,7 +51,7 @@ fn only_a_good_result_replaces_what_was_there() {
 #[test]
 fn what_the_person_wrote_meanwhile_stays() {
     let before = meeting();
-    let mut m = Stored { written: Some(converted(notes("mine"))), edited: true, ..meeting() };
+    let mut m = Stored { written: Some(notes("mine")), edited: true, ..meeting() };
     settle(&mut m, &before, Ok(notes("new")), true, false, "W");
     assert_eq!((m.status, summary(&m), m.edited), (MeetingStatus::Ready, Some("mine"), true));
     // Asked to write again over an edited one, which the page has asked about.

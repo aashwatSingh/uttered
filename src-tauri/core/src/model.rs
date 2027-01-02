@@ -504,25 +504,9 @@ pub struct Missing {
     pub unwritten: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct Written {
-    pub summary: Vec<String>,
-    pub decisions: Vec<WrittenItem>,
-    pub actions: Vec<WrittenItem>,
-    pub questions: Vec<WrittenItem>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct WrittenItem {
-    pub text: String,
-    #[serde(default)]
-    pub owner: Option<String>,
-    #[serde(default)]
-    pub due: Option<String>,
-    /// The numbers of the lines it came from.
-    #[serde(default)]
-    pub from: Vec<i64>,
-}
+/// The summary of a meeting. The program that runs the model and this one have
+/// the same types.
+pub use uttered_notes::{Item as WrittenItem, Written};
 
 /// One sentence of a transcript, or a mark such as "paused".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
