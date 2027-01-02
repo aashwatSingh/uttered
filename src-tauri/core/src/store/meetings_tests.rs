@@ -162,6 +162,9 @@ fn an_echo_counts_only_once_it_is_proven() {
     assert_eq!(echoes(), [(1, false), (2, false), (3, false), (4, false)]);
     s.change_meeting(&id, |m| m.speakers = true).unwrap();
     assert_eq!(echoes(), [(1, true), (2, false), (3, false)], "4 waits for them");
+    // Nobody is going to compare it in a meeting that failed, and it was said.
+    s.change_meeting(&id, |m| m.status = MeetingStatus::Failed).unwrap();
+    assert_eq!(echoes(), [(1, true), (2, false), (3, false), (4, false)]);
     s.judge_the_rest(&id).unwrap();
     assert_eq!(echoes(), [(1, true), (2, false), (3, false), (4, false)]);
 }

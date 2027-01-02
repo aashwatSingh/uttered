@@ -247,9 +247,11 @@ impl Store {
     }
 
     /// The lines after number `after`, in the order of their numbers. An echo
-    /// only counts as one in a meeting where that has been proven (N18).
+    /// only counts as one in a meeting where that has been proven (N18). A line
+    /// that waits to be compared is held back only while that can still happen.
     pub fn meeting_lines(&self, note_id: &str, after: i64) -> Result<Vec<Line>> {
-        lines(&self.db.lock(), note_id, after, "NOT (echo=2 AND speakers)").map_err(fail)
+        let held = "NOT (echo=2 AND speakers AND status IN ('recording','transcribing'))";
+        lines(&self.db.lock(), note_id, after, held).map_err(fail)
     }
 
     /// `to` is a number, or `None` for everything from that moment on, whoever
