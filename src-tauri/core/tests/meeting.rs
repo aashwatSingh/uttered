@@ -970,6 +970,24 @@ fn echoes_are_hidden_once_they_are_proven_and_then_all_of_them() {
     assert_eq!((text.matches("**Them**").count(), text.matches("**You**").count()), (5, 1), "{text}");
 }
 
+/// N18: without it the echoes would show, and deleting their lines would leave them.
+#[test]
+fn proven_loudspeakers_are_saved_once_the_database_can() {
+    let at = [1.0, 6.0, 11.0, 16.0, 21.0];
+    let (s, id) = left_behind_with(&at.map(|a| a + 0.1), &at, LONG, |folder| {
+        let db = rusqlite::Connection::open(folder.join("../../uttered.db")).unwrap();
+        db.execute_batch("CREATE TRIGGER no BEFORE UPDATE ON meetings WHEN new.speakers AND NOT old.speakers BEGIN SELECT raise(ABORT,'full'); END").unwrap();
+    }, |m| m.same.store(true, SeqCst));
+    // The third line of each proves it.
+    until("proven", || s.model.begun.load(SeqCst) >= 6);
+    std::thread::sleep(Duration::from_millis(500));
+    let db = rusqlite::Connection::open(s.dir.path().join("data/uttered.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    db.execute_batch("DROP TRIGGER no").unwrap();
+    assert!(s.written(&id).speakers);
+    assert!(s.said(&id, LineSide::You).iter().all(|l| l.echo), "{:?}", s.lines(&id));
+}
+
 /// N26a with loudspeakers: what they said is in your recording too, and may be
 /// recognised there after their line was deleted.
 #[test]

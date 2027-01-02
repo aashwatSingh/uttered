@@ -704,10 +704,13 @@ impl Worker {
             judged.extend(m.open.pop_front().map(|(n, line)| (n, m.echo.you(&line))));
         }
         let Some((first, _)) = judged.first().copied() else { return };
+        let proves = m.echo.proven() && !m.speakers;
         // Nothing may be deleted between this and what follows from it.
         let _saving = loop {
             let saving = self.words.saving.lock();
-            if store.judge_lines(note, &judged).is_ok() {
+            // Both or again: without the second the first hides nothing.
+            let judged = store.judge_lines(note, &judged).is_ok();
+            if judged && (!proves || core.try_to_change(note, |m| m.speakers = true).is_ok()) {
                 break saving;
             }
             drop(saving);
@@ -716,10 +719,9 @@ impl Worker {
             }
         };
         let (echoes, folder) = self.words.change(|i| i.job(note).map(|j| (j.echoes.clone(), j.folder.clone()))).unwrap_or_default();
-        let after = if m.echo.proven() && !m.speakers {
+        let after = if proves {
             m.speakers = true;
             log::info!("meeting: the microphone hears the loudspeakers");
-            core.change_meeting(note, |m| m.speakers = true);
             for (from, to) in &echoes {
                 keep::silence(&file_of(&folder, Track::You), *from as u64, *to as u64);
             }
