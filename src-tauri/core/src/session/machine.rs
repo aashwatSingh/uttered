@@ -79,7 +79,8 @@ pub struct Copy {
 pub enum Outcome {
     Inserted { words: u32, entry_id: String },
     Copied(Copy),
-    /// Saved to history only, because the screen was locked or asleep.
+    /// Saved to history only, because the screen was locked or asleep, or
+    /// there is no text to show.
     Kept,
     Failed(Notice),
 }

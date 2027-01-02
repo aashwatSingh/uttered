@@ -871,6 +871,11 @@ impl Core {
     fn show(&self, id: u64, c: &Composed, ms: u64, reason: CopiedReason, app: Option<String>) -> Outcome {
         let entry_id = self.save(id, Status::Ok, app, None);
         self.count(c, ms);
+        // Only "press enter" was said. There is nothing to paste by hand, and
+        // the clipboard is left as it is.
+        if c.text.is_empty() {
+            return Outcome::Kept;
+        }
         if let Err(e) = self.desktop.copy(&c.text) {
             log::warn!("copy: {e}");
         }
