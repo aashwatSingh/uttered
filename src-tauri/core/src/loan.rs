@@ -9,6 +9,17 @@ use std::time::{Duration, Instant};
 
 pub const TEXT: u32 = 13;
 
+/// How long an app has to fetch the text before the old clipboard comes back.
+/// The rule is at least 500 ms (I4); slow apps have been seen to need 700.
+const HOLD: Duration = Duration::from_millis(1_000);
+const HOLD_REMOTE: Duration = Duration::from_millis(2_500);
+
+/// What becomes of the clipboard once the paste keys are sent: the old content
+/// comes back after this long, or, with `None`, the text stays for good.
+pub fn give_back_after(restore: bool, remote: bool) -> Option<Duration> {
+    restore.then_some(if remote { HOLD_REMOTE } else { HOLD })
+}
+
 /// Formats and their bytes.
 pub type Content = Vec<(u32, Vec<u8>)>;
 
@@ -101,6 +112,12 @@ impl<B: Board> Loan<B> {
         }
         self.before = None;
         true
+    }
+
+    /// What was lent stays: the old content is not to come back any more, not
+    /// even at the end of the program.
+    pub fn keep(&mut self) {
+        self.before = None;
     }
 
     /// The app has copied what we asked for, so this is not the person's.
@@ -264,6 +281,24 @@ mod tests {
         assert!(l.give_back());
         assert_eq!(l.board.text(), "mine");
         assert!(!l.is_open());
+    }
+
+    /// With "restore clipboard" off the dictation stays, also when Uttered ends.
+    #[test]
+    fn with_restore_off_nothing_comes_back_later() {
+        assert_eq!((give_back_after(false, false), give_back_after(false, true)), (None, None));
+        assert!(give_back_after(true, false) >= Some(Duration::from_millis(500)), "I4");
+        assert!(give_back_after(true, true) >= Some(Duration::from_secs(2)), "I4, remote");
+        let mut l = with("mine");
+        l.lend(Some(b"dictated"));
+        l.keep();
+        assert!(!l.is_open());
+        assert!(l.give_back());
+        assert_eq!(l.board.text(), "dictated");
+        // The next dictation borrows from the one before.
+        l.lend(Some(b"and more"));
+        assert!(l.give_back());
+        assert_eq!(l.board.text(), "dictated");
     }
 
     #[test]

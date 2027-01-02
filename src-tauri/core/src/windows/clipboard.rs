@@ -40,6 +40,8 @@ enum Command {
     /// Empty it, to see what a copy puts there.
     Clear { ticket: Ticket<bool> },
     ReturnIn(Duration),
+    /// The lent text stays.
+    Keep,
     Return { ticket: Ticket<()> },
     /// Same, after a copy that we asked the app to make.
     ReturnCopied { ticket: Ticket<()> },
@@ -92,6 +94,9 @@ impl Clipboard {
     }
     pub fn return_in(&self, delay: Duration) {
         self.send(Command::ReturnIn(delay));
+    }
+    pub fn keep(&self) {
+        self.send(Command::Keep);
     }
     pub fn return_now(&self) {
         self.ask(1_500, |ticket| Command::Return { ticket });
@@ -180,6 +185,10 @@ impl Worker {
             Command::ReturnIn(delay) => {
                 self.tries = 0;
                 self.timer(Some(delay));
+            }
+            Command::Keep => {
+                self.timer(None);
+                self.loan.keep();
             }
             Command::Return { ticket } => {
                 self.give_back();
@@ -432,6 +441,13 @@ mod tests {
         assert!(c.lend("second"));
         c.return_now();
         assert_eq!(c.read().unwrap().text, "mine", "the first dictation is not the old clipboard");
+
+        // With "restore clipboard" off nothing comes back, not even at the end.
+        assert!(c.lend("stays"));
+        c.keep();
+        c.return_now();
+        assert_eq!(c.read().unwrap().text, "stays");
+        assert!(c.own("mine"));
 
         assert!(c.lend("third"));
         let other = Clipboard::new();

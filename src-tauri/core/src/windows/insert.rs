@@ -31,10 +31,6 @@ const INSERT: u16 = 0x2D;
 const V: u16 = 0x56;
 const C: u16 = 0x43;
 
-/// How long an app has to fetch the text before the old clipboard comes back.
-/// The rule is at least 500 ms (I4); slow apps have been seen to need 700.
-const HOLD: Duration = Duration::from_millis(1_000);
-const HOLD_REMOTE: Duration = Duration::from_millis(2_500);
 /// Typing letter by letter, when the clipboard cannot be used, has a limit.
 const TYPE_LIMIT: usize = 2_000;
 
@@ -211,8 +207,9 @@ impl Desktop for WindowsDesktop {
                 self.clipboard.return_now();
                 return Err(e);
             }
-            if o.restore {
-                self.clipboard.return_in(if o.remote { HOLD_REMOTE } else { HOLD });
+            match crate::loan::give_back_after(o.restore, o.remote) {
+                Some(hold) => self.clipboard.return_in(hold),
+                None => self.clipboard.keep(),
             }
         }
         Ok(())
