@@ -118,3 +118,27 @@ describe("while the microphone opens", () => {
     }
   });
 });
+
+describe("when only “press enter” was said and there was nowhere to press it", () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it("says why, and offers neither to paste nor to copy what is not there", async () => {
+    vi.useFakeTimers();
+    const mock = api as MockApi;
+    render(<Bar />);
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    for (const [reason, why] of [
+      ["noTextField", "No text box was selected."],
+      ["insertFailed", "This app did not take the text."],
+    ] as const) {
+      act(() => mock.emit("session", { kind: "copied", text: "", entryId: "", reason }));
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(document.querySelector(".card")!.textContent).toBe(why);
+      expect(screen.getByRole("status").textContent).toBe(why);
+      expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
+    }
+  });
+});

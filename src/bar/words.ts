@@ -4,11 +4,15 @@ import type { Shown } from "./presenter";
 
 const paste = (platform: Platform) => (platform === "macos" ? "⌘V" : "Ctrl+V");
 
-/** Why the text is on the clipboard and not where the cursor was. One short line each. */
-export function copiedLine(reason: CopiedReason, platform: Platform): string {
+/**
+ * Why the text is on the clipboard and not where the cursor was. One short line each. It is `empty`
+ * when only "press enter" was said and there was nowhere to press it: then there is nothing to paste.
+ */
+export function copiedLine(reason: CopiedReason, platform: Platform, empty = false): string {
+  const how = empty ? "" : ` Paste it with ${paste(platform)}.`;
   const lines: Record<CopiedReason, string> = {
-    noTextField: `No text box was selected. Paste it with ${paste(platform)}.`,
-    insertFailed: `This app did not take the text. Paste it with ${paste(platform)}.`,
+    noTextField: `No text box was selected.${how}`,
+    insertFailed: `This app did not take the text.${how}`,
     passwordField: "That is a password box, so nothing was written or kept.",
     elevatedWindow: "That window runs as administrator, so Uttered cannot type in it.",
     focusChanged: "You moved to another window, so nothing there was changed.",
@@ -44,7 +48,7 @@ export function spoken(state: Shown, platform: Platform): string {
     case "inserted":
       return `${plural(state.words, "word")} written`;
     case "copied":
-      return copiedLine(state.reason, platform);
+      return copiedLine(state.reason, platform, !state.text);
     case "cancelled":
       return "Cancelled";
     case "notice":

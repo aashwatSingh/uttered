@@ -381,7 +381,7 @@ function Message({ state, platform, run, onClose }: { state: Told; platform: Pla
 
 function Copied({ state, platform, run, onClose }: { state: Extract<SessionState, { kind: "copied" }>; platform: Platform; run: (p: Promise<unknown>) => void; onClose: () => void }) {
   const [again, setAgain] = useState(false);
-  const line = copiedLine(state.reason, platform);
+  const line = copiedLine(state.reason, platform, !state.text);
   return (
     <div className="card" data-bare={!state.text || undefined}>
       <div className="card-head">
