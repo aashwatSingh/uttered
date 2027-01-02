@@ -222,9 +222,10 @@ fn decode_all(mut recognizer: Box<dyn Recognizer>, inbox: &Receiver<Job>, pace: 
                 )
                 .with_detail("panic in the recogniser"))
             });
-        // Short clips say little about the pace of long ones.
+        // Short clips say little about the pace of long ones. The warm-up, the
+        // one job of which no words are expected, is slow for its own reasons.
         let seconds = job.audio.len() as f64 / f64::from(SAMPLE_RATE);
-        if result.is_ok() && seconds >= 1.0 {
+        if result.is_ok() && seconds >= 1.0 && job.max_words > 0 {
             let now = started.elapsed().as_micros() as f64 / seconds;
             let old = pace.load(Ordering::Relaxed) as f64;
             let mixed = if old == 0.0 { now } else { old * 0.6 + now * 0.4 };

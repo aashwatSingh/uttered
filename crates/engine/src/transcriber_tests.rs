@@ -231,6 +231,20 @@ fn loud_sound_after_a_guess_is_not_left_out() {
     }
 }
 
+/// The first run of a model is slow for reasons of its own. Counted into the
+/// pace, it would leave the first dictation without guesses.
+#[test]
+fn the_warm_up_does_not_count_into_the_pace() {
+    let (transcriber, log) = pretend(|m| m.pace = Duration::from_millis(400));
+    transcriber.warm_up();
+    std::thread::sleep(Duration::from_millis(800)); // it is done
+    let live = transcriber.begin(Hints::default());
+    feed(&live, &speech());
+    feed(&live, &hush(SECOND * 4 / 10));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(log.lock().unwrap().len(), 2, "the warm-up and a guess");
+}
+
 #[test]
 fn a_failing_model_is_an_error_and_the_next_try_works() {
     let failures: [fn() -> Result<Transcript>; 2] = [
