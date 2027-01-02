@@ -18,3 +18,7 @@ strip = true
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# Its speed test runs a hundred seconds unoptimised, and a fifth of that like this.
+[profile.dev.package.uttered-text]
+opt-level = 2
