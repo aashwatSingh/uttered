@@ -198,6 +198,22 @@ fn a_guess_is_replaced_when_the_person_goes_on() {
     assert!(log.last().unwrap().0 > 2 * speech().len() * 9 / 10);
 }
 
+/// A slower computer: the first guess is cheap enough to make, the next one is
+/// not. The first one must then not stand for both sentences.
+#[test]
+fn a_guess_too_costly_to_replace_is_not_used() {
+    let (transcriber, log) = pretend(|m| m.pace = Duration::from_millis(250));
+    let live = transcriber.begin(Hints::default());
+    feed(&live, &speech());
+    feed(&live, &hush(SECOND * 4 / 10));
+    std::thread::sleep(Duration::from_millis(1_500)); // the guess is decoded
+    feed(&live, &speech());
+    feed(&live, &hush(SECOND * 4 / 10));
+    let text = live.finish().unwrap().text;
+    let heard: Vec<usize> = log.lock().unwrap().iter().map(|(n, _)| *n).collect();
+    assert!(*heard.last().unwrap() > 2 * speech().len() * 9 / 10, "text {text:?}, model was given {heard:?}");
+}
+
 #[test]
 fn a_failing_model_is_an_error_and_the_next_try_works() {
     let failures: [fn() -> Result<Transcript>; 2] = [
