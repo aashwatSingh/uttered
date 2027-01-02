@@ -215,3 +215,72 @@ fn a_point_the_model_takes_back_is_left_out() {
         assert!(!all(&w).contains(taken_back), "{taken_back}");
     }
 }
+
+/// What one decision about `said` looks like, when the model words it as `text`, and what is
+/// left of the summary it writes.
+fn decided(filler: &str, said: &[&str], text: &str, summary: &str) -> (Vec<Item>, Vec<String>) {
+    let mut lines = vec![Line { n: 0, side: Side::Them, start_ms: 0, end_ms: 900, text: filler.into() }];
+    // One after the other, so that they are one turn.
+    lines.extend(said.iter().enumerate().map(|(i, s)| {
+        let at = 60_000 + 1_000 * i as i64;
+        Line { n: i as i64 + 1, side: Side::You, start_ms: at, end_ms: at + 900, text: s.to_string() }
+    }));
+    let answer = serde_json::json!({"about": "", "decisions": [{"lines": [1], "text": text}], "actions": [], "questions": []});
+    let w = play(&lines, vec![Ok(answer.to_string()), Ok(summary.into())]).0.unwrap();
+    (w.decisions, w.summary)
+}
+const ENGLISH: &str = "We talked about the garden for a while and then about the weather, which was nice, and about the long way home that everybody knows too well by now, and so on and so forth until the coffee was ready for us all.";
+const GERMAN: &str = "Wir haben eine Weile über den Garten gesprochen und dann über das Wetter, das schön war, und über den langen Weg nach Hause, den alle schon viel zu gut kennen, und so weiter, bis der Kaffee für uns alle fertig war und wir anfangen konnten.";
+
+#[test]
+fn a_dot_inside_a_number_or_after_a_title_does_not_end_a_sentence() {
+    let whole = "We agreed to raise the price by 3.5 percent from January.";
+    let (d, summary) = decided(ENGLISH, &["Okay, let's raise the price by 3.5 percent from January."], "Raise the price by 3.5 percent from January.", whole);
+    assert_eq!((texts(&d), summary), (vec!["Raise the price by 3.5 percent from January."], vec![whole.to_string()]));
+
+    // The model got the number wrong, so the words that were said stand there, all of them.
+    let (d, _) = decided(ENGLISH, &["Okay then, let's set the monthly fee at 12.50 euros."], "Set the monthly fee at 15 euros.", "");
+    assert_eq!(texts(&d), ["\u{201c}Okay then, let's set the monthly fee at 12.50 euros.\u{201d}"]);
+
+    let whole = "Dr. Weber signs the contract on Monday.";
+    let (_, summary) = decided(ENGLISH, &["Okay, let's have Dr. Weber sign the contract on Monday."], "Dr. Weber signs the contract on Monday.", whole);
+    assert_eq!(summary, [whole]);
+
+    let whole = "Das Sommerfest findet am 19. Juli im Garten statt.";
+    let (_, summary) = decided(GERMAN, &["Gut, dann machen wir das Sommerfest am 19. Juli im Garten."], "Das Sommerfest findet am 19. Juli im Garten statt.", whole);
+    assert_eq!(summary, [whole]);
+
+    // Sentences still end where they end, also after a number.
+    let two = "We agreed to paint the fence green at 12. The roof stays as it is for now.";
+    let (_, summary) = decided(ENGLISH, &["Okay, let's paint the fence green at 12. And the roof stays as it is for now."], "Paint the fence green at 12, the roof stays as it is.", two);
+    assert_eq!(summary.len(), 2, "{summary:?}");
+}
+
+#[test]
+fn a_part_of_a_number_is_another_number() {
+    for (said, text, kept) in [
+        ("Okay, let's raise the price by 3.5 percent.", "Raise the price by 3.5 percent.", true),
+        ("Okay, let's raise the price by 3.5 percent.", "Raise the price by 5 percent.", false),
+        ("Okay, let's raise the price by 3.5 percent.", "Raise the price by 3 percent.", false),
+        ("Okay, let's raise the price by three point five percent.", "Raise the price by 3.5 percent.", true),
+        ("Okay, let's spend 2,500 euros on the fence.", "Spend 2,500 euros on the fence.", true),
+        ("Okay, let's spend 2,500 euros on the fence.", "Spend 2500 euros on the fence.", true),
+        ("Okay, let's spend 2,500 euros on the fence.", "Spend 500 euros on the fence.", false),
+        ("Okay, let's spend 12.50 euros on the fence.", "Spend 12.5 euros on the fence.", true),
+        ("Okay, let's spend 1,250,000.75 euros on the fence.", "Spend 1250000.75 euros on the fence.", true),
+        ("Okay, let's meet at 10:30 at the fence.", "Meet at 10:30 at the fence.", true),
+        ("Okay, let's buy twenty five posts for the fence.", "Buy 25 posts for the fence.", true),
+    ] {
+        let (d, _) = decided(ENGLISH, &[said], text, "");
+        let got = texts(&d);
+        assert_eq!(got.len(), 1, "{said} {text} {got:?}");
+        assert_eq!(!got[0].starts_with('\u{201c}'), kept, "{said} | {text} | {got:?}");
+    }
+}
+
+#[test]
+fn a_point_leads_to_the_line_that_says_it() {
+    let said = ["So the garden and the fence are fine.", "And you know the weather.", "The coffee and the cake were good.", "Okay, let's move the launch to March."];
+    let (d, _) = decided(ENGLISH, &said, "Move the launch to March.", "");
+    assert_eq!(d[0].from, [4], "{d:?}");
+}

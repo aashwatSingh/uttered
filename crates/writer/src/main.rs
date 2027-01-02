@@ -1,6 +1,6 @@
 //! Writes the notes of one meeting and ends. Talks in lines of JSON.
 //!
-//! In, the first line: `{"model": "<path of the .gguf>", "threads": 3, "lines": [Line, ...]}`.
+//! In, the first line: `{"model": "<path of the .gguf>", "lines": [Line, ...]}`.
 //! Nothing else is read, but when the input closes, the program ends: it never outlives the app.
 //!
 //! Out, in this order: `{"kind":"reading"}` once the model is loaded, any number of
@@ -20,7 +20,6 @@ use uttered_notes::{Failure, Line};
 #[serde(rename_all = "camelCase")]
 struct Request {
     model: PathBuf,
-    threads: Option<i32>,
     lines: Vec<Line>,
 }
 
@@ -51,7 +50,7 @@ fn main() {
     if !engine::processor_will_do() {
         fail("processor");
     }
-    let mut engine = match engine::Engine::load(&request.model, request.threads.unwrap_or_else(engine::threads)) {
+    let mut engine = match engine::Engine::load(&request.model, engine::threads()) {
         Ok(e) => e,
         Err(code) => fail(code),
     };
