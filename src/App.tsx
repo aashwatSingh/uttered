@@ -16,7 +16,7 @@ import { Notes } from "./pages/Notes";
 import { SettingsPage } from "./pages/Settings";
 import { Onboarding } from "./onboarding/Onboarding";
 
-const BarPreview = lazy(() => import("./ui/BarPreview"));
+const BarPreview = __APP_BUILD__ ? null : lazy(() => import("./ui/BarPreview"));
 
 const VIEWS: Record<Page, () => ReactNode> = {
   home: Home,
@@ -35,7 +35,7 @@ export function App() {
         <Window />
       </AppProvider>
       <Toaster />
-      {api.backend === "mock" && window.parent === window && (
+      {BarPreview && api.backend === "mock" && window.parent === window && (
         <Suspense>
           <BarPreview />
         </Suspense>

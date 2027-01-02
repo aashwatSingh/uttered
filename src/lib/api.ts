@@ -134,6 +134,7 @@ declare global {
 }
 
 function pick(): Api {
+  if (__APP_BUILD__) return tauriApi;
   if (typeof window === "undefined") return new MockApi("");
   if (window.__TAURI_INTERNALS__) return tauriApi;
   // The browser preview shows the bar in a frame. Both share one pretend backend.
