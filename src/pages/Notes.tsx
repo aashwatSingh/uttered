@@ -29,18 +29,34 @@ export function Notes() {
   const part = asked ? null : route.part;
   const list = sortNotes((notes.data ?? []).filter((n) => !isHidden(n.id)));
   // On a wide window the newest note is open from the start. On a narrow one the list comes first.
-  const openId = part ?? (list[0]?.id || null);
+  // The one that is open then stays open, by its id, whatever comes to the top of the list, until
+  // another is picked or it is deleted.
+  const [held, setHeld] = useState<string | null>(null);
+  // Deleted, and its Undo may still come. If it is brought back, the page opens as it did before.
+  const [deleted, setDeleted] = useState<string | null>(null);
+  const openId = part ?? ((list.some((n) => n.id === held) ? held : list[0]?.id) || null);
   const open = part === "new" ? fresh() : (list.find((n) => n.id === openId) ?? null);
 
   // Once a new note is saved it has an id and a row of its own, but the editor must not reopen.
   const [made, setMade] = useState<string | null>(null);
   const [round, setRound] = useState(0);
   const start = useCallback(() => {
+    setHeld(null);
     setMade(null);
     setRound((n) => n + 1);
     go("notes/new");
   }, []);
   const current = part === "new" ? made : openId;
+  if (held && isHidden(held)) {
+    setDeleted(held);
+    setHeld(null);
+  } else if (deleted && list.some((n) => n.id === deleted)) {
+    setDeleted(null);
+    setHeld(null);
+  } else if (current && current !== held && !isHidden(current) && !notes.loading) {
+    // Not before the list has been read again: what is kept from the last visit may be old.
+    setHeld(current);
+  }
   const editor = part === "new" ? `new ${round}` : (open?.id ?? null);
   const meetingOf = (id: string) => meetings.data?.find((m) => m.noteId === id);
 

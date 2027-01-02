@@ -1,5 +1,5 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MeetingWarning, Recording, Writer } from "../lib/types";
 import { inside, liveId, mine, mock, openPart, pane, pass, press, recording, saved, show, startClean, state, write } from "./testing";
 
@@ -364,5 +364,69 @@ describe("a note that has just been started", () => {
     mock.flags.clear();
     await pass(10_000);
     expect(notesWith("thrown away for good")).toBe(0);
+  });
+});
+
+describe("the note that is open when the address names none", () => {
+  const address = () => act(() => void window.dispatchEvent(new Event("hashchange")));
+  const go = async (hash: string) => {
+    window.location.hash = hash;
+    address();
+    await pass(200);
+  };
+  const title = () => screen.getByLabelText<HTMLInputElement>("Title").value;
+  // As if another window or the tray had made it. Pinned and newest, it goes to the top of the list.
+  const appears = async (name: string) => {
+    act(() => void mock.saveNote({ id: "", title: name, body: "", updatedAt: 0, pinned: true }));
+    await pass(200);
+  };
+  // Only the notes made here, so that their order is known.
+  beforeEach(() => void (inside.notes = []));
+
+  it("stays open when it moves down the list, until another is picked", async () => {
+    await appears("Below");
+    await appears("On top");
+    await show("#/notes");
+    expect(title()).toBe("On top");
+    press("Keep at the top");
+    await pass(1000);
+    expect(title()).toBe("On top");
+    await go(`#/notes/${inside.notes.find((n) => n.title === "Below")!.id}`);
+    await appears("Newer still");
+    await go("#/notes");
+    expect(title()).toBe("Below");
+  });
+
+  it("keeps the cursor when another note appears", async () => {
+    await appears("Being written");
+    await show("#/notes");
+    const open = title();
+    const body = document.querySelector<HTMLTextAreaElement>(".editor-body")!;
+    body.focus();
+    await appears("From elsewhere");
+    expect(title()).toBe(open);
+    expect(document.activeElement).toBe(body);
+  });
+
+  it("is the newest one again on the next visit", async () => {
+    await appears("There before");
+    await show("#/notes");
+    cleanup();
+    await appears("Made while away");
+    await show("#/notes");
+    expect(title()).toBe("Made while away");
+  });
+
+  it("is open again after a delete and its Undo", async () => {
+    await appears("Older");
+    await appears("Deleted by mistake");
+    await show("#/notes");
+    press("Delete");
+    address();
+    await pass(200);
+    expect(title()).not.toBe("Deleted by mistake");
+    press("Undo");
+    await pass(200);
+    expect(title()).toBe("Deleted by mistake");
   });
 });
