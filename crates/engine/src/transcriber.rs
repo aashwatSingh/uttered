@@ -283,8 +283,10 @@ impl Inner {
         chunker.push(pcm, |step| match step {
             Step::Cut { piece, as_reported } => self.close_piece(piece, as_reported),
             Step::Pause(piece) => {
+                // The old guess does not hold what was said since, so it goes
+                // even when no new one is made.
+                self.drop_guess();
                 if guess && self.shared.estimate(piece.audio.len()) <= MAX_GUESS {
-                    self.drop_guess();
                     self.guess = Some(self.shared.submit_piece(piece, &self.session));
                 }
             }
@@ -438,7 +440,8 @@ fn merge(text: &mut String, next: &str) {
     let new_bare: Vec<String> = new.iter().take(MAX_SHARED).map(|w| bare(w)).collect();
 
     // Longest run of equal words. The later one in the old text wins a tie,
-    // because words near its very end are often cut in half.
+    // because words near its very end are often cut in half. In the new text
+    // the earlier one wins, or a repeated small word would cut what is between.
     let (mut best, mut best_old, mut best_new) = (0, 0, 0);
     for i in 0..old_bare.len() {
         for j in 0..new_bare.len() {
@@ -447,7 +450,7 @@ fn merge(text: &mut String, next: &str) {
                 .zip(&new_bare[j..])
                 .take_while(|(a, b)| a == b && !a.is_empty())
                 .count();
-            if run > 0 && run >= best {
+            if run > 0 && (run > best || (run == best && i > best_old)) {
                 (best, best_old, best_new) = (run, i, j);
             }
         }
@@ -467,7 +470,8 @@ fn merge(text: &mut String, next: &str) {
     if let (true, Some(first_old)) = (best > 0, old.get(keep_old)) {
         let at: usize = old[..keep_old].iter().map(|w| w.len() + 1).sum();
         let end = at + new[skip_new].len();
-        let ending = new[skip_new].trim_start_matches(|c: char| c.is_alphanumeric() || c == '\'');
+        // Only what follows the word: it may have marks inside, like "3.5".
+        let ending = &new[skip_new][new[skip_new].trim_end_matches(|c: char| !c.is_alphanumeric()).len()..];
         let word = first_old.trim_end_matches(|c: char| !c.is_alphanumeric());
         joined.replace_range(at..end, &format!("{word}{ending}"));
     }
@@ -512,6 +516,30 @@ mod tests {
         );
         // Nothing in common: keep it all.
         assert_eq!(joined(&[("one two", false), ("three four", true)]), "one two three four");
+    }
+
+    #[test]
+    fn a_repeated_small_word_at_a_cut_costs_nothing() {
+        for (one, two, whole) in [
+            ("and then we", "we can talk about what we saw", "and then we can talk about what we saw"),
+            ("I will send it to", "to Anna and then to Ben", "I will send it to Anna and then to Ben"),
+            ("call me when you get to the", "the office and the shop", "call me when you get to the office and the shop"),
+        ] {
+            assert_eq!(joined(&[(one, false), (two, true)]), whole);
+        }
+    }
+
+    #[test]
+    fn a_word_with_marks_inside_is_written_once() {
+        for (one, two, whole) in [
+            ("it went up 3.5", "3.5 percent", "it went up 3.5 percent"),
+            ("meet at 10:30", "10:30 sharp.", "meet at 10:30 sharp."),
+            ("it costs $5", "$5 per seat", "it costs $5 per seat"),
+            ("a well-known", "Well-known method.", "a well-known method."),
+            ("in the U.S.", "U.S. office", "in the U.S. office"),
+        ] {
+            assert_eq!(joined(&[(one, false), (two, true)]), whole);
+        }
     }
 
     #[test]
